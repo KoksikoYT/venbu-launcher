@@ -26,3 +26,6 @@ Imported mods are now listed with recognized loader and file activation state, i
 
 ## 1.0.2 candidate – wider launcher
 Original Venbu black/gold desktop layout with a 1160×740 initial window, side navigation, dedicated play, mods, settings, tools and update pages, compact status with expandable details, and an asynchronously refreshed searchable mod library with ON/OFF controls. Existing data, login and launch flows are retained. The visual design is an independent Venbu interpretation, not a copy of another launcher's assets.
+
+## 1.0.3 candidate
+Explicit selected game directory persists across loader/version changes. Previously imported folders can be selected without re-import. Mods tab directly shows the full library, with actual scan errors and pack installation failure reasons. Regression tests exercise import, selection persistence and non-destructive FPS file merge.

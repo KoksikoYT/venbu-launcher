@@ -229,6 +229,10 @@ fn installed_versions(c:&reqwest::blocking::Client,rows:&[crate::mod_library::Mo
  }
  Ok(known)
 }
+fn safe_mod_filename(name:&str)->R<()>{
+ let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&matches!(stem.as_bytes()[3],b'1'..=b'9'));
+ if reserved||name.len()>240||name.is_empty()||name.ends_with('.')||name.ends_with(' ')||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'))||Path::new(name).file_name().and_then(|s|s.to_str())!=Some(name){return Err("Nieprawidłowa nazwa pliku moda".into())}Ok(())
+}
 pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  use crate::mod_library as lib;
  let c=client()?;let dst=dir.join("mods");fs::create_dir_all(&dst)?;
@@ -241,17 +245,17 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  let result=(||->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
   for slug in ["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"]{
-   let versions=project_versions(&c,slug,mc,loader)?;
-   if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(slug);}continue}
-   let mut installed=false;
+   let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{skipped.push(format!("{slug}: {e}"));continue}};
+   if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));}continue}
+   let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
    for v in versions.into_iter().take(5){
     let mut trial=selected.clone();
-    if resolve_version(&c,v,mc,loader,&mut trial).and_then(|_|validate_conflicts(&trial)).is_err(){continue}
+    if let Err(err)=resolve_version(&c,v,mc,loader,&mut trial).and_then(|_|validate_conflicts(&trial)){reason=err.to_string();continue}
     let mut new_ids=occupied.clone();let mut new_names=names.clone();let mut pending=Vec::new();
     let attempt=(||->R<()>{
      for (project,v) in &trial{if selected.contains_key(project){continue}
       let f=v["files"].as_array().and_then(|a|a.iter().find(|f|f["primary"]==true).or_else(||a.first())).ok_or("Brak pliku moda")?;
-      let name=s(&f["filename"])?;let hash=s(&f["hashes"]["sha1"])?;safe_component(name)?;
+      let name=s(&f["filename"])?;let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
       if !lib::active_name(name)||!new_names.insert(name.to_ascii_lowercase()){return Err("Konflikt nazwy moda".into())}
       if hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowa suma moda".into())}
       let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com"){return Err("Nieprawidłowy adres pliku Modrinth".into())}
@@ -263,15 +267,16 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
       new_ids.extend(m.ids);pending.push(target);
      }Ok(())
     })();
-    if attempt.is_ok(){selected=trial;occupied=new_ids;names=new_names;files.extend(pending);installed=true;break;}
+    match attempt{Ok(())=>{selected=trial;occupied=new_ids;names=new_names;files.extend(pending);installed=true;break;},Err(err)=>reason=err.to_string()}
    }
-   if !installed{skipped.push(slug);}
+   if !installed{skipped.push(format!("{slug}: {reason}"));}
   }
   // Reject changes to the mods directory while resolving and downloading.
   let now=lib::scan(dir)?;
   let snapshot=|list:&[lib::ModFile]|list.iter().map(|m|(m.name.clone(),m.ids.clone(),m.enabled)).collect::<Vec<_>>();
   if snapshot(&rows)!=snapshot(&now){return Err("Folder modów zmienił się podczas instalacji; spróbuj ponownie".into())}
   let n=lib::install_new(&stage,&dst,&files)?;
+  if n==0&&existing==0{return Err(format!("Nie zainstalowano paczki FPS. {}",skipped.join("; ")).into())}
   Ok(format!("Dodano {n} modów (w tym zależności); {existing} projektów już obecnych. Pominięto: {}. Nie usunięto żadnego istniejącego moda.",if skipped.is_empty(){"brak".into()}else{skipped.join(", ")}))
  })();let _=fs::remove_dir_all(&stage);result
 }
