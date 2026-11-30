@@ -99,3 +99,6 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 
 ## 0.26 Automatic update preparation
 Optional automatic download and side-by-side installation after a successful update check. Default off. Prepared versions are rechecked byte for byte against the verified archive before reuse. No silent execution, no admin privileges and no replacement of the currently running EXE. The user explicitly starts the new version. Public stable release assets are still required.
+
+## 0.27 Instance snapshots
+Manual local snapshots of worlds, mods, config, resource/shader packs and selected settings. Close Minecraft first; live snapshots are not guaranteed consistent. No recursive links, bounded depth/bytes/file count, partial copies removed on errors, session.lock and obvious secret filenames skipped. Config files can still contain private data: do not publish snapshots. No automatic deletion or restore; restore manually with the game closed. Automatic scheduling remains outstanding.

@@ -43,3 +43,28 @@ pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
  })();if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn reversible_names(){assert_eq!(toggle_name("a.jar").unwrap(),"a.jar.disabled");assert_eq!(toggle_name("a.jar.disabled").unwrap(),"a.jar");assert!(toggle_name("a.exe").is_err());}#[test]fn toggle_never_overwrites(){let root=std::env::temp_dir().join(format!("venbu-test-{}",stamp()));let dir=root.join("mods");fs::create_dir_all(&dir).unwrap();let a=dir.join("a.jar");let b=dir.join("a.jar.disabled");fs::write(&a,b"first").unwrap();fs::write(&b,b"second").unwrap();assert!(toggle_mod(&root,&a).is_err());assert_eq!(fs::read(&a).unwrap(),b"first");assert_eq!(fs::read(&b).unwrap(),b"second");fs::remove_dir_all(root).unwrap();}}
+
+const SNAPSHOT_MAX:u64=8*1024*1024*1024;
+const SNAPSHOT_FILES:usize=100_000;
+fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->R<()>{
+ if depth>40{return Err(invalid("Zbyt głęboka struktura kopii"))}
+ let m=safe(src)?;
+ if m.is_dir(){fs::create_dir(dst)?;for entry in fs::read_dir(src)?{let e=entry?;let n=e.file_name();let low=n.to_string_lossy().to_ascii_lowercase();if matches!(low.as_str(),"session.lock"|".git"|".env")||["token","credential","password","secret"].iter().any(|s|low.contains(s)){continue}snapshot_copy(&e.path(),&dst.join(n),depth+1,files,bytes)?;}}
+ else if m.is_file(){
+  if *files>=SNAPSHOT_FILES||m.len()>SNAPSHOT_MAX.saturating_sub(*bytes){return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))}
+  let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+  let limit=SNAPSHOT_MAX.saturating_sub(*bytes);let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
+  if n!=m.len()||n>limit{return Err(invalid("Plik zmienił się podczas kopiowania"))}
+  *files+=1;*bytes+=n;
+ }else{return Err(invalid("Niedozwolony typ pliku"))}Ok(())
+}
+pub fn snapshot(dir:&Path,root:&Path)->R<PathBuf>{
+ safe(dir)?;fs::create_dir_all(root)?;safe(root)?;let dir=dir.canonicalize()?;let root=root.canonicalize()?;
+ if root.starts_with(&dir)||dir.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
+ let dst=root.join(format!("snapshot-{}-{}",std::process::id(),stamp()));fs::create_dir(&dst)?;
+ let result=(||->R<()>{let mut files=0;let mut bytes=0;
+ for name in ["saves","mods","config","resourcepacks","shaderpacks","options.txt","servers.dat"]{let src=dir.join(name);if src.exists(){snapshot_copy(&src,&dst.join(name),0,&mut files,&mut bytes)?;}}
+ fs::write(dst.join("venbu-snapshot.txt"),format!("Files: {files}\nBytes: {bytes}\nRestore manually with Minecraft closed.\n"))?;Ok(())})();
+ if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
+}
+#[cfg(test)]mod snapshot_tests{use super::*;#[test]fn saves_and_settings(){let root=std::env::temp_dir().join(format!("venbu-snapshot-test-{}",stamp()));let game=root.join("game");fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(game.join("saves/world/level.dat"),b"world").unwrap();fs::write(game.join("saves/world/session.lock"),b"lock").unwrap();fs::write(game.join("accounts.json"),b"private").unwrap();let p=snapshot(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("saves/world/level.dat")).unwrap(),b"world");assert!(!p.join("accounts.json").exists());assert!(!p.join("saves/world/session.lock").exists());fs::remove_dir_all(root).unwrap();}}
