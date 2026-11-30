@@ -144,3 +144,13 @@ fn verify_prepared(input:impl Read+std::io::Seek,root:&Path)->R<()>{
  #[test]fn rejects_unexpected_files(){let p=temp();let b=archive(&[("../escape.dll",b"bad"),("venbu-launcher.exe",b"MZfake")]);assert!(extract_package(std::io::Cursor::new(b),&p).is_err());assert!(fs::read_dir(&p).unwrap().next().is_none());fs::remove_dir_all(p).unwrap();}
  #[test]fn rejects_added_dll(){let p=temp();let b=archive(&[("venbu-launcher.exe",b"MZfake")]);extract_package(std::io::Cursor::new(&b),&p).unwrap();fs::write(p.join("extra.dll"),b"fake").unwrap();assert!(verify_prepared(std::io::Cursor::new(&b),&p).is_err());fs::remove_dir_all(p).unwrap();}
 }
+
+// Revalidate the exact release bytes and prepared directory immediately before a user-requested restart.
+pub fn reverify_prepared(update:&Update,downloads:&Path,root:&Path)->R<PathBuf>{
+ if !plain_meta(root)?.is_dir()||!plain_meta(downloads)?.is_dir(){return Err("Nieprawidłowy katalog aktualizacji".into())}
+ let archive=downloads.join(format!("venbu-{}-windows-x64.zip",update.tag));
+ if !plain_meta(&archive)?.is_file(){return Err("Brak zweryfikowanego pakietu".into())}
+ let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
+ let dst=root.join(&update.tag);verify_prepared(std::io::Cursor::new(bytes),&dst)?;
+ Ok(dst.join("venbu-launcher.exe"))
+}

@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0']
   pull_request:
   workflow_dispatch:
 
@@ -210,4 +210,18 @@ jobs:
         with:
           name: venbu-msix-unsigned-candidate
           path: msix/
+          if-no-files-found: error
+      - name: Produce candidate provenance
+        run: |
+          New-Item -ItemType Directory -Force candidate-evidence | Out-Null
+          $files=@(Get-ChildItem release-ready,installer,msix -File -Recurse | ForEach-Object {
+            [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+          })
+          $record=[ordered]@{schema=1;git_commit=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;channel='candidate';game_runtime_verified=$false;oauth_approval_verified=$false;store_certified=$false;artifacts=$files}
+          $record | ConvertTo-Json -Depth 6 | Set-Content candidate-evidence/release-manifest.json -Encoding utf8
+          Copy-Item docs/RELEASE-CHECKLIST.md candidate-evidence/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-candidate-evidence
+          path: candidate-evidence/
           if-no-files-found: error

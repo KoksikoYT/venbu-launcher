@@ -132,3 +132,6 @@ Single-process launcher mutex protects shared settings and runtime preparation, 
 
 ## 0.90 Release candidate checks
 The real compiled EXE supports a no-network --self-test exit-code check. CI exercises the binary, full portable package and installed executable, validating embedded and external Core metadata/class headers and default configuration serialization. It does not launch Minecraft or exercise GUI rendering. CI also embeds and exports resolved Rust dependency license metadata and available notice files for review. This is not a complete legal or supply-chain audit; third-party obligations still need verification.
+
+## 1.0.0 candidate
+Final candidate version, not a released stable build. Before explicitly starting a prepared update, reverify the release archive and the extracted files again. CI records artifact hashes and exact commit/run identity with external verification flags deliberately false. The manual release checklist and Store submission instructions remain binding for publication. No authentication bypass, auto-publish or false certification claim.
