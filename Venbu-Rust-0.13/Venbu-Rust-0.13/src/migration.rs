@@ -1,5 +1,49 @@
 use std::{fs,io,path::{Path,PathBuf}};
-fn excluded(name:&str)->bool { let n=name.to_ascii_lowercase(); n.contains("token")||n.contains("account")||n.contains("credential")||n.contains("session")||n.contains("password")||n.contains("secret")||matches!(n.as_str(),"logs"|"crash-reports"|"webcache"|"launcher_profiles.json"|"launcher_settings.json"|"usercache.json"|".git"|".env"|"venbu-game.log")||n.ends_with(".exe")||n.ends_with(".dll")||n.ends_with(".bat")||n.ends_with(".cmd")||n.ends_with(".ps1")||n.ends_with(".lnk") }
-fn safe_meta(p:&Path)->io::Result<fs::Metadata>{let m=fs::symlink_metadata(p)?;if m.file_type().is_symlink(){return Err(io::Error::new(io::ErrorKind::InvalidData,"Symlink"))}#[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err(io::Error::new(io::ErrorKind::InvalidData,"Reparse point"))}} Ok(m)}
-fn copy(src:&Path,dst:&Path)->io::Result<usize>{let m=match safe_meta(src){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::InvalidData=>return Ok(0),Err(e)=>return Err(e)};if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){return Ok(0)}if m.is_dir(){fs::create_dir_all(dst)?;let mut n=0;for e in fs::read_dir(src)?{let e=e?;n+=copy(&e.path(),&dst.join(e.file_name()))?;}Ok(n)}else if m.is_file(){let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;if let Err(e)=io::copy(&mut input,&mut output){drop(output);let _=fs::remove_file(dst);return Err(e)}Ok(1)}else{Ok(0)}}
-pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{let run=||->io::Result<(usize,PathBuf)>{let src=src.canonicalize()?;fs::create_dir_all(root)?;let root=root.canonicalize()?;if root.starts_with(&src)||src.starts_with(&root){return Err(io::Error::new(io::ErrorKind::InvalidInput,"Foldery nie mogą się zawierać"))}let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{stamp}"));fs::create_dir(&dst)?;let result=(||{let mut n=0;for e in fs::read_dir(&src)?{let e=e?;n+=copy(&e.path(),&dst.join(e.file_name()))?;}Ok((n,dst.clone()))})();if result.is_err(){let _=fs::remove_dir_all(&dst);}result};run().map_err(|e|e.to_string())}
+const ROOTS:&[&str]=&["saves","mods","config","resourcepacks","shaderpacks","screenshots","options.txt","servers.dat"];
+const MAX_BYTES:u64=16*1024*1024*1024;
+const MAX_FILES:usize=150_000;
+fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
+fn excluded(name:&str)->bool{
+ let n=name.to_ascii_lowercase();
+ ["token","account","credential","session","password","secret"].iter().any(|x|n.contains(x))||
+ matches!(n.as_str(),"logs"|"crash-reports"|"webcache"|".git"|".env"|"launcher_profiles.json"|"launcher_settings.json"|"usercache.json")||
+ [".exe",".dll",".bat",".cmd",".ps1",".lnk",".vbs",".scr",".msi"].iter().any(|x|n.ends_with(x))
+}
+fn safe_meta(p:&Path)->io::Result<fs::Metadata>{
+ let m=fs::symlink_metadata(p)?;
+ if m.file_type().is_symlink(){return Err(invalid("Dowiązanie symboliczne"))}
+ #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err(invalid("Reparse point"))}}
+ Ok(m)
+}
+fn looks_like_game(p:&Path)->bool{
+ safe_meta(p).is_ok_and(|m|m.is_dir())&&ROOTS.iter().any(|n|safe_meta(&p.join(n)).is_ok())
+}
+fn game_root(src:&Path)->io::Result<PathBuf>{
+ if !safe_meta(src)?.is_dir(){return Err(invalid("Wybierz folder gry"))}
+ if looks_like_game(src){return src.canonicalize()}
+ let candidates=[".minecraft","minecraft","legacy-profile","legacy-profile/minecraft"].into_iter().map(|n|src.join(n)).filter(|p|looks_like_game(p)).collect::<Vec<_>>();
+ match candidates.as_slice(){[p]=>p.canonicalize(),[]=>Err(invalid("Nie znaleziono danych gry. Wybierz folder zawierający saves, mods lub options.txt.")),_=>Err(invalid("Znaleziono kilka instancji. Wybierz konkretny folder gry."))}
+}
+fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->io::Result<()>{
+ if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){return Ok(())}
+ if depth>40{return Err(invalid("Za głęboka struktura plików"))}
+ let m=safe_meta(src)?;
+ if m.is_dir(){fs::create_dir(dst)?;for e in fs::read_dir(src)?{let e=e?;copy(&e.path(),&dst.join(e.file_name()),depth+1,files,bytes)?;}}
+ else if m.is_file(){
+ if *files>=MAX_FILES||m.len()>MAX_BYTES.saturating_sub(*bytes){return Err(invalid("Przekroczono limit importu (16 GiB / 150 000 plików)"))}
+ let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+ let limit=MAX_BYTES.saturating_sub(*bytes);let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
+ if n!=m.len()||n>limit{return Err(invalid("Plik zmienił się podczas importu"))}
+ *files+=1;*bytes+=n;
+ }else{return Err(invalid("Nieobsługiwany typ pliku"))}Ok(())
+}
+pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{
+ let run=||->io::Result<(usize,PathBuf)>{
+ let src=game_root(src)?;fs::create_dir_all(root)?;safe_meta(root)?;let root=root.canonicalize()?;
+ if root.starts_with(&src)||src.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{}-{stamp}",std::process::id()));fs::create_dir(&dst)?;
+ let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;for name in ROOTS{let p=src.join(name);if p.exists(){copy(&p,&dst.join(name),0,&mut n,&mut bytes)?;}}Ok((n,dst.clone()))})();
+ if result.is_err(){let _=fs::remove_dir_all(&dst);}result
+ };run().map_err(|e|e.to_string())
+}
+#[cfg(test)]mod tests{use super::*;#[test]fn allowlist_and_nested_game(){let root=std::env::temp_dir().join(format!("venbu-import-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));let source=root.join("other");let game=source.join("minecraft");fs::create_dir_all(game.join("saves")).unwrap();fs::write(game.join("options.txt"),b"settings").unwrap();fs::write(game.join("launcher_accounts.json"),b"private").unwrap();let(n,dst)=import(&source,&root.join("imports")).unwrap();assert_eq!(n,1);assert!(dst.join("options.txt").exists());assert!(!dst.join("launcher_accounts.json").exists());fs::remove_dir_all(root).unwrap();}}

@@ -102,3 +102,6 @@ Optional automatic download and side-by-side installation after a successful upd
 
 ## 0.27 Instance snapshots
 Manual local snapshots of worlds, mods, config, resource/shader packs and selected settings. Close Minecraft first; live snapshots are not guaranteed consistent. No recursive links, bounded depth/bytes/file count, partial copies removed on errors, session.lock and obvious secret filenames skipped. Config files can still contain private data: do not publish snapshots. No automatic deletion or restore; restore manually with the game closed. Automatic scheduling remains outstanding.
+
+## 0.28 Migration refinement
+Allowlisted game data import into a new directory, including worlds, mods, config and packs. Recognizes common nested minecraft directories, asks the user to select a specific folder when multiple candidates exist. No launcher account databases, runtimes or executables copied; no links, bounded size/depth. Imported mod JARs remain executable code when Minecraft runs, so import only trusted mods. Configs may contain private data and stay local. Import associates the result with the version/loader chosen at start.
