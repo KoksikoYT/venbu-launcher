@@ -19,7 +19,15 @@ fn main(){
  println!("cargo:rerun-if-changed=build.rs");
  println!("cargo:rerun-if-changed=../../branding/venbu-icon.png");
  let path=std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("venbu.ico");
- std::fs::write(&path,icon()).expect("write Venbu icon");
+ let bytes=icon();
+ std::fs::write(&path,&bytes).expect("write Venbu icon");
+ println!("cargo:rerun-if-env-changed=VENBU_ICON_EXPORT");
+ if let Some(export)=std::env::var_os("VENBU_ICON_EXPORT"){
+  let export=std::path::PathBuf::from(export);
+  assert!(export.is_absolute(),"icon export path must be absolute");
+  std::fs::create_dir_all(export.parent().expect("icon export parent")).expect("create icon export directory");
+  std::fs::write(export,&bytes).expect("export exact embedded Venbu icon");
+ }
  #[cfg(windows)] {
   let mut res=winres::WindowsResource::new();
   res.set_icon(path.to_str().expect("UTF-8 icon path")).set("ProductName","Venbu Launcher").set("FileDescription","Venbu Launcher").set("CompanyName","Venbu");

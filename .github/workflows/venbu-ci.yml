@@ -57,14 +57,12 @@ jobs:
         run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
         run: |
-          $messages = @(cargo build --release --locked --message-format=json)
-          if ($LASTEXITCODE -ne 0) {throw 'Release build failed'}
-          $buildScripts = @($messages | ForEach-Object {try {$_ | ConvertFrom-Json -ErrorAction Stop} catch {}} | Where-Object {$_.reason -eq 'build-script-executed' -and $_.out_dir -and (Split-Path (Split-Path $_.out_dir -Parent) -Leaf) -like 'venbu-launcher-*'})
-          if ($buildScripts.Count -ne 1) {throw 'Cannot determine Cargo build-script output directory'}
-          $icon = Join-Path $buildScripts[0].out_dir 'venbu.ico'
-          if (!(Test-Path -LiteralPath $icon -PathType Leaf)) {throw 'Generated Venbu icon missing'}
           New-Item -ItemType Directory -Force ci-branding | Out-Null
-          Copy-Item -LiteralPath $icon -Destination ci-branding/venbu.ico
+          $env:VENBU_ICON_EXPORT = Join-Path (Resolve-Path ci-branding).Path 'venbu.ico'
+          Remove-Item -LiteralPath $env:VENBU_ICON_EXPORT -Force -ErrorAction SilentlyContinue
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) {throw 'Release build failed'}
+          if (!(Test-Path -LiteralPath $env:VENBU_ICON_EXPORT -PathType Leaf)) {throw 'Build script did not export the embedded icon'}
       - name: Validate staged Venbu icon
         run: |
           $bytes=[IO.File]::ReadAllBytes((Resolve-Path ci-branding/venbu.ico).Path)
