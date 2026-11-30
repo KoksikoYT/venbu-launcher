@@ -1,0 +1,38 @@
+package pl.venbu.core;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.ParticlesMode;
+import net.minecraft.client.option.SimpleOption;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+@Mixin(MinecraftClient.class)
+public abstract class RenderMixin {
+ @Unique private final FrameController venbu$controller=new FrameController();
+ @Unique private final OptionOverride<ParticlesMode> venbu$particles=new OptionOverride<>();
+ @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
+ @Unique private final OptionOverride<Double> venbu$entities=new OptionOverride<>();
+ @Unique private long venbu$report;
+ @Unique private final MemoryMonitor venbu$memory=new MemoryMonitor();
+ @Unique private final int venbu$target=AdaptivePolicy.target(Integer.getInteger("venbu.targetFps",180));
+ @Unique private final boolean venbu$adaptive=Boolean.getBoolean("venbu.adaptive");
+ @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
+ @Inject(method="render",at=@At("HEAD"))
+ private void venbu$render(boolean tick,CallbackInfo ci){
+  MinecraftClient mc=(MinecraftClient)(Object)this;
+  long now=System.nanoTime();
+  boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
+  int level=venbu$controller.sample(now,active,venbu$target);
+  if(!venbu$adaptive)level=0;
+  var particles=mc.options.getParticles();
+  venbu$particles.apply(particles,AdaptivePolicy.reduceParticles(level)&&(particles.getValue()==ParticlesMode.ALL||venbu$particles.engaged),ParticlesMode.DECREASED);
+  venbu$shadows.apply(mc.options.getEntityShadows(),AdaptivePolicy.reduceShadows(level),false);
+  var entities=mc.options.getEntityDistanceScaling();
+  venbu$entities.apply(entities,level>=2,AdaptivePolicy.entityScale(entities.getValue(),level));
+  if(active&&venbu$controller.ready&&venbu$metrics&&now-venbu$report>10_000_000_000L){
+   venbu$report=now;Runtime r=Runtime.getRuntime();
+   System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,(r.totalMemory()-r.freeMemory())/1048576,venbu$memory.gcMillis(),AdaptivePolicy.memoryPressure(r.totalMemory()-r.freeMemory(),r.maxMemory()),level);
+  }
+ }
+}

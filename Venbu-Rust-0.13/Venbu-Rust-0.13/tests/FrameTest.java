@@ -1,0 +1,2 @@
+import pl.venbu.core.FrameController;
+public class FrameTest {public static void main(String[] args){var c=new FrameController();long t=1;for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(!c.ready||Math.abs(c.fps-100)>0.01||Math.abs(c.low-100)>0.01)throw new AssertionError();for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(c.sample(t,true,180)<1)throw new AssertionError();c.sample(t,false,180);if(c.ready)throw new AssertionError();System.out.println("PASS");}}
