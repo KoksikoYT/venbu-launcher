@@ -1,6 +1,6 @@
 param([Parameter(Mandatory=$true)][long]$RunId,[string]$Version='1.0.0')
 $ErrorActionPreference='Stop'
-$repo='KoksikoYT/venbu-launcher'
+$repo='MrVengance/venbu-launcher'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {throw 'Invalid version'}
 $raw=gh run view $RunId --repo $repo --json status,conclusion,headSha,headBranch,workflowName
 if ($LASTEXITCODE -ne 0) {throw 'Cannot read CI run'}

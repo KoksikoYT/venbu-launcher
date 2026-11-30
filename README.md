@@ -10,7 +10,7 @@ Independent, free Windows x64 launcher for Minecraft: Java Edition with a Rust/e
 - [Privacy information](PRIVACY.md)
 - [Security reporting](SECURITY.md)
 - [Release checklist](docs/RELEASE-CHECKLIST.md)
-- [CI builds](https://github.com/KoksikoYT/venbu-launcher/actions)
+- [CI builds](https://github.com/MrVengance/venbu-launcher/actions)
 
 Core currently has compile-tested targets 1.20.6, 1.21, 1.21.1, 1.21.2, 1.21.3, 1.21.4. Other game versions may launch without Core, but have not been comprehensively tested. No measured FPS advantage is claimed.
 

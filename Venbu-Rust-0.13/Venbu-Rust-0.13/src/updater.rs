@@ -3,8 +3,8 @@ use std::{fs,io::{Read,Write},path::{Path,PathBuf},time::Duration};
 use sha2::{Digest,Sha256};
 use serde_json::Value;
 type R<T>=Result<T,Box<dyn std::error::Error>>;
-const API:&str="https://api.github.com/repos/KoksikoYT/venbu-launcher/releases/latest";
-const DOWNLOAD_ROOT:&str="https://github.com/KoksikoYT/venbu-launcher/releases/download/";
+const API:&str="https://api.github.com/repos/MrVengance/venbu-launcher/releases/latest";
+const DOWNLOAD_ROOT:&str="https://github.com/MrVengance/venbu-launcher/releases/download/";
 const ASSET:&str="venbu-windows-x64.zip";
 const LIMIT:u64=128*1024*1024;
 #[derive(Clone,Debug)]
