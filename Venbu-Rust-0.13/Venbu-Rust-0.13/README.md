@@ -111,3 +111,6 @@ Reject Windows reserved device names in validated metadata paths and reparse poi
 
 ## 0.30 Benchmark reporting
 Local bounded parsing of periodic Core telemetry, numeric-only CSV export, mean window FPS, tail FPS, p95 frame time and heap usage. These are averages of sampled windows, not whole-session percentiles. BENCHMARK.md defines a controlled A/B protocol. No real performance result is claimed, and no data is sent remotely.
+
+## 0.31 Download integrity and rollback
+Verified replacements preserve the previous file until the new file is moved into place, with rollback on rename failure. Maven coordinates must resolve to validated paths, and cached loader libraries are rehashed using stored checksums. Local checksum caches are not publisher signatures. Tests exercise replacement and rollback without network access.
