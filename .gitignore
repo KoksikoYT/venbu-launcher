@@ -12,3 +12,5 @@ release-ready/
 .env
 settings.json
 **/venbu-game.log
+
+**/ci-branding/

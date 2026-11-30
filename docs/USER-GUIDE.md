@@ -1,5 +1,5 @@
 # Venbu user guide (development)
-1. Use a CI portable package or the Windows installer once the build succeeds. Extract the full portable ZIP, retaining core-versions next to the executable. Verify the source and SHA-256; a checksum is not a publisher signature.
+1. Use the standalone `Venbu-Setup-1.0.0-x64.exe` from an approved GitHub Release when published. During installation, optionally select the desktop shortcut (selected by default). CI test artifacts are ZIP-wrapped and need extraction; the public EXE release asset itself does not. Extract the full portable ZIP, retaining core-versions next to the executable. Verify the source and SHA-256; a checksum is not a publisher signature.
 2. Launch Venbu. The game catalog loads from Mojang. Select a game version and loader. Core is optional and only provided for supported Fabric targets.
 3. Sign in using the official Microsoft device authorization page. Never give the code or password to another person. If Minecraft Services denies access, check application approval, account restrictions and entitlement; do not bypass them.
 4. Choose a performance profile and RAM settings. Custom preserves graphics options. Use the game folder button to locate instance data.
