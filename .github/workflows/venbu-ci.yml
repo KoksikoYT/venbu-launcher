@@ -1,0 +1,71 @@
+name: Venbu Windows CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: venbu-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: Venbu-Rust-0.13/Venbu-Rust-0.13
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+      - name: Standalone Java unit tests
+        run: |
+          New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java tests/FrameTest.java tests/PolicyTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests FrameTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests PolicyTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Fabric Core
+        run: |
+          gradle -p core clean build --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path core/build/libs/venbu-core-0.3.0.jar)) { throw 'Required Core JAR missing' }
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+      - name: Check Rust
+        run: cargo check --all-targets
+      - name: Rust unit tests
+        run: cargo test --all-targets
+      - name: Build Windows launcher
+        run: cargo build --release
+      - name: Upload Core JAR
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: venbu-core-fabric-1.21.4
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-0.3.0.jar
+          if-no-files-found: warn
+      - name: Upload launcher
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: venbu-launcher-windows-x64
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/target/release/venbu-launcher.exe
+          if-no-files-found: error
