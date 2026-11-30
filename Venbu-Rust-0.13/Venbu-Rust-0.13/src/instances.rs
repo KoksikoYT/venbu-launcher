@@ -10,8 +10,8 @@ fn safe(p:&Path)->R<fs::Metadata>{
 }
 pub fn create(root:&Path)->R<PathBuf>{fs::create_dir_all(root)?;safe(root)?;let p=root.join(format!("instance-{}-{}",std::process::id(),stamp()));fs::create_dir(&p)?;Ok(p)}
 fn toggle_name(name:&str)->R<String>{
- if let Some(base)=name.strip_suffix(".jar.disabled"){if base.is_empty(){return Err(invalid("Nieprawidłowa nazwa moda"))}return Ok(format!("{base}.jar"))}
- if name.ends_with(".jar")&&name.len()>4{return Ok(format!("{name}.disabled"))}
+ if let Some(base)=crate::mod_library::disabled_base(name){if base.len()<=4{return Err(invalid("Nieprawidłowa nazwa moda"))}return Ok(base.to_owned())}
+ if crate::mod_library::active_name(name)&&name.len()>4{return Ok(format!("{name}.disabled"))}
  Err(invalid("Wybierz plik JAR lub JAR.disabled"))
 }
 pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{

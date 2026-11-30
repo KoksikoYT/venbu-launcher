@@ -1,0 +1,75 @@
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,BTreeMap}};
+type R<T>=Result<T,Box<dyn std::error::Error>>;
+#[derive(Debug,Clone)]
+pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub error:Option<String>}
+pub fn disabled_base(name:&str)->Option<&str>{
+ let lower=name.to_ascii_lowercase();
+ for suffix in [".disabled",".off",".disable",".inactive"]{if lower.ends_with(suffix){let b=&name[..name.len()-suffix.len()];if b.to_ascii_lowercase().ends_with(".jar"){return Some(b)}}}
+ None
+}
+pub fn active_name(name:&str)->bool{name.to_ascii_lowercase().ends_with(".jar")}
+pub fn plain(p:&Path)->R<fs::Metadata>{
+ let m=fs::symlink_metadata(p)?;
+ if m.file_type().is_symlink(){return Err("Dowiązanie symboliczne w folderze modów".into())}
+ #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Reparse point w folderze modów".into())}}
+ Ok(m)
+}
+fn entry(z:&mut zip::ZipArchive<fs::File>,name:&str)->R<Option<String>>{
+ match z.by_name(name){Ok(f)=>{let mut b=String::new();f.take(1024*1024+1).read_to_string(&mut b)?;if b.len()>1024*1024{return Err("Za duże metadane moda".into())}Ok(Some(b))},Err(zip::result::ZipError::FileNotFound)=>Ok(None),Err(e)=>Err(e.into())}
+}
+pub fn describe(path:&Path)->R<ModFile>{
+ let name=path.file_name().and_then(|n|n.to_str()).ok_or("Nieprawidłowa nazwa moda")?.to_owned();
+ if !plain(path)?.is_file(){return Err("Mod nie jest zwykłym plikiem".into())}
+ let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;
+ let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();
+ if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
+ if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
+ for (file,loader) in [("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
+  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
+ }
+ Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders})
+}
+pub fn scan(dir:&Path)->R<Vec<ModFile>>{
+ let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
+ if !plain(&root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
+ let mut rows=Vec::new();
+ for e in fs::read_dir(root)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();if !active_name(&name)&&disabled_base(&name).is_none(){continue}
+  if rows.len()>=2000{return Err("Limit 2000 modów".into())}
+  let path=e.path();match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),error:Some(e.to_string())})}
+ }
+ rows.sort_by_key(|m|m.name.to_ascii_lowercase());Ok(rows)
+}
+pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
+pub fn detected_loader(rows:&[ModFile])->Option<&'static str>{
+ let mut possibilities:BTreeSet<&str>=["fabric","quilt","forge","neoforge"].into_iter().collect();let mut known=0;
+ for m in rows.iter().filter(|m|m.enabled&&!m.loaders.is_empty()){known+=1;possibilities.retain(|l|supports(m,l));}
+ if known==0{return None}
+ if possibilities.len()==1{return possibilities.into_iter().next()}
+ if possibilities.len()==2&&possibilities.contains("fabric")&&possibilities.contains("quilt"){return Some("fabric")}
+ None
+}
+pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{
+ let rows=scan(dir)?;let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
+ for m in rows.iter().filter(|m|!m.enabled){if m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
+  match crate::instances::toggle_mod(dir,&m.path){Ok(_)=>{occupied.extend(m.ids.iter().cloned());done+=1},Err(_)=>skipped+=1}
+ }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))
+}
+pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
+ if !plain(dst)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
+ let mut installed:Vec<PathBuf>=Vec::new();
+ let r=(||->R<usize>{for file in files{
+  if file.parent()!=Some(stage)||!plain(file)?.is_file(){return Err("Nieprawidłowy plik staging".into())}
+  let target=dst.join(file.file_name().ok_or("Brak nazwy")?);
+  let mut out=fs::OpenOptions::new().write(true).create_new(true).open(&target)?;
+  installed.push(target);
+  std::io::copy(&mut fs::File::open(file)?,&mut out)?;out.flush()?;out.sync_all()?;
+ }Ok(installed.len())})();
+ if r.is_err(){for path in installed{let _=fs::remove_file(path);}}r
+}
+#[cfg(test)]mod tests{
+ use super::*;
+ fn root()->PathBuf{let p=std::env::temp_dir().join(format!("venbu-mod-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(p.join("mods")).unwrap();p}
+ fn jar(path:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn imported_disabled_and_duplicates(){let p=root();jar(&p.join("mods/a.jar"),"a");jar(&p.join("mods/b.jar.off"),"b");jar(&p.join("mods/a-copy.jar.disabled"),"a");let rows=scan(&p).unwrap();assert_eq!(detected_loader(&rows),Some("fabric"));enable_compatible(&p,"fabric").unwrap();assert!(p.join("mods/b.jar").exists());assert!(p.join("mods/a-copy.jar.disabled").exists());fs::remove_dir_all(p).unwrap();}
+ #[test]fn merging_never_overwrites(){let p=root();let d=p.join("mods");let stage=p.join("stage");fs::create_dir(&stage).unwrap();fs::write(d.join("old.jar"),b"old").unwrap();fs::write(stage.join("new.jar"),b"new").unwrap();fs::write(stage.join("old.jar"),b"bad").unwrap();assert!(install_new(&stage,&d,&[stage.join("new.jar"),stage.join("old.jar")]).is_err());assert_eq!(fs::read(d.join("old.jar")).unwrap(),b"old");assert!(!d.join("new.jar").exists());assert_eq!(install_new(&stage,&d,&[stage.join("new.jar")]).unwrap(),1);fs::remove_dir_all(p).unwrap();}
+}

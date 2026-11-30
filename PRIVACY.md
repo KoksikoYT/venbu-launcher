@@ -11,3 +11,5 @@ Version manifests, game assets, runtimes, loader metadata and optional mods are 
 Use the account sign-out button, disable update checks, and delete or retain your local backups as desired. Close the game before moving its files. Uninstalling the standalone installer intentionally preserves game data. For packaged installs, Windows may manage app data differently. Privacy inquiries and security reports should not include account credentials or raw logs; use the repository's contact route.
 
 This development notice must be reviewed against the final distribution and data flows before Store submission.
+
+When the user explicitly requests the FPS pack, Venbu sends SHA-1 hashes of active local mod JARs to Modrinth to identify known releases and dependencies. No filenames or JAR contents are included in this lookup.
