@@ -96,3 +96,6 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 
 ## 0.25 UI refinement
 - Consistent section hierarchy, responsive tab widths, improved typography and contrast, selected instance mod count and enabled/disabled indicators, distinct status panel with activity spinner. UI remains egui and does not add a background service. Visual testing at different DPI and window sizes is still required.
+
+## 0.26 Automatic update preparation
+Optional automatic download and side-by-side installation after a successful update check. Default off. Prepared versions are rechecked byte for byte against the verified archive before reuse. No silent execution, no admin privileges and no replacement of the currently running EXE. The user explicitly starts the new version. Public stable release assets are still required.

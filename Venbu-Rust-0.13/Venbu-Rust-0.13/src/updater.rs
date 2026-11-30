@@ -107,9 +107,25 @@ pub fn install_side_by_side(update:&Update,downloads:&Path,root:&Path)->R<PathBu
  let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
  fs::create_dir_all(root)?;
  let dst=root.join(&update.tag);
- if dst.exists(){return Err("Ta wersja jest już przygotowana; otwórz folder instalacji".into())}
+ if dst.exists(){verify_prepared(std::io::Cursor::new(&bytes),&dst)?;return Ok(dst.join("venbu-launcher.exe"))}
  let stage=root.join(format!(".stage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));fs::create_dir(&stage)?;
  let r=(||->R<()>{extract_package(std::io::Cursor::new(bytes),&stage)?;fs::rename(&stage,&dst)?;Ok(())})();
  if r.is_err(){let _=fs::remove_dir_all(&stage);}r?;Ok(dst.join("venbu-launcher.exe"))
 }
 #[cfg(test)]mod install_tests{use super::*;#[test]fn allowlist(){assert!(allowed_entry("venbu-launcher.exe"));assert!(allowed_entry("core-versions/venbu-core-1.21.4.jar"));for name in ["../venbu-launcher.exe","core-versions/../evil.exe","core-versions/venbu-core-../../x.jar","anything.dll","C:/venbu-launcher.exe"]{assert!(!allowed_entry(name));}}}
+
+fn verify_prepared(input:impl Read+std::io::Seek,root:&Path)->R<()>{
+ let mut archive=zip::ZipArchive::new(input)?;
+ let mut expected=std::collections::BTreeSet::new();let mut total=0u64;
+ if archive.len()>256{return Err("Za dużo plików w pakiecie".into())}
+ for i in 0..archive.len(){let mut entry=archive.by_index(i)?;let name=entry.name().to_owned();if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
+ if !allowed_entry(&name)||!expected.insert(name.clone()){return Err("Nieprawidłowy plik pakietu".into())}
+ total=total.checked_add(entry.size()).ok_or("Przekroczony rozmiar")?;if total>MAX_UNPACKED{return Err("Pakiet po rozpakowaniu jest za duży".into())}
+ let path=root.join(&name);let meta=fs::symlink_metadata(&path)?;if !meta.is_file()||meta.len()!=entry.size(){return Err("Zmieniono przygotowaną aktualizację".into())}
+ let mut actual=fs::File::open(path)?;let mut a=[0u8;65536];let mut b=[0u8;65536];let mut remaining=entry.size();while remaining>0{let n=remaining.min(a.len() as u64) as usize;entry.read_exact(&mut a[..n])?;actual.read_exact(&mut b[..n])?;if a[..n]!=b[..n]{return Err("Zmieniono przygotowaną aktualizację".into())}remaining-=n as u64;}
+ }
+ if !expected.contains("venbu-launcher.exe"){return Err("Brak launchera".into())}
+ // Extra files beside an EXE could affect DLL loading. Reject them rather than running.
+ for e in fs::read_dir(root)?{let e=e?;let n=e.file_name().to_string_lossy().into_owned();if n=="core-versions"&&e.file_type()?.is_dir(){for core in fs::read_dir(e.path())?{let core=core?;if !core.file_type()?.is_file()||!expected.contains(&format!("core-versions/{}",core.file_name().to_string_lossy())){return Err("Nieoczekiwany plik aktualizacji".into())}}}else if !e.file_type()?.is_file()||!expected.contains(&n){return Err("Nieoczekiwany plik aktualizacji".into())}}
+ Ok(())
+}
