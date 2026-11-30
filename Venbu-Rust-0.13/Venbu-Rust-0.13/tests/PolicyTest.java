@@ -4,4 +4,8 @@ public class PolicyTest {public static void main(String[] args){
  if(AdaptivePolicy.reduceParticles(0)||!AdaptivePolicy.reduceShadows(1))throw new AssertionError();
  if(!AdaptivePolicy.memoryPressure(85,100)||AdaptivePolicy.memoryPressure(84,100)||AdaptivePolicy.memoryPressure(1,0))throw new AssertionError();
  if(AdaptivePolicy.target(0)!=30||AdaptivePolicy.target(999)!=360)throw new AssertionError();
+ if(AdaptivePolicy.effectiveTarget(180,60,144,true)!=60||AdaptivePolicy.effectiveTarget(0,260,165,false)!=165)throw new AssertionError();
+ if(AdaptivePolicy.deferChunks(1)||!AdaptivePolicy.deferChunks(2))throw new AssertionError();
+ if(!AdaptivePolicy.hudCacheFresh(100,50)||AdaptivePolicy.hudCacheFresh(100_000_001,1))throw new AssertionError();
+ if(AdaptivePolicy.pressureLevel(90,100,200,1000)!=1||AdaptivePolicy.pressureLevel(50,100,200,1000)!=0)throw new AssertionError();
  System.out.println("Policy PASS");}}

@@ -1,7 +1,7 @@
 package pl.venbu.core;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.particle.ParticlesMode;
-import net.minecraft.client.option.SimpleOption;
+import net.minecraft.client.render.ChunkBuilderMode;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,10 +13,12 @@ public abstract class RenderMixin {
  @Unique private final OptionOverride<ParticlesMode> venbu$particles=new OptionOverride<>();
  @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
  @Unique private final OptionOverride<Double> venbu$entities=new OptionOverride<>();
- @Unique private long venbu$report, venbu$lastOptions;
+ @Unique private final OptionOverride<ChunkBuilderMode> venbu$chunks=new OptionOverride<>();
+ @Unique private long venbu$report, venbu$lastOptions, venbu$targetPoll;
+ @Unique private int venbu$effectiveTarget=120;
  @Unique private int venbu$lastLevel=-1;
  @Unique private final MemoryMonitor venbu$memory=new MemoryMonitor();
- @Unique private final int venbu$target=AdaptivePolicy.target(Integer.getInteger("venbu.targetFps",180));
+ @Unique private final int venbu$target=Integer.getInteger("venbu.targetFps",0);
  @Unique private final boolean venbu$adaptive=Boolean.getBoolean("venbu.adaptive");
  @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
  @Inject(method="render",at=@At("HEAD"))
@@ -24,7 +26,8 @@ public abstract class RenderMixin {
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
-  int level=venbu$controller.sample(now,active,venbu$target);
+  if(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0){venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());}
+  int level=venbu$controller.sample(now,active,venbu$effectiveTarget);
   if(!venbu$adaptive)level=0;
   // Apply on transitions, otherwise at most four times per second.
   if(level!=venbu$lastLevel||now-venbu$lastOptions>=250_000_000L){
@@ -32,12 +35,14 @@ public abstract class RenderMixin {
   var particles=mc.options.getParticles();
   venbu$particles.apply(particles,AdaptivePolicy.reduceParticles(level)&&(particles.getValue()==ParticlesMode.ALL||venbu$particles.engaged),ParticlesMode.DECREASED);
   venbu$shadows.apply(mc.options.getEntityShadows(),AdaptivePolicy.reduceShadows(level),false);
+  var chunks=mc.options.getChunkBuilderMode();
+  venbu$chunks.apply(chunks,AdaptivePolicy.deferChunks(level)&&(chunks.getValue()==ChunkBuilderMode.NEARBY||venbu$chunks.engaged),ChunkBuilderMode.PLAYER_AFFECTED);
   var entities=mc.options.getEntityDistanceScaling();
   venbu$entities.apply(entities,level>=2,AdaptivePolicy.entityScale(entities.getValue(),level));
   }
   if(active&&venbu$controller.ready&&venbu$metrics&&now-venbu$report>10_000_000_000L){
-   venbu$report=now;Runtime r=Runtime.getRuntime();
-   System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,(r.totalMemory()-r.freeMemory())/1048576,venbu$memory.gcMillis(),AdaptivePolicy.memoryPressure(r.totalMemory()-r.freeMemory(),r.maxMemory()),level);
+   long elapsed=venbu$report==0?0:(now-venbu$report)/1_000_000L;venbu$report=now;Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();
+   System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,(r.totalMemory()-r.freeMemory())/1048576,gc,AdaptivePolicy.memoryPressure(r.totalMemory()-r.freeMemory(),r.maxMemory()),AdaptivePolicy.pressureLevel(r.totalMemory()-r.freeMemory(),r.maxMemory(),gc,elapsed),venbu$effectiveTarget,level);
   }
  }
 }

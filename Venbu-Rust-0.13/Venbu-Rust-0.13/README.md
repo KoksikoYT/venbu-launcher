@@ -41,3 +41,12 @@ Library inheritance overrides by Maven group/artifact/classifier; Maven extensio
 
 ## 0.14
 Centered, scrollable minimalist UI with larger controls, consistent dark violet theme, package-derived version label and continued repaint during asynchronous operations. Hardware-aware asset download concurrency and logical CPU reporting. Modrinth dependency resolver checks required versions, known incompatibilities and SHA1, stages downloads before replacing an empty mods directory; no backtracking or full conflict guarantees. Adaptive Core checks options on level changes or every 250 ms, rather than every frame. Smart Chunks/HUD rely on compatible third-party optimization mods where available; no custom chunk/HUD algorithm yet. Minecraft authentication remains pending approval. Game runtime and FPS effects remain unverified.
+
+## 0.15 Performance Update
+- Smart Chunks: opt-in Maximum FPS adapts vanilla chunk rebuild mode from NEARBY to PLAYER_AFFECTED only at sustained pressure; no simulation change or custom chunk scheduler.
+- Smart HUD: experimental 100 ms right-side F3 text cache in singleplayer, no modification to gameplay HUD. Rendering/entities keep reversible controls. Frame controller follows refresh rate, game FPS limit and vsync, resets on target changes.
+- Smart Memory: extra system reserve on higher-RAM systems, GC pressure telemetry; no forced GC. JVM flags depend on Java version and heap.
+- Fast Launch/Cache: verified version metadata cache, streamed SHA256-checked Java archives staged before publication, dynamic asset work queue and per-download temporary filenames. Assets still hash-checked. No bypass of authentication.
+- Resolver: trial selection of up to five compatible root releases, excludes roots that cannot resolve required dependencies or declared conflicts; not full backtracking, no guarantee of mixin compatibility.
+- Hardware summary: CPU/GPU names from Windows CIM on a worker thread; all adapters listed, no active-GPU determination. Existing GUI retained.
+- Core integration targets Fabric 1.21.4 only. Runtime, benchmarks, F3 cache, chunk changes and full launcher compatibility require game testing. No measured FPS improvement yet.

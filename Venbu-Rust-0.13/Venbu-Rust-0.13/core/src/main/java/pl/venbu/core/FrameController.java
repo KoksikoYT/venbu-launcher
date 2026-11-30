@@ -2,12 +2,13 @@ package pl.venbu.core;
 import java.util.Arrays;
 public final class FrameController {
  private final long[] samples=new long[4096], scratch=new long[4096];
- private int count,cursor,bad,good,level;
+ private int count,cursor,bad,good,level,lastTarget;
  private long last,window,frames,total;
  public double fps,p95,low,low01;
  public boolean ready;
  public int sample(long now,boolean active,int target){
   if(!active){reset();return 0;}
+  if(lastTarget!=target){reset();lastTarget=target;}
   if(last==0){last=window=now;return level;}
   long dt=now-last;last=now;
   if(dt<=0)return level;
@@ -17,11 +18,11 @@ public final class FrameController {
   System.arraycopy(samples,0,scratch,0,count);Arrays.sort(scratch,0,count);
   fps=1e9*frames/total;p95=scratch[(int)((count-1)*.95)]/1e6;
   low=tailFps(.01);low01=tailFps(.001);ready=true;
-  double budget=1000.0/Math.max(30,target);
-  if(p95>budget*1.25){bad++;good=0;}else if(p95<budget*.85){good++;bad=0;}else{bad=good=0;}
+  double budget=1000.0/Math.max(10,target);
+  if(p95>budget*1.25 && fps<target*.95){bad++;good=0;}else if(p95<budget*.85){good++;bad=0;}else{bad=good=0;}
   if(bad>=2){level=Math.min(2,level+1);bad=0;}if(good>=4){level=Math.max(0,level-1);good=0;}
   count=cursor=0;frames=total=0;window=now;return level;
  }
  private double tailFps(double fraction){int n=Math.max(1,(int)Math.ceil(count*fraction));double sum=0;for(int i=count-n;i<count;i++)sum+=scratch[i];return 1e9*n/sum;}
- public void reset(){last=window=frames=total=0;count=cursor=bad=good=level=0;ready=false;}
+ public void reset(){last=window=frames=total=0;count=cursor=bad=good=level=lastTarget=0;ready=false;}
 }
