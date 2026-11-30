@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40']
   pull_request:
   workflow_dispatch:
 
@@ -132,6 +132,7 @@ jobs:
         shell: pwsh
         working-directory: .
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: venbu-launcher-windows-x64
@@ -162,4 +163,24 @@ jobs:
         with:
           name: venbu-release-ready
           path: release-ready/
+          if-no-files-found: error
+      - name: Build Windows installer
+        run: |
+          $cargo = Get-Content 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml' -Raw
+          if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Version missing' }
+          ./packaging/Build-Installer.ps1 -PackageDir package -OutputDir installer -Version $Matches[1]
+      - name: Smoke test installer and uninstaller
+        run: |
+          $setup = Get-ChildItem installer -Filter '*.exe' | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'venbu-installer-smoke'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dest") -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$dest/venbu-launcher.exe")) { throw 'Install smoke test failed' }
+          if (!(Test-Path "$dest/core-versions/venbu-core-1.21.4.jar")) { throw 'Core missing in installed folder' }
+          $uninstall=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
+          $p=Start-Process -FilePath $uninstall.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe")) { throw 'Uninstall smoke test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-windows-installer
+          path: installer/
           if-no-files-found: error

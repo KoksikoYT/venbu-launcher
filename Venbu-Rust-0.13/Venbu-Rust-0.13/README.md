@@ -120,3 +120,6 @@ Staged settings writes with a previous valid JSON copy, bounded loading and expl
 
 ## 0.33 Runtime archive safety
 Bounded ZIP extraction rejects invalid paths, symlink entries, duplicate file names and reparse points. Uses staged replacement for extracted files. Java archives have a compressed size limit and runtime discovery is bounded, preferring bin/java.exe. Existing runtimes still require real launch testing; the strict archive path policy may reject unusual archive layouts.
+
+## 0.40 Windows installer
+Inno Setup per-user x64 installer with optional desktop shortcut, Start menu entry and uninstaller. CI builds the installer and runs a silent installation/uninstallation smoke test without launching Minecraft. Game data in LocalAppData/Venbu is intentionally preserved. Installer is unsigned until a trusted publisher signing workflow is configured. No Store submission yet.

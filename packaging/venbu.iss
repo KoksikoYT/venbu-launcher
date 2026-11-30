@@ -1,0 +1,40 @@
+#ifndef AppVersion
+  #define AppVersion "0.40.0"
+#endif
+#ifndef PackageDir
+  #define PackageDir "..\package"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\installer"
+#endif
+[Setup]
+AppId=VenbuLauncher
+AppName=Venbu Launcher
+AppVersion={#AppVersion}
+AppPublisher=Venbu
+AppPublisherURL=https://github.com/KoksikoYT/venbu-launcher
+AppSupportURL=https://github.com/KoksikoYT/venbu-launcher/issues
+DefaultDirName={localappdata}\Programs\Venbu Launcher
+DefaultGroupName=Venbu Launcher
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutputDir}
+OutputBaseFilename=Venbu-Setup-{#AppVersion}-x64
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\venbu-launcher.exe
+CloseApplications=yes
+RestartApplications=no
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+[Files]
+Source: "{#PackageDir}\venbu-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PackageDir}\core-versions\*.jar"; DestDir: "{app}\core-versions"; Flags: ignoreversion
+[Icons]
+Name: "{autoprograms}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+[Run]
+Filename: "{app}\venbu-launcher.exe"; Description: "Start Venbu Launcher"; Flags: nowait postinstall skipifsilent
