@@ -83,3 +83,7 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 
 ## 0.21 Side-by-side update installation
 - User-initiated installation from a verified GitHub release ZIP to a new version-specific local directory. Strict file allowlist, extraction size bounds, no traversal or overwrite of existing versions. Explicit button starts the new launcher and closes the old one. Does not change old shortcuts or delete the previous installation. The existing EXE remains a rollback option. Independent publisher signing is still outstanding; no silent execution or installation.
+
+## 0.22 Core compatibility expansion
+- CI candidates now include Minecraft 1.20.6, 1.21 and 1.21.2 alongside 1.21.1, 1.21.3 and 1.21.4. All use Java 21. Compatibility is not asserted until CI and in-game tests pass.
+- Mapping adapter for older ParticlesMode package. Core JAR installation validates exact Minecraft metadata. Known previously managed Core binaries can be replaced with a retained backup; unrelated or untracked modified binaries are not overwritten. First upgrade from older launchers may require manually moving their Core JAR out of mods.

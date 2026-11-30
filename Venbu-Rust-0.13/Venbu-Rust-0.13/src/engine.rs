@@ -139,19 +139,81 @@ for (name,obj) in objects {if idx["virtual"]==true||idx["map_to_resources"]==tru
  progress("Przygotowanie instancji i ustawień");let java=runtime;if use_fabric {install_core(dir,mc)?;}if mc=="1.21.4"{optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|mut x:String|{for(k,v)in &vars{x=x.replace(&format!("${{{k}}}"),v);}x};let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let mut cmd=Command::new(java);cmd.arg("-Dvenbu.metrics=true").arg(format!("-Dvenbu.adaptive={}",profile==0)).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(log_path)?;cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));cmd.spawn()?;Ok(())}
 
 fn install_core(dir:&Path,mc:&str)->R<()> {
- let bytes: &[u8]=if mc=="1.21.4"{include_bytes!("../core/build/libs/venbu-core-0.3.0.jar")}else{
-  let Some(exe)=std::env::current_exe().ok() else{return Ok(())};
-  let Some(parent)=exe.parent() else{return Ok(())};
-  let path=parent.join("core-versions").join(format!("venbu-core-{mc}.jar"));
-  if !path.is_file(){return Ok(())}
-  return install_external_core(dir,&path,mc);
- };
- let mods=dir.join("mods");fs::create_dir_all(&mods)?;
- let dest=mods.join("venbu-core-0.3.0.jar");
- for entry in fs::read_dir(&mods)? {let p=entry?.path();if p==dest||p.extension().and_then(|x|x.to_str())!=Some("jar"){continue}let mut z=zip::ZipArchive::new(fs::File::open(&p)?)?;if let Ok(f)=z.by_name("fabric.mod.json"){let v:Value=serde_json::from_reader(f.take(1048576))?;if v["id"]=="venbu_core"{return Err("Usuń poprzednią wersję Venbu Core z folderu mods".into())}};}
- if dest.exists(){if fs::read(&dest)?!=bytes{return Err("Istniejący Venbu Core różni się od wbudowanego".into())}}else{use std::io::Write;let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&dest)?;f.write_all(bytes)?;}Ok(())
+ safe_component(mc)?;
+ if mc=="1.21.4"{
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-0.3.0.jar"),"venbu-core-0.3.0.jar")
+ }
+ let exe=std::env::current_exe()?;let Some(parent)=exe.parent()else{return Ok(())};
+ let name=format!("venbu-core-{mc}.jar");
+ let path=parent.join("core-versions").join(&name);
+ if !path.is_file(){return Ok(())}
+ if fs::metadata(&path)?.len()>32*1024*1024{return Err("Venbu Core JAR too large".into())}
+ install_core_bytes(dir,mc,&fs::read(path)?,&name)
 }
-
+fn core_metadata(bytes:&[u8])->R<Value>{
+ let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+ Ok(serde_json::from_reader(archive.by_name("fabric.mod.json")?.take(1048576))?)
+}
+fn core_digest(bytes:&[u8])->String{format!("{:x}",sha2::Sha256::digest(bytes))}
+fn core_receipt(dir:&Path,bytes:&[u8])->PathBuf{dir.join(format!("{}.receipt",core_digest(bytes)))}
+fn write_core_receipt(dir:&Path,bytes:&[u8],name:&str)->R<()>{
+ use std::io::Write;
+ let p=core_receipt(dir,bytes);
+ if p.exists(){if fs::read_to_string(&p)?!=name{return Err("Core receipt mismatch".into())}return Ok(())}
+ let mut f=fs::OpenOptions::new().create_new(true).write(true).open(p)?;f.write_all(name.as_bytes())?;f.sync_all()?;Ok(())
+}
+fn install_core_bytes(dir:&Path,mc:&str,bytes:&[u8],name:&str)->R<()>{
+ use std::io::Write;
+ safe_component(name)?;
+ let meta=core_metadata(bytes)?;
+ if meta["id"]!="venbu_core"||meta["depends"]["minecraft"]!=mc{return Err("Niekompatybilny Venbu Core".into())}
+ let mods=dir.join("mods");let managed=dir.join("venbu-core-managed");fs::create_dir_all(&mods)?;fs::create_dir_all(&managed)?;
+ let dest=mods.join(name);
+ for entry in fs::read_dir(&mods)?{
+  let p=entry?.path();if p==dest||p.extension().and_then(|x|x.to_str())!=Some("jar"){continue}
+  let mut z=zip::ZipArchive::new(fs::File::open(&p)?)?;
+  if let Ok(f)=z.by_name("fabric.mod.json"){let v:Value=serde_json::from_reader(f.take(1048576))?;if v["id"]=="venbu_core"{return Err("Przenieś dodatkowy Venbu Core poza folder mods".into())}};
+ }
+ let old=if dest.exists(){
+  if fs::symlink_metadata(&dest)?.file_type().is_symlink()||fs::metadata(&dest)?.len()>32*1024*1024{return Err("Invalid installed Core file".into())}
+  let old=fs::read(&dest)?;
+  if old==bytes{write_core_receipt(&managed,bytes,name)?;return Ok(())}
+  if fs::read_to_string(core_receipt(&managed,&old)).ok().as_deref()!=Some(name){return Err("Istniejący Venbu Core nie jest zarządzany przez tę wersję. Przenieś go poza mods, aby zachować kopię.".into())}
+  Some(old)
+ }else{None};
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+ let stage=managed.join(format!(".core-{}-{stamp}.part",std::process::id()));
+ let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&stage)?;
+ if let Err(err)=f.write_all(bytes).and_then(|_|f.sync_all()){drop(f);let _=fs::remove_file(stage);return Err(err.into())}drop(f);
+ let backup=managed.join(format!("backup-{stamp}-{name}"));
+ let result=(||->R<()>{
+  write_core_receipt(&managed,bytes,name)?;
+  if old.is_some(){fs::rename(&dest,&backup)?;}
+  if let Err(err)=fs::rename(&stage,&dest){if old.is_some(){let _=fs::rename(&backup,&dest);}return Err(err.into())}
+  Ok(())
+ })();if result.is_err(){let _=fs::remove_file(&stage);}result
+}
+#[cfg(test)]mod core_install_tests{
+ use super::*;
+ fn jar(mc:&str,version:&str)->Vec<u8>{
+  use std::io::Write;
+  let mut z=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+  z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();
+  z.write_all(&serde_json::to_vec(&serde_json::json!({"id":"venbu_core","version":version,"depends":{"minecraft":mc}})).unwrap()).unwrap();
+  z.finish().unwrap().into_inner()
+ }
+ #[test]fn managed_update_and_version_check(){
+  let dir=std::env::temp_dir().join(format!("venbu-core-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  fs::create_dir_all(&dir).unwrap();
+  let a=jar("1.21.4","1");let b=jar("1.21.4","2");
+  assert!(install_core_bytes(&dir,"1.21.3",&a,"venbu-core-0.3.0.jar").is_err());
+  install_core_bytes(&dir,"1.21.4",&a,"venbu-core-0.3.0.jar").unwrap();
+  install_core_bytes(&dir,"1.21.4",&b,"venbu-core-0.3.0.jar").unwrap();
+  assert_eq!(fs::read(dir.join("mods/venbu-core-0.3.0.jar")).unwrap(),b);
+  assert!(fs::read_dir(dir.join("venbu-core-managed")).unwrap().flatten().any(|e|e.file_name().to_string_lossy().starts_with("backup-")));
+  fs::remove_dir_all(dir).unwrap();
+ }
+}
 // Official installer UI fallback supports installers without a headless client flag.
 fn install_forge(c:&reqwest::blocking::Client,root:&Path,mc:&str,java:&Path,neo:bool,meta:&Value)->R<Value>{
  let (base,artifact,version)=if neo && mc!="1.20.1" {
@@ -172,16 +234,6 @@ fn install_forge(c:&reqwest::blocking::Client,root:&Path,mc:&str,java:&Path,neo:
  let status=Command::new(java).arg("-jar").arg(&installer).arg("--installClient").arg(root).status()?;
  if !status.success()||!target.is_file(){let _=Command::new(java).arg("-jar").arg(&installer).status()?;}if !target.is_file(){return Err(format!("Installer did not finish. Open {} and select Install client, directory: {}",installer.display(),root.display()).into())}
  let installed:Value=serde_json::from_slice(&fs::read(target)?)?;if installed["id"]!=profile["id"]{return Err("Unexpected installed profile".into())}Ok(installed)
-}
-
-fn install_external_core(dir:&Path,path:&Path,mc:&str)->R<()> {
- let mut archive=zip::ZipArchive::new(fs::File::open(path)?)?;
- let meta:Value=serde_json::from_reader(archive.by_name("fabric.mod.json")?.take(1048576))?;
- if meta["id"]!="venbu_core" || meta["depends"]["minecraft"]!=mc{return Err("Niekompatybilny Venbu Core".into())}
- let mods=dir.join("mods");fs::create_dir_all(&mods)?;
- let dest=mods.join(format!("venbu-core-{mc}.jar"));
- if dest.exists(){if fs::read(&dest)?!=fs::read(path)?{return Err("Konflikt wersji Venbu Core".into())}}else{fs::copy(path,dest)?;}
- Ok(())
 }
 
 #[cfg(test)] mod compatibility_tests {use super::*;#[test]fn maven_classifier_extension(){assert_eq!(maven("a.b:c:1:win@zip").unwrap(),"a/b/c/1/c-1-win.zip");}#[test]fn legacy_quoted(){assert_eq!(legacy_args("--name \"two words\" --demo"),vec!["--name","two words","--demo"]);}#[test]fn loader_overrides(){let a=serde_json::json!([{"name":"a:b:1"},{"name":"a:b:1:natives"}]);let b=serde_json::json!([{"name":"a:b:2"}]);let v=merged_libraries(&a,&b);assert_eq!(v.len(),2);assert_eq!(v[0]["name"],"a:b:2");}}

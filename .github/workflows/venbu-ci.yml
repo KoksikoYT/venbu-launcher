@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22']
   pull_request:
   workflow_dispatch:
 
@@ -77,6 +77,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - mc: '1.20.6'
+            yarn: '1.20.6+build.3'
+          - mc: '1.21'
+            yarn: '1.21+build.9'
+          - mc: '1.21.2'
+            yarn: '1.21.2+build.1'
           - mc: '1.21.1'
             yarn: '1.21.1+build.3'
           - mc: '1.21.3'
@@ -138,7 +144,7 @@ jobs:
       - name: Verify package layout
         run: |
           if (!(Test-Path package/venbu-launcher.exe)) { throw 'Launcher missing' }
-          foreach ($mc in @('1.21.1','1.21.3','1.21.4')) {
+          foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) {
             if (!(Test-Path "package/core-versions/venbu-core-$mc.jar")) { throw "Core $mc missing" }
           }
       - uses: actions/upload-artifact@v4

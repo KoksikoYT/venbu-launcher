@@ -21,7 +21,7 @@ processResources {
 
 // Generate a mapping-specific copy of the Java sources without editing the shared source tree.
 // Minecraft 1.21.1 moved ParticlesMode to a different package in the later 1.21 line.
-if (mc == '1.21.1') {
+if (mc in ['1.20.6', '1.21', '1.21.1']) {
  def adapted = layout.buildDirectory.dir('generated/venbu/java')
  tasks.register('adaptVenbuSources', Sync) {
   from('src/main/java')
