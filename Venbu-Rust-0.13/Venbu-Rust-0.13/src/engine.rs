@@ -152,7 +152,9 @@ fn install_core(dir:&Path,mc:&str)->R<()> {
 }
 fn core_metadata(bytes:&[u8])->R<Value>{
  let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
- Ok(serde_json::from_reader(archive.by_name("fabric.mod.json")?.take(1048576))?)
+ let entry=archive.by_name("fabric.mod.json")?;
+ let metadata:Value=serde_json::from_reader(entry.take(1048576))?;
+ Ok(metadata)
 }
 fn core_digest(bytes:&[u8])->String{format!("{:x}",sha2::Sha256::digest(bytes))}
 fn core_receipt(dir:&Path,bytes:&[u8])->PathBuf{dir.join(format!("{}.receipt",core_digest(bytes)))}
