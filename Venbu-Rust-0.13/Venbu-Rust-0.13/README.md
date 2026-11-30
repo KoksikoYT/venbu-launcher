@@ -50,3 +50,9 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Resolver: trial selection of up to five compatible root releases, excludes roots that cannot resolve required dependencies or declared conflicts; not full backtracking, no guarantee of mixin compatibility.
 - Hardware summary: CPU/GPU names from Windows CIM on a worker thread; all adapters listed, no active-GPU determination. Existing GUI retained.
 - Core integration targets Fabric 1.21.4 only. Runtime, benchmarks, F3 cache, chunk changes and full launcher compatibility require game testing. No measured FPS improvement yet.
+
+## 0.16 Multi-Version (development branch)
+- Pin Fabric Loom to 1.9.2 and generate a mapping-specific source adapter for Minecraft 1.21.1 (ParticlesMode package).
+- Independent CI matrix for 1.21.1, 1.21.3, 1.21.4. Validate exact version metadata and Mixin class presence inside each built JAR.
+- Multi-version Windows package includes the original EXE and version-specific Core JARs in core-versions beside it; the launcher already selects the exact Minecraft version.
+- Build success is not a game runtime test. Forge, NeoForge, Quilt, and older/newer Fabric versions are not claimed to support these Core binaries.

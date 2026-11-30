@@ -1,4 +1,4 @@
-plugins { id 'fabric-loom' version '1.9-SNAPSHOT' }
+plugins { id 'fabric-loom' version '1.9.2' }
 version = '0.3.0'
 def mc = providers.gradleProperty('mc').getOrElse('1.21.4')
 def yarn = providers.gradleProperty('yarn').getOrElse('1.21.4+build.8')
@@ -17,4 +17,20 @@ processResources {
  inputs.property 'javaMajor', javaMajor
  filesMatching('fabric.mod.json') { filter { line -> line.replace('"minecraft":"1.21.4"', '"minecraft":"'+mc+'"').replace('"java":">=21"','"java":">='+javaMajor+'"') } }
  filesMatching('venbu.mixins.json') { filter { line -> line.replace('JAVA_21','JAVA_'+javaMajor) } }
+}
+
+// Generate a mapping-specific copy of the Java sources without editing the shared source tree.
+// Minecraft 1.21.1 moved ParticlesMode to a different package in the later 1.21 line.
+if (mc == '1.21.1') {
+ def adapted = layout.buildDirectory.dir('generated/venbu/java')
+ tasks.register('adaptVenbuSources', Sync) {
+  from('src/main/java')
+  into(adapted)
+  filteringCharset = 'UTF-8'
+  filesMatching('**/RenderMixin.java') {
+   filter { line -> line.replace('import net.minecraft.particle.ParticlesMode;', 'import net.minecraft.client.option.ParticlesMode;') }
+  }
+ }
+ sourceSets.main.java.setSrcDirs([adapted])
+ tasks.named('compileJava') { dependsOn tasks.named('adaptVenbuSources') }
 }
