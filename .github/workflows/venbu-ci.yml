@@ -57,6 +57,17 @@ jobs:
         run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
         run: cargo build --release --locked
+      - name: Stage multiresolution Venbu icon
+        run: |
+          $icons=@(Get-ChildItem target/release/build/venbu-launcher-*/out/venbu.ico)
+          if ($icons.Count -ne 1) {throw 'Expected one generated Venbu icon'}
+          New-Item -ItemType Directory -Force ci-branding | Out-Null
+          Copy-Item $icons[0].FullName ci-branding/venbu.ico
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-brand-icon
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-branding/venbu.ico
+          if-no-files-found: error
       - name: Smoke test compiled executable
         run: |
           $p=Start-Process -FilePath (Resolve-Path target/release/venbu-launcher.exe) -ArgumentList '--self-test' -Wait -PassThru
@@ -153,6 +164,10 @@ jobs:
           pattern: core-version-*
           path: package/core-versions
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: venbu-brand-icon
+          path: ci-branding
       - name: Verify package layout
         run: |
           if (!(Test-Path package/venbu-launcher.exe)) { throw 'Launcher missing' }
@@ -183,19 +198,24 @@ jobs:
         run: |
           $cargo = Get-Content 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml' -Raw
           if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Version missing' }
-          ./packaging/Build-Installer.ps1 -PackageDir package -OutputDir installer -Version $Matches[1]
+          ./packaging/Build-Installer.ps1 -PackageDir package -OutputDir installer -Version $Matches[1] -IconPath ci-branding/venbu.ico
       - name: Smoke test installer and uninstaller
         run: |
           $setup = Get-ChildItem installer -Filter '*.exe' | Select-Object -First 1
           $dest = Join-Path $env:RUNNER_TEMP 'venbu-installer-smoke'
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dest") -Wait -PassThru
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon',"/DIR=$dest") -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dest/venbu-launcher.exe")) { throw 'Install smoke test failed' }
           if (!(Test-Path "$dest/core-versions/venbu-core-1.21.4.jar")) { throw 'Core missing in installed folder' }
+          $shortcut=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Venbu Launcher.lnk'
+          if (!(Test-Path $shortcut)) {throw 'Desktop shortcut missing'}
+          $shell=New-Object -ComObject WScript.Shell
+          $link=$shell.CreateShortcut($shortcut)
+          if ($link.TargetPath -ne "$dest\venbu-launcher.exe" -or $link.IconLocation -notlike '*venbu-launcher.exe*') {throw 'Shortcut icon or target mismatch'}
           $check=Start-Process -FilePath "$dest/venbu-launcher.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($check.ExitCode -ne 0) {throw 'Installed launcher self-test failed'}
           $uninstall=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
           $p=Start-Process -FilePath $uninstall.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe")) { throw 'Uninstall smoke test failed' }
+          if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe") -or (Test-Path $shortcut)) { throw 'Uninstall smoke test failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-windows-installer
@@ -205,7 +225,7 @@ jobs:
         run: |
           $cargo = Get-Content 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml' -Raw
           if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Version missing' }
-          ./packaging/Build-MSIX.ps1 -PackageDir package -OutputDir msix -Version $Matches[1] -IdentityName Venbu.TestCandidate -Publisher 'CN=Venbu Test Candidate'
+          ./packaging/Build-MSIX.ps1 -PackageDir package -OutputDir msix -Version $Matches[1] -IdentityName Venbu.TestCandidate -Publisher 'CN=Venbu Test Candidate' -IconPath ci-branding/venbu.ico
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-msix-unsigned-candidate

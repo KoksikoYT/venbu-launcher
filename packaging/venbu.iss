@@ -7,6 +7,9 @@
 #ifndef OutputDir
   #define OutputDir "..\installer"
 #endif
+#ifndef IconPath
+  #define IconPath "..\branding\venbu.ico"
+#endif
 [Setup]
 AppId=VenbuLauncher
 AppName=Venbu Launcher
@@ -25,16 +28,20 @@ OutputBaseFilename=Venbu-Setup-{#AppVersion}-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#IconPath}
 UninstallDisplayIcon={app}\venbu-launcher.exe
 CloseApplications=yes
 RestartApplications=no
+[Languages]
+Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 [Files]
 Source: "{#PackageDir}\venbu-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\core-versions\*.jar"; DestDir: "{app}\core-versions"; Flags: ignoreversion
 [Icons]
-Name: "{autoprograms}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\venbu-launcher.exe"; IconIndex: 0
+Name: "{autodesktop}\Venbu Launcher"; Filename: "{app}\venbu-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\venbu-launcher.exe"; IconIndex: 0; Tasks: desktopicon
 [Run]
 Filename: "{app}\venbu-launcher.exe"; Description: "Start Venbu Launcher"; Flags: nowait postinstall skipifsilent

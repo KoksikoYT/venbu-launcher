@@ -4,12 +4,14 @@ param(
  [Parameter(Mandatory=$true)][string]$Version,
  [Parameter(Mandatory=$true)][string]$IdentityName,
  [Parameter(Mandatory=$true)][string]$Publisher,
- [string]$PublisherDisplayName='Venbu'
+ [string]$PublisherDisplayName='Venbu',
+ [Parameter(Mandatory=$true)][string]$IconPath
 )
 $ErrorActionPreference='Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$' -or ($Version.Split('.') | Where-Object {[int]$_ -gt 65535})) { throw 'Invalid version' }
 if ($IdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$' -or !$Publisher.StartsWith('CN=')) { throw 'Invalid identity' }
 $PackageDir=(Resolve-Path $PackageDir).Path
+$IconPath=(Resolve-Path $IconPath).Path
 New-Item -ItemType Directory -Force $OutputDir | Out-Null
 $OutputDir=(Resolve-Path $OutputDir).Path
 $stage=Join-Path ([System.IO.Path]::GetTempPath()) ('venbu-msix-'+[guid]::NewGuid().ToString('N'))
@@ -20,23 +22,16 @@ try {
  $assets=New-Item -ItemType Directory (Join-Path $stage 'Assets')
  Add-Type -AssemblyName System.Drawing
  function New-Logo([string]$Name,[int]$Width,[int]$Height) {
+  $icon=[Drawing.Icon]::new($IconPath,256,256)
+  $source=$icon.ToBitmap()
   $bitmap=[Drawing.Bitmap]::new($Width,$Height)
   $g=[Drawing.Graphics]::FromImage($bitmap)
-  $brush=[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(190,165,255))
   try {
-   $g.Clear([Drawing.Color]::FromArgb(16,18,26))
-   $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
-   $cx=$Width/2.0; $cy=$Height/2.0; $s=[Math]::Min($Width,$Height)
-   $points=[Drawing.PointF[]]@(
-     [Drawing.PointF]::new($cx-$s*.30,$cy-$s*.27),
-     [Drawing.PointF]::new($cx-$s*.14,$cy-$s*.27),
-     [Drawing.PointF]::new($cx,$cy+$s*.06),
-     [Drawing.PointF]::new($cx+$s*.14,$cy-$s*.27),
-     [Drawing.PointF]::new($cx+$s*.30,$cy-$s*.27),
-     [Drawing.PointF]::new($cx,$cy+$s*.34))
-   $g.FillPolygon($brush,$points)
+   $g.Clear([Drawing.Color]::FromArgb(14,14,13))
+   $g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+   $g.DrawImage($source,0,0,$Width,$Height)
    $bitmap.Save((Join-Path $assets.FullName $Name),[Drawing.Imaging.ImageFormat]::Png)
-  } finally { $brush.Dispose();$g.Dispose();$bitmap.Dispose() }
+  } finally { $g.Dispose();$bitmap.Dispose();$source.Dispose();$icon.Dispose() }
  }
  New-Logo 'StoreLogo.png' 50 50
  New-Logo 'Square150x150Logo.png' 150 150
@@ -51,7 +46,7 @@ try {
  <Properties><DisplayName>Venbu Launcher</DisplayName><PublisherDisplayName>$display</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo><Description>Independent launcher for Minecraft Java Edition.</Description></Properties>
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
  <Resources><Resource Language="pl-pl"/><Resource Language="en-us"/></Resources>
- <Applications><Application Id="Venbu" Executable="venbu-launcher.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Venbu Launcher" Description="Independent launcher for Minecraft Java Edition" BackgroundColor="#10121A" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/></Application></Applications>
+ <Applications><Application Id="Venbu" Executable="venbu-launcher.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Venbu Launcher" Description="Independent launcher for Minecraft Java Edition" BackgroundColor="#0E0E0D" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/></Application></Applications>
  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
 </Package>
 "@
