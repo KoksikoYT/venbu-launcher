@@ -129,3 +129,6 @@ Build-MSIX.ps1 generates a full-trust desktop MSIX candidate with original V mon
 
 ## 0.75 Beta stability
 Single-process launcher mutex protects shared settings and runtime preparation, allowing a brief handoff when restarting. Static graphics profiles are opt-in and reversible; preserve VSync, frame cap and simulation distance. Profile restoration and staged writes are tested. Detect early game process exits before reporting a successful spawn; this is not a full game readiness check. Close Minecraft before managing its files.
+
+## 0.90 Release candidate checks
+The real compiled EXE supports a no-network --self-test exit-code check. CI exercises the binary, full portable package and installed executable, validating embedded and external Core metadata/class headers and default configuration serialization. It does not launch Minecraft or exercise GUI rendering. CI also embeds and exports resolved Rust dependency license metadata and available notice files for review. This is not a complete legal or supply-chain audit; third-party obligations still need verification.

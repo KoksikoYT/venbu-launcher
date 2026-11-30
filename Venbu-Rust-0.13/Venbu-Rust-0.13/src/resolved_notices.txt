@@ -1,0 +1,1 @@
+Local source build: resolved dependency notice report not generated. Run packaging/Collect-Rust-Notices.ps1 from the Rust project before distributing a binary.

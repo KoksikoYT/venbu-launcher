@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90']
   pull_request:
   workflow_dispatch:
 
@@ -53,8 +53,19 @@ jobs:
         run: cargo check --all-targets
       - name: Rust unit tests
         run: cargo test --all-targets
+      - name: Collect resolved dependency notices
+        run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
-        run: cargo build --release
+        run: cargo build --release --locked
+      - name: Smoke test compiled executable
+        run: |
+          $p=Start-Process -FilePath (Resolve-Path target/release/venbu-launcher.exe) -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) {throw 'Launcher self-test failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-resolved-rust-notices
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/src/resolved_notices.txt
+          if-no-files-found: error
       - name: Upload Core JAR
         if: always()
         uses: actions/upload-artifact@v4
@@ -148,6 +159,10 @@ jobs:
           foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) {
             if (!(Test-Path "package/core-versions/venbu-core-$mc.jar")) { throw "Core $mc missing" }
           }
+      - name: Smoke test full portable package
+        run: |
+          $p=Start-Process -FilePath (Resolve-Path package/venbu-launcher.exe) -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) {throw 'Portable package self-test failed'}
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-multi-version-windows-x64
@@ -176,6 +191,8 @@ jobs:
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dest") -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dest/venbu-launcher.exe")) { throw 'Install smoke test failed' }
           if (!(Test-Path "$dest/core-versions/venbu-core-1.21.4.jar")) { throw 'Core missing in installed folder' }
+          $check=Start-Process -FilePath "$dest/venbu-launcher.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($check.ExitCode -ne 0) {throw 'Installed launcher self-test failed'}
           $uninstall=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
           $p=Start-Process -FilePath $uninstall.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe")) { throw 'Uninstall smoke test failed' }
