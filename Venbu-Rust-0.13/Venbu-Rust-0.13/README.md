@@ -70,3 +70,8 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Verified ZIP staged to LOCALAPPDATA/Venbu/updates; launcher never automatically executes or overwrites the installed EXE. User extracts after closing the application.
 - CI builds a release-ready ZIP and SHA-256 sidecar, but does not publish releases or alter repository visibility.
 - The repository is private; unauthenticated release checks cannot work until a public distribution endpoint exists. Do not embed GitHub access tokens. SHA-256 is integrity verification, not independent code signing.
+
+## 0.19 Diagnostics and repair
+- Repair prepares official game/runtime/loader files and checks available hashes without logging in, launching Minecraft or editing options/mods. Forge installer may still display its own UI. It is not a full integrity guarantee for generated loader files.
+- Classifies common JVM, Mixin, graphics and mod resolution errors locally from a bounded log tail; does not display raw credentials or upload logs. Previous game log retained where possible.
+- Adds strict SHA1 metadata checks and case-insensitive comparison.
