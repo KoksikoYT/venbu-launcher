@@ -1,6 +1,6 @@
 [package]
 name = "venbu-launcher"
-version = "0.40.0"
+version = "0.45.0"
 edition = "2021"
 [dependencies]
 eframe = "0.31"

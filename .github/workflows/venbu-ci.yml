@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45']
   pull_request:
   workflow_dispatch:
 
@@ -183,4 +183,14 @@ jobs:
         with:
           name: venbu-windows-installer
           path: installer/
+          if-no-files-found: error
+      - name: Build unsigned MSIX candidate
+        run: |
+          $cargo = Get-Content 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml' -Raw
+          if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Version missing' }
+          ./packaging/Build-MSIX.ps1 -PackageDir package -OutputDir msix -Version $Matches[1] -IdentityName Venbu.TestCandidate -Publisher 'CN=Venbu Test Candidate'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-msix-unsigned-candidate
+          path: msix/
           if-no-files-found: error

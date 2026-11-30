@@ -123,3 +123,6 @@ Bounded ZIP extraction rejects invalid paths, symlink entries, duplicate file na
 
 ## 0.40 Windows installer
 Inno Setup per-user x64 installer with optional desktop shortcut, Start menu entry and uninstaller. CI builds the installer and runs a silent installation/uninstallation smoke test without launching Minecraft. Game data in LocalAppData/Venbu is intentionally preserved. Installer is unsigned until a trusted publisher signing workflow is configured. No Store submission yet.
+
+## 0.45 MSIX distribution preparation
+Build-MSIX.ps1 generates a full-trust desktop MSIX candidate with original V monogram tile assets. CI uses a test identity and outputs an unsigned package; the real Partner Center identity and publisher must be supplied before submission. Package-identity builds disable the GitHub updater so Store servicing controls updates. Runtime behavior under MSIX must be tested separately. Do not install an unsigned test package by disabling Windows protections.
