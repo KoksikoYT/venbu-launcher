@@ -38,3 +38,6 @@ Library inheritance overrides by Maven group/artifact/classifier; Maven extensio
 - Asset download workers capped at eight.
 - Standalone Java FrameTest and PolicyTest passed. No Minecraft integration or Rust compilation performed.
 - Smart Chunks/HUD, full cross-version Core, dependency resolver and hardware-specific optimization remain incomplete. Memory pressure is telemetry, not a GC optimization.
+
+## 0.14
+Centered, scrollable minimalist UI with larger controls, consistent dark violet theme, package-derived version label and continued repaint during asynchronous operations. Hardware-aware asset download concurrency and logical CPU reporting. Modrinth dependency resolver checks required versions, known incompatibilities and SHA1, stages downloads before replacing an empty mods directory; no backtracking or full conflict guarantees. Adaptive Core checks options on level changes or every 250 ms, rather than every frame. Smart Chunks/HUD rely on compatible third-party optimization mods where available; no custom chunk/HUD algorithm yet. Minecraft authentication remains pending approval. Game runtime and FPS effects remain unverified.
