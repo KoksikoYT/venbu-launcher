@@ -105,3 +105,6 @@ Manual local snapshots of worlds, mods, config, resource/shader packs and select
 
 ## 0.28 Migration refinement
 Allowlisted game data import into a new directory, including worlds, mods, config and packs. Recognizes common nested minecraft directories, asks the user to select a specific folder when multiple candidates exist. No launcher account databases, runtimes or executables copied; no links, bounded size/depth. Imported mod JARs remain executable code when Minecraft runs, so import only trusted mods. Configs may contain private data and stay local. Import associates the result with the version/loader chosen at start.
+
+## 0.29 Security regression checks
+Reject Windows reserved device names in validated metadata paths and reparse points in prepared update folders. Added synthetic ZIP layout, traversal, tamper and extra DLL tests. These are targeted local safeguards, not a comprehensive security audit or publisher signature verification.

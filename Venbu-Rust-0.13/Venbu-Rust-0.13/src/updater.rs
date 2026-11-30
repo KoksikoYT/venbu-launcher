@@ -72,6 +72,7 @@ mod tests{
 }
 
 const MAX_UNPACKED:u64=256*1024*1024;
+fn plain_meta(path:&Path)->R<fs::Metadata>{let m=fs::symlink_metadata(path)?;if m.file_type().is_symlink(){return Err("Niedozwolone dowiązanie aktualizacji".into())}#[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Niedozwolony reparse point".into())}}Ok(m)}
 fn allowed_entry(name:&str)->bool{
  if name=="venbu-launcher.exe"{return true}
  if let Some(v)=name.strip_prefix("core-versions/venbu-core-").and_then(|s|s.strip_suffix(".jar")){
@@ -106,6 +107,7 @@ pub fn install_side_by_side(update:&Update,downloads:&Path,root:&Path)->R<PathBu
  // Verify the exact bytes that will be extracted, without reopening the verified archive.
  let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
  fs::create_dir_all(root)?;
+ if !plain_meta(root)?.is_dir(){return Err("Nieprawidłowy katalog aktualizacji".into())}
  let dst=root.join(&update.tag);
  if dst.exists(){verify_prepared(std::io::Cursor::new(&bytes),&dst)?;return Ok(dst.join("venbu-launcher.exe"))}
  let stage=root.join(format!(".stage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));fs::create_dir(&stage)?;
@@ -115,17 +117,30 @@ pub fn install_side_by_side(update:&Update,downloads:&Path,root:&Path)->R<PathBu
 #[cfg(test)]mod install_tests{use super::*;#[test]fn allowlist(){assert!(allowed_entry("venbu-launcher.exe"));assert!(allowed_entry("core-versions/venbu-core-1.21.4.jar"));for name in ["../venbu-launcher.exe","core-versions/../evil.exe","core-versions/venbu-core-../../x.jar","anything.dll","C:/venbu-launcher.exe"]{assert!(!allowed_entry(name));}}}
 
 fn verify_prepared(input:impl Read+std::io::Seek,root:&Path)->R<()>{
+ if !plain_meta(root)?.is_dir(){return Err("Nieprawidłowa instalacja".into())}
+ let core=root.join("core-versions");if core.exists()&&!plain_meta(&core)?.is_dir(){return Err("Nieprawidłowy katalog Core".into())}
  let mut archive=zip::ZipArchive::new(input)?;
  let mut expected=std::collections::BTreeSet::new();let mut total=0u64;
  if archive.len()>256{return Err("Za dużo plików w pakiecie".into())}
  for i in 0..archive.len(){let mut entry=archive.by_index(i)?;let name=entry.name().to_owned();if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
- if !allowed_entry(&name)||!expected.insert(name.clone()){return Err("Nieprawidłowy plik pakietu".into())}
+ if !allowed_entry(&name)||entry.unix_mode().is_some_and(|m|m&0o170000==0o120000)||!expected.insert(name.clone()){return Err("Nieprawidłowy plik pakietu".into())}
  total=total.checked_add(entry.size()).ok_or("Przekroczony rozmiar")?;if total>MAX_UNPACKED{return Err("Pakiet po rozpakowaniu jest za duży".into())}
- let path=root.join(&name);let meta=fs::symlink_metadata(&path)?;if !meta.is_file()||meta.len()!=entry.size(){return Err("Zmieniono przygotowaną aktualizację".into())}
+ let path=root.join(&name);let meta=plain_meta(&path)?;if !meta.is_file()||meta.len()!=entry.size(){return Err("Zmieniono przygotowaną aktualizację".into())}
  let mut actual=fs::File::open(path)?;let mut a=[0u8;65536];let mut b=[0u8;65536];let mut remaining=entry.size();while remaining>0{let n=remaining.min(a.len() as u64) as usize;entry.read_exact(&mut a[..n])?;actual.read_exact(&mut b[..n])?;if a[..n]!=b[..n]{return Err("Zmieniono przygotowaną aktualizację".into())}remaining-=n as u64;}
  }
  if !expected.contains("venbu-launcher.exe"){return Err("Brak launchera".into())}
  // Extra files beside an EXE could affect DLL loading. Reject them rather than running.
  for e in fs::read_dir(root)?{let e=e?;let n=e.file_name().to_string_lossy().into_owned();if n=="core-versions"&&e.file_type()?.is_dir(){for core in fs::read_dir(e.path())?{let core=core?;if !core.file_type()?.is_file()||!expected.contains(&format!("core-versions/{}",core.file_name().to_string_lossy())){return Err("Nieoczekiwany plik aktualizacji".into())}}}else if !e.file_type()?.is_file()||!expected.contains(&n){return Err("Nieoczekiwany plik aktualizacji".into())}}
  Ok(())
+}
+
+#[cfg(test)]mod package_regression_tests{
+ use super::*;
+ fn archive(entries:&[(&str,&[u8])])->Vec<u8>{
+  let mut z=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));for(name,data)in entries{z.start_file(*name,zip::write::SimpleFileOptions::default()).unwrap();z.write_all(data).unwrap();}z.finish().unwrap().into_inner()
+ }
+ fn temp()->PathBuf{let p=std::env::temp_dir().join(format!("venbu-package-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&p).unwrap();p}
+ #[test]fn valid_layout_and_tamper(){let p=temp();let b=archive(&[("venbu-launcher.exe",b"MZfake"),("core-versions/venbu-core-1.21.4.jar",b"fake")]);extract_package(std::io::Cursor::new(&b),&p).unwrap();verify_prepared(std::io::Cursor::new(&b),&p).unwrap();fs::write(p.join("venbu-launcher.exe"),b"MZevil").unwrap();assert!(verify_prepared(std::io::Cursor::new(&b),&p).is_err());fs::remove_dir_all(p).unwrap();}
+ #[test]fn rejects_unexpected_files(){let p=temp();let b=archive(&[("../escape.dll",b"bad"),("venbu-launcher.exe",b"MZfake")]);assert!(extract_package(std::io::Cursor::new(b),&p).is_err());assert!(fs::read_dir(&p).unwrap().next().is_none());fs::remove_dir_all(p).unwrap();}
+ #[test]fn rejects_added_dll(){let p=temp();let b=archive(&[("venbu-launcher.exe",b"MZfake")]);extract_package(std::io::Cursor::new(&b),&p).unwrap();fs::write(p.join("extra.dll"),b"fake").unwrap();assert!(verify_prepared(std::io::Cursor::new(&b),&p).is_err());fs::remove_dir_all(p).unwrap();}
 }

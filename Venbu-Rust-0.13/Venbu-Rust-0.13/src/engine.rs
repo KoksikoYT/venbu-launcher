@@ -283,7 +283,9 @@ fn install_forge(c:&reqwest::blocking::Client,root:&Path,mc:&str,java:&Path,neo:
 #[cfg(test)] mod compatibility_tests {use super::*;#[test]fn maven_classifier_extension(){assert_eq!(maven("a.b:c:1:win@zip").unwrap(),"a/b/c/1/c-1-win.zip");}#[test]fn legacy_quoted(){assert_eq!(legacy_args("--name \"two words\" --demo"),vec!["--name","two words","--demo"]);}#[test]fn loader_overrides(){let a=serde_json::json!([{"name":"a:b:1"},{"name":"a:b:1:natives"}]);let b=serde_json::json!([{"name":"a:b:2"}]);let v=merged_libraries(&a,&b);assert_eq!(v.len(),2);assert_eq!(v[0]["name"],"a:b:2");}}
 
 fn safe_component(s:&str)->R<()> {
- if s.is_empty()||s=="."||s==".."||s.ends_with('.')||!s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'+')) {return Err("Invalid path component".into())}
+ let stem=s.split('.').next().unwrap_or("").to_ascii_uppercase();
+ let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&matches!(stem.as_bytes()[3],b'1'..=b'9'));
+ if reserved||s.len()>255||s.is_empty()||s=="."||s==".."||s.ends_with('.')||!s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b'-'|b'+')) {return Err("Invalid path component".into())}
  Ok(())
 }
 fn safe_relative(s:&str)->R<&Path>{
@@ -298,6 +300,7 @@ fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
 }
 #[cfg(test)]mod launch_compat_tests{
  use super::*;
+ #[test]fn reserved_devices(){for name in ["CON","nul.jar","COM1.txt","LPT9","aux.zip"]{assert!(safe_component(name).is_err());}assert!(safe_component("com10.jar").is_ok());}
  #[test]fn safe_paths(){assert!(safe_relative("org/example/1.0/example-1.0.jar").is_ok());for x in ["../bad.jar","C:/bad.jar","/bad.jar","a\\b.jar","a//b.jar","a/../b.jar","a./b.jar"]{assert!(safe_relative(x).is_err(),"{x}");}}
  #[test]fn loader_legacy_replaces(){let m=serde_json::json!({"minecraftArguments":"--username vanilla"});let l=serde_json::json!({"minecraftArguments":"--username loader","arguments":{"game":["--extra"]}});assert_eq!(merged_game_args(&m,&l),vec!["--username","loader"]);}
  #[test]fn modern_appends(){let m=serde_json::json!({"arguments":{"game":["--a","1"]}});let l=serde_json::json!({"arguments":{"game":["--b","2"]}});assert_eq!(merged_game_args(&m,&l),vec!["--a","1","--b","2"]);}
