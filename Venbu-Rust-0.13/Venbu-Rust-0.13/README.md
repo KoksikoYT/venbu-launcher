@@ -75,3 +75,8 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Repair prepares official game/runtime/loader files and checks available hashes without logging in, launching Minecraft or editing options/mods. Forge installer may still display its own UI. It is not a full integrity guarantee for generated loader files.
 - Classifies common JVM, Mixin, graphics and mod resolution errors locally from a bounded log tail; does not display raw credentials or upload logs. Previous game log retained where possible.
 - Adds strict SHA1 metadata checks and case-insensitive comparison.
+
+## 0.20 Instance management
+- Create a new isolated instance for the selected version/loader without deleting the former directory.
+- Reversible .jar.disabled toggles restricted to the active mods directory with collision checks.
+- Explicit backup of selected options/server-list files and top-level JARs, not worlds or arbitrary config files. Backups are local and exclude account databases. Close Minecraft before managing its files.
