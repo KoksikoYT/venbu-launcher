@@ -40,10 +40,19 @@ fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->io::Resul
 }
 pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{
  let run=||->io::Result<(usize,PathBuf)>{
- let src=game_root(src)?;fs::create_dir_all(root)?;safe_meta(root)?;let root=root.canonicalize()?;
+ // A selected version-specific subfolder under mods is also a valid import source.
+ let chosen=if safe_meta(src).is_ok_and(|m|m.is_dir()){
+  let mut selected=None;
+  for ancestor in src.ancestors().skip(1).take(4){
+   if ancestor.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("mods")){
+    if let Some(parent)=ancestor.parent(){if looks_like_game(parent){selected=Some((parent.canonicalize()?,src.canonicalize()?));}}break;
+   }
+  }selected
+ }else{None};
+ let src=if let Some((game,_))=&chosen{game.clone()}else{game_root(src)?};fs::create_dir_all(root)?;safe_meta(root)?;let root=root.canonicalize()?;
  if root.starts_with(&src)||src.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{}-{stamp}",std::process::id()));fs::create_dir(&dst)?;
- let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;for name in ROOTS{let p=src.join(name);if p.exists(){copy(&p,&dst.join(name),0,&mut n,&mut bytes)?;}}Ok((n,dst.clone()))})();
+ let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;for name in ROOTS{let p=if *name=="mods"{chosen.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||src.join(name))}else{src.join(name)};if p.exists(){copy(&p,&dst.join(name),0,&mut n,&mut bytes)?;}}Ok((n,dst.clone()))})();
  if result.is_err(){let _=fs::remove_dir_all(&dst);}result
  };run().map_err(|e|e.to_string())
 }
