@@ -15,7 +15,7 @@ pub fn memory()->(u32,u32){
  if unsafe{GlobalMemoryStatusEx(&mut s)}!=0{return ((s.total>>30) as u32,(s.available>>30) as u32)} }
  (8,4)
 }
-pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|e.path().extension().and_then(|s|s.to_str())==Some("jar")).count()).unwrap_or(0)}
+pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|crate::mod_library::active_name(&e.file_name().to_string_lossy())).count()).unwrap_or(0)}
 pub fn audit(dir:&Path)->Vec<String>{let mut ids:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut issues=vec![];let Ok(entries)=fs::read_dir(dir.join("mods"))else{return issues};for e in entries.flatten(){let p=e.path();if p.extension().and_then(|s|s.to_str())!=Some("jar"){continue}let name=e.file_name().to_string_lossy().into_owned();let result=(||->Result<Option<String>,Box<dyn std::error::Error>>{let mut z=zip::ZipArchive::new(fs::File::open(p)?)?;let Ok(f)=z.by_name("fabric.mod.json")else{return Ok(None)};let mut b=String::new();f.take(1024*1024).read_to_string(&mut b)?;let v:serde_json::Value=serde_json::from_str(&b)?;Ok(v["id"].as_str().map(str::to_owned))})();match result{Ok(Some(id))=>ids.entry(id).or_default().push(name),Ok(None)=>issues.push(format!("Brak identyfikatora Fabric: {name}")),Err(e)=>issues.push(format!("Nie można odczytać {name}: {e}"))}}for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues}
 #[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,8);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
 

@@ -42,7 +42,8 @@ pub fn scan(dir:&Path)->R<Vec<ModFile>>{
 pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
 pub fn detected_loader(rows:&[ModFile])->Option<&'static str>{
  let mut possibilities:BTreeSet<&str>=["fabric","quilt","forge","neoforge"].into_iter().collect();let mut known=0;
- for m in rows.iter().filter(|m|m.enabled&&!m.loaders.is_empty()){known+=1;possibilities.retain(|l|supports(m,l));}
+ let active_known=rows.iter().any(|m|m.enabled&&!m.loaders.is_empty());
+ for m in rows.iter().filter(|m|(!active_known||m.enabled)&&!m.loaders.is_empty()){known+=1;possibilities.retain(|l|supports(m,l));}
  if known==0{return None}
  if possibilities.len()==1{return possibilities.into_iter().next()}
  if possibilities.len()==2&&possibilities.contains("fabric")&&possibilities.contains("quilt"){return Some("fabric")}

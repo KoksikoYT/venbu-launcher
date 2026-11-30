@@ -193,7 +193,7 @@ fn resolve_version(c:&reqwest::blocking::Client,v:Value,mc:&str,loader:&str,sele
   let requested=dep["version_id"].as_str();
   let project=dep["project_id"].as_str();
   if let Some(old)=project.and_then(|p|selected.get(p)){
-   if requested.is_none()||old["id"].as_str()==requested{continue}
+   if compatible(old,mc,loader)&&(requested.is_none()||old["id"].as_str()==requested){continue}return Err("Zainstalowana zależność ma niezgodną wersję".into())
   }
   let next=if let Some(id)=requested{
    let mut url=reqwest::Url::parse("https://api.modrinth.com/v2/version/")?;
@@ -242,7 +242,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
   for slug in ["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"]{
    let versions=project_versions(&c,slug,mc,loader)?;
-   if versions.first().and_then(|v|v["project_id"].as_str()).is_some_and(|p|selected.contains_key(p)){existing+=1;continue}
+   if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(slug);}continue}
    let mut installed=false;
    for v in versions.into_iter().take(5){
     let mut trial=selected.clone();
