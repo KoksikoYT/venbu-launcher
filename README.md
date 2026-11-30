@@ -29,3 +29,6 @@ Original Venbu black/gold desktop layout with a 1160×740 initial window, side n
 
 ## 1.0.3 candidate
 Explicit selected game directory persists across loader/version changes. Previously imported folders can be selected without re-import. Mods tab directly shows the full library, with actual scan errors and pack installation failure reasons. Regression tests exercise import, selection persistence and non-destructive FPS file merge.
+
+## 1.0.4 candidate
+Recover imported version-specific mod folders such as `mods/1.21.4 sodium`. In a Venbu-owned imported instance, a uniquely matching version folder is copied into active `mods` without overwriting existing files; original nested sets are archived outside `mods`. Ambiguous sets require selection. Source launcher data remains untouched. Regression tests cover the reported layout, disabled files and existing FPS files.
