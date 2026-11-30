@@ -117,3 +117,6 @@ Verified replacements preserve the previous file until the new file is moved int
 
 ## 0.32 Settings recovery
 Staged settings writes with a previous valid JSON copy, bounded loading and explicit recovery notice. Invalid values are normalized on startup. Corrupt originals are preserved under recovery filenames rather than silently deleted. Account tokens are not serialized. Concurrent independent launcher processes are not supported.
+
+## 0.33 Runtime archive safety
+Bounded ZIP extraction rejects invalid paths, symlink entries, duplicate file names and reparse points. Uses staged replacement for extracted files. Java archives have a compressed size limit and runtime discovery is bounded, preferring bin/java.exe. Existing runtimes still require real launch testing; the strict archive path policy may reject unusual archive layouts.

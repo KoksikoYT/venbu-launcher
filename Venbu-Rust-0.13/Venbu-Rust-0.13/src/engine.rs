@@ -36,10 +36,49 @@ fn maven(name:&str)->R<String>{let (coord,ext)=name.split_once('@').unwrap_or((n
 fn library_key(v:&Value)->String{let name=v["name"].as_str().unwrap_or("");let parts:Vec<_>=name.split('@').next().unwrap_or("").split(':').collect();if parts.len()<3{return name.to_owned()}format!("{}:{}:{}",parts[0],parts[1],parts.get(3).unwrap_or(&""))}
 fn merged_libraries(base:&Value,child:&Value)->Vec<Value>{let mut out:Vec<Value>=vec![];for lib in base.as_array().into_iter().flatten().chain(child.as_array().into_iter().flatten()){let key=library_key(lib);if let Some(i)=out.iter().position(|v|library_key(v)==key){out[i]=lib.clone()}else{out.push(lib.clone())}}out}
 fn legacy_args(s:&str)->Vec<String>{let mut out=vec![];let mut buf=String::new();let mut quoted=false;for c in s.chars(){match c{'"'=>quoted=!quoted,c if c.is_whitespace()&&!quoted=>{if !buf.is_empty(){out.push(std::mem::take(&mut buf));}},_=>buf.push(c)}}if !buf.is_empty(){out.push(buf)}out}
-fn unpack(p:&Path,dst:&Path)->R<()> {let mut z=zip::ZipArchive::new(fs::File::open(p)?)?;for i in 0..z.len(){let mut f=z.by_index(i)?;let Some(name)=f.enclosed_name() else{continue};if name.starts_with("META-INF")||f.is_dir(){continue}let out=dst.join(name);if let Some(p)=out.parent(){fs::create_dir_all(p)?}std::io::copy(&mut f,&mut fs::File::create(out)?)?;}Ok(())}
+const ARCHIVE_MAX:u64=1024*1024*1024;
+fn plain_meta(path:&Path)->R<fs::Metadata>{
+ let m=fs::symlink_metadata(path)?;
+ if m.file_type().is_symlink(){return Err("Archive destination is a symbolic link".into())}
+ #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Archive destination is a reparse point".into())}}
+ Ok(m)
+}
+fn archive_parent(root:&Path,rel:&Path)->R<PathBuf>{
+ if !plain_meta(root)?.is_dir(){return Err("Invalid extraction directory".into())}
+ let mut dir=root.to_owned();
+ for part in rel.parent().unwrap_or_else(||Path::new("")).components(){
+  if let std::path::Component::Normal(n)=part{dir.push(n);if !dir.exists(){fs::create_dir(&dir)?;}if !plain_meta(&dir)?.is_dir(){return Err("Invalid extraction parent".into())}}
+  else{return Err("Invalid archive parent".into())}
+ }
+ Ok(dir)
+}
+fn unpack(p:&Path,dst:&Path)->R<()>{
+ use std::io::Write;
+ let mut z=zip::ZipArchive::new(fs::File::open(p)?)?;
+ if z.len()>50_000{return Err("Archive has too many entries".into())}
+ let mut seen=std::collections::HashSet::new();let mut total=0u64;
+ for i in 0..z.len(){
+  let mut f=z.by_index(i)?;let name=f.name().trim_end_matches('/').to_owned();
+  let rel=safe_relative(&name)?;
+  if f.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Archive contains symbolic link".into())}
+  if name=="META-INF"||name.starts_with("META-INF/")||f.is_dir(){continue}
+  if !seen.insert(name.to_ascii_lowercase()){return Err("Duplicate archive entry".into())}
+  total=total.checked_add(f.size()).ok_or("Archive size overflow")?;if total>ARCHIVE_MAX{return Err("Archive exceeds extraction limit".into())}
+  let parent=archive_parent(dst,rel)?;let out=dst.join(rel);
+  if out.exists(){if !plain_meta(&out)?.is_file(){return Err("Invalid existing archive file".into())}}
+  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+  let tmp=parent.join(format!(".venbu-unpack-{}-{stamp}.part",std::process::id()));
+  let result=(||->R<()>{let mut target=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;let limit=f.size();let n=std::io::copy(&mut (&mut f).take(limit+1),&mut target)?;if n!=limit{return Err("Archive entry size mismatch".into())}target.flush()?;drop(target);replace_verified(&tmp,&out)?;Ok(())})();
+  if result.is_err(){let _=fs::remove_file(&tmp);}result?;
+ }Ok(())
+}
+#[cfg(test)]mod extraction_tests{
+ use super::*;
+ #[test]fn safe_archive(){use std::io::Write;let d=std::env::temp_dir().join(format!("venbu-unpack-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(d.join("out")).unwrap();let p=d.join("a.zip");let mut z=zip::ZipWriter::new(fs::File::create(&p).unwrap());z.start_file("bin/test.dll",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(b"test").unwrap();z.finish().unwrap();unpack(&p,&d.join("out")).unwrap();assert_eq!(fs::read(d.join("out/bin/test.dll")).unwrap(),b"test");fs::remove_dir_all(d).unwrap();}
+}
 fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
  let dir=root.join(format!("java{major}"));
- fn find(p:&Path)->Option<PathBuf>{for e in fs::read_dir(p).ok()?.flatten(){let p=e.path();if p.is_dir(){if let Some(x)=find(&p){return Some(x)}}else if p.file_name().and_then(|x|x.to_str())==Some("java.exe"){return Some(p)}}None}
+ fn find(p:&Path)->Option<PathBuf>{fn walk(p:&Path,depth:u8)->Option<PathBuf>{if depth>5||!plain_meta(p).ok()?.is_dir(){return None}let exe=p.join("bin").join("java.exe");if plain_meta(&exe).is_ok_and(|m|m.is_file())&&plain_meta(&p.join("bin")).is_ok_and(|m|m.is_dir()){return Some(exe)}for e in fs::read_dir(p).ok()?.flatten(){if let Some(x)=walk(&e.path(),depth+1){return Some(x)}}None}walk(p,0)}
  if let Some(p)=find(&dir){return Ok(p)}
  let a=json(c,&format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse"))?;
  let pkg=&a[0]["binary"]["package"];let checksum=s(&pkg["checksum"])?;
@@ -51,7 +90,7 @@ fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
   let mut response=c.get(s(&pkg["link"])?).send()?.error_for_status()?;
   let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&archive)?;
   let mut hasher=Sha256::new();let mut buf=[0u8;65536];
-  loop{let n=response.read(&mut buf)?;if n==0{break}hasher.update(&buf[..n]);file.write_all(&buf[..n])?;}
+  let mut bytes=0u64;loop{let n=response.read(&mut buf)?;if n==0{break}bytes+=n as u64;if bytes>512*1024*1024{return Err("Java archive exceeds download limit".into())}hasher.update(&buf[..n]);file.write_all(&buf[..n])?;}
   drop(file);
   if !format!("{:x}",hasher.finalize()).eq_ignore_ascii_case(checksum){return Err("Java checksum mismatch".into())}
   fs::create_dir(&stage)?;unpack(&archive,&stage)?;
