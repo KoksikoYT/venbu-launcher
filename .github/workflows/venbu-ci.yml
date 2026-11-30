@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24']
   pull_request:
   workflow_dispatch:
 

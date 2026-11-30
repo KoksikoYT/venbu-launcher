@@ -39,8 +39,49 @@ fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
  })();
  let _=fs::remove_file(archive);let _=fs::remove_dir_all(stage);result
 }
-#[derive(Clone)]pub struct Account{pub name:String,pub uuid:String,pub token:String}
-pub fn login(id:&str,notify:impl Fn(String))->R<Account>{let c=client()?;let d:Value=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin offline_access")]).send()?.error_for_status()?.json()?;notify(s(&d["message"])?.into());let mut interval=d["interval"].as_u64().unwrap_or(5);let start=std::time::Instant::now();let ms=loop{if start.elapsed().as_secs()>d["expires_in"].as_u64().unwrap_or(900){return Err("Login expired".into())}std::thread::sleep(std::time::Duration::from_secs(interval));let t:Value=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","urn:ietf:params:oauth:grant-type:device_code"),("device_code",s(&d["device_code"])?)]).send()?.json()?;if let Some(a)=t["access_token"].as_str(){break a.to_owned()}match t["error"].as_str(){Some("authorization_pending")=>{},Some("slow_down")=>interval+=5,_=>return Err("Microsoft login rejected".into())}};let x:Value=c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?.error_for_status()?.json()?;let t:Value=c.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[s(&x["Token"])?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send()?.error_for_status()?.json()?;let m:Value=c.post("https://api.minecraftservices.com/authentication/login_with_xbox").json(&serde_json::json!({"identityToken":format!("XBL3.0 x={};{}",s(&t["DisplayClaims"]["xui"][0]["uhs"])?,s(&t["Token"])?) })).send()?.error_for_status()?.json()?;let token=s(&m["access_token"])?.to_owned();let p:Value=c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&token).send()?.error_for_status()?.json()?;Ok(Account{name:s(&p["name"])?.into(),uuid:s(&p["id"])?.into(),token})}
+#[derive(Clone)]
+pub struct Account{pub name:String,pub uuid:String,pub token:String,expires:std::time::Instant}
+impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires}}
+fn valid_client_id(s:&str)->bool{
+ s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()})
+}
+fn auth_status(response:reqwest::blocking::Response,stage:&str)->R<reqwest::blocking::Response>{
+ let code=response.status();
+ if !code.is_success(){
+  let help=match code.as_u16(){401=>" Uwierzytelnienie odrzucone; zaloguj się ponownie.",403=>" Brak uprawnienia; sprawdź status aplikacji i ustawienia konta.",404=>" Profil Minecraft Java może nie istnieć.",429=>" Limit zapytań; spróbuj później.",_=>""};
+  return Err(format!("{stage}: HTTP {}.{help}",code.as_u16()).into())
+ }
+ Ok(response)
+}
+pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
+ let id=id.trim();if !valid_client_id(id){return Err("Nieprawidłowy Microsoft OAuth Client ID".into())}
+ let c=reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?;
+ let d:Value=auth_status(c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin")]).send()?,"Microsoft device code")?.json()?;
+ notify(s(&d["message"])?.into());
+ let mut interval=d["interval"].as_u64().unwrap_or(5).clamp(5,60);let start=std::time::Instant::now();
+ let ttl=d["expires_in"].as_u64().unwrap_or(900).min(1800);
+ let ms=loop{
+  let remaining=ttl.saturating_sub(start.elapsed().as_secs());if remaining<=interval{return Err("Kod logowania wygasł".into())}
+  std::thread::sleep(std::time::Duration::from_secs(interval));
+  let response=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","urn:ietf:params:oauth:grant-type:device_code"),("device_code",s(&d["device_code"])?)]).send()?;
+  let status=response.status();let t:Value=response.json()?;
+  if status.is_success(){break s(&t["access_token"])?.to_owned()}
+  match t["error"].as_str(){Some("authorization_pending")=>{},Some("slow_down")=>interval=(interval+5).min(120),Some("authorization_declined"|"access_denied")=>return Err("Logowanie anulowane".into()),Some("expired_token")=>return Err("Kod logowania wygasł".into()),_=>return Err(format!("Microsoft token: HTTP {}",status.as_u16()).into())}
+ };
+ notify("Weryfikacja Xbox Live…".into());
+ let x:Value=auth_status(c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?,"Xbox Live")?.json()?;
+ let t:Value=auth_status(c.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[s(&x["Token"])?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send()?,"Xbox XSTS")?.json()?;
+ notify("Weryfikacja Minecraft Services…".into());
+ let m:Value=auth_status(c.post("https://api.minecraftservices.com/authentication/login_with_xbox").json(&serde_json::json!({"identityToken":format!("XBL3.0 x={};{}",s(&t["DisplayClaims"]["xui"][0]["uhs"])?,s(&t["Token"])?) })).send()?,"Minecraft Services")?.json()?;
+ let token=s(&m["access_token"])?.to_owned();
+ let lifetime=m["expires_in"].as_u64().filter(|n|*n>60).ok_or("Brak prawidłowej ważności sesji")?.min(86400);
+ let expires=std::time::Instant::now()+std::time::Duration::from_secs(lifetime-60);
+ let p:Value=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&token).send()?,"Minecraft Java profile")?.json()?;
+ let name=s(&p["name"])?;let uuid=s(&p["id"])?;
+ if name.is_empty()||name.len()>16||!name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||uuid.len()!=32||!uuid.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowy profil Minecraft".into())}
+ Ok(Account{name:name.into(),uuid:uuid.into(),token,expires})
+}
+#[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
 pub fn optimize(dir:&Path,profile:usize)->R<()> {fs::create_dir_all(dir)?;let p=dir.join("options.txt");let old=fs::read_to_string(&p).unwrap_or_default();if p.exists()&&!dir.join("options.venbu-backup.txt").exists(){fs::copy(&p,dir.join("options.venbu-backup.txt"))?;}if profile==3{return Ok(())}let settings=[("enableVsync","false"),("maxFps","260"),("renderDistance",if profile==0{"8"}else{"12"}),("simulationDistance","5"),("entityDistanceScaling",if profile==0{"0.75"}else{"1.0"}),("particles",if profile==0{"2"}else{"1"}),("graphicsMode",if profile==2{"1"}else{"0"}),("biomeBlendRadius","0"),("cloudStatus","false"),("entityShadows","false"),("mipmapLevels",if profile==0{"0"}else{"4"})];let mut lines:Vec<String>=old.lines().filter(|l|!settings.iter().any(|(k,_)|l.split_once(':').map(|(a,_)|a==*k).unwrap_or(false))).map(str::to_owned).collect();lines.extend(settings.iter().map(|(k,v)|format!("{k}:{v}")));fs::write(p,lines.join("\n")+"\n")?;Ok(())}
 // Modrinth metadata is resolved before any file is installed. No modifications to an existing modpack.
 fn compatible(v:&Value,mc:&str,loader:&str)->bool{
@@ -136,6 +177,7 @@ std::thread::scope(|scope|->R<()>{
 })?;
 for (name,obj) in objects {if idx["virtual"]==true||idx["map_to_resources"]==true {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(())};
+ if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
  progress("Przygotowanie instancji i ustawień");let java=runtime;if use_fabric {install_core(dir,mc)?;}if mc=="1.21.4"{optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|mut x:String|{for(k,v)in &vars{x=x.replace(&format!("${{{k}}}"),v);}x};let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let mut cmd=Command::new(java);cmd.arg("-Dvenbu.metrics=true").arg(format!("-Dvenbu.adaptive={}",profile==0)).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(log_path)?;cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));cmd.spawn()?;Ok(())}
 
 fn install_core(dir:&Path,mc:&str)->R<()> {

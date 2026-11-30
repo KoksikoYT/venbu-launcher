@@ -90,3 +90,6 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 
 ## 0.23 Adaptive stability
 - Reset frame history on world changes and pauses over two seconds. Restore quality after five healthy windows even if FPS is capped at the target. Clear stale metrics on reset. Experimental F3 cache now opt-in via JVM property venbu.experimentalHudCache (off by default); regular gameplay HUD untouched. Adds synthetic recovery/stall regression tests; actual FPS improvements need in-game measurement.
+
+## 0.24 Account safety
+- Device flow uses only XboxLive.signin, no offline refresh token, and rejects redirects on authentication endpoints. Bounded polling and timeouts, stage-specific HTTP diagnostics without raw response bodies, valid client ID/profile format and session expiry checks. Explicit local logout. Sessions remain in memory; no persistent login or Microsoft-side revocation. Official Microsoft/Xbox/Minecraft account restrictions continue to apply. Minecraft authentication approval remains outstanding.
