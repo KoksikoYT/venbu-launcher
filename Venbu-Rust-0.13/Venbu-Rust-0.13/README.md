@@ -80,3 +80,6 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Create a new isolated instance for the selected version/loader without deleting the former directory.
 - Reversible .jar.disabled toggles restricted to the active mods directory with collision checks.
 - Explicit backup of selected options/server-list files and top-level JARs, not worlds or arbitrary config files. Backups are local and exclude account databases. Close Minecraft before managing its files.
+
+## 0.21 Side-by-side update installation
+- User-initiated installation from a verified GitHub release ZIP to a new version-specific local directory. Strict file allowlist, extraction size bounds, no traversal or overwrite of existing versions. Explicit button starts the new launcher and closes the old one. Does not change old shortcuts or delete the previous installation. The existing EXE remains a rollback option. Independent publisher signing is still outstanding; no silent execution or installation.

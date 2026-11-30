@@ -70,3 +70,46 @@ mod tests{
  #[test]fn refuses_untrusted_asset(){let mut v=release();v["assets"][0]["browser_download_url"]=serde_json::json!("https://example.com/a.zip");assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["assets"][0]["digest"]=Value::Null;assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["prerelease"]=true.into();assert!(parse_release(&v,"0.18.0").is_err());}
  #[test]fn verifies_bytes(){let data=b"venbu";let hash=format!("{:x}",Sha256::digest(data));let mut out=Vec::new();assert!(verify_copy(&mut &data[..],&mut out,5,&hash).is_ok());assert_eq!(out,data);assert!(verify_copy(&mut &data[..],&mut std::io::sink(),4,&hash).is_err());assert!(verify_copy(&mut &data[..],&mut std::io::sink(),5,&"0".repeat(64)).is_err());}
 }
+
+const MAX_UNPACKED:u64=256*1024*1024;
+fn allowed_entry(name:&str)->bool{
+ if name=="venbu-launcher.exe"{return true}
+ if let Some(v)=name.strip_prefix("core-versions/venbu-core-").and_then(|s|s.strip_suffix(".jar")){
+  return !v.is_empty()&&v.len()<=40&&v.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'))&&v!="."&&v!=".."
+ }
+ false
+}
+fn extract_package(input:impl Read+std::io::Seek,stage:&Path)->R<()>{
+ let mut zip=zip::ZipArchive::new(input)?;
+ if zip.len()>256{return Err("Za dużo plików w pakiecie".into())}
+ let mut total=0u64;let mut has_exe=false;
+ for i in 0..zip.len(){
+  let mut entry=zip.by_index(i)?;let name=entry.name().to_owned();
+  if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
+  if !allowed_entry(&name)||entry.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Niedozwolony plik aktualizacji".into())}
+  total=total.checked_add(entry.size()).ok_or("Przekroczony rozmiar")?;
+  if total>MAX_UNPACKED{return Err("Pakiet po rozpakowaniu jest za duży".into())}
+  let path=stage.join(&name);fs::create_dir_all(path.parent().ok_or("Invalid parent")?)?;
+  let mut out=fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+  let limit=entry.size();let count=std::io::copy(&mut (&mut entry).take(limit+1),&mut out)?;
+  if count!=limit{return Err("Nieprawidłowy rozmiar pliku".into())}
+  out.sync_all()?;
+  if name=="venbu-launcher.exe"{has_exe=true;}
+ }
+ if !has_exe{return Err("Pakiet nie zawiera launchera".into())}
+ let mut mz=[0u8;2];fs::File::open(stage.join("venbu-launcher.exe"))?.read_exact(&mut mz)?;
+ if mz!=*b"MZ"{return Err("Nieprawidłowy plik EXE".into())}
+ Ok(())
+}
+pub fn install_side_by_side(update:&Update,downloads:&Path,root:&Path)->R<PathBuf>{
+ let archive=download(update,downloads)?;
+ // Verify the exact bytes that will be extracted, without reopening the verified archive.
+ let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
+ fs::create_dir_all(root)?;
+ let dst=root.join(&update.tag);
+ if dst.exists(){return Err("Ta wersja jest już przygotowana; otwórz folder instalacji".into())}
+ let stage=root.join(format!(".stage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));fs::create_dir(&stage)?;
+ let r=(||->R<()>{extract_package(std::io::Cursor::new(bytes),&stage)?;fs::rename(&stage,&dst)?;Ok(())})();
+ if r.is_err(){let _=fs::remove_dir_all(&stage);}r?;Ok(dst.join("venbu-launcher.exe"))
+}
+#[cfg(test)]mod install_tests{use super::*;#[test]fn allowlist(){assert!(allowed_entry("venbu-launcher.exe"));assert!(allowed_entry("core-versions/venbu-core-1.21.4.jar"));for name in ["../venbu-launcher.exe","core-versions/../evil.exe","core-versions/venbu-core-../../x.jar","anything.dll","C:/venbu-launcher.exe"]{assert!(!allowed_entry(name));}}}
