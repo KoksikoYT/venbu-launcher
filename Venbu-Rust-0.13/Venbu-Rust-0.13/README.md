@@ -114,3 +114,6 @@ Local bounded parsing of periodic Core telemetry, numeric-only CSV export, mean 
 
 ## 0.31 Download integrity and rollback
 Verified replacements preserve the previous file until the new file is moved into place, with rollback on rename failure. Maven coordinates must resolve to validated paths, and cached loader libraries are rehashed using stored checksums. Local checksum caches are not publisher signatures. Tests exercise replacement and rollback without network access.
+
+## 0.32 Settings recovery
+Staged settings writes with a previous valid JSON copy, bounded loading and explicit recovery notice. Invalid values are normalized on startup. Corrupt originals are preserved under recovery filenames rather than silently deleted. Account tokens are not serialized. Concurrent independent launcher processes are not supported.
