@@ -14,7 +14,7 @@ public abstract class DebugHudMixin {
  @Unique private List<String> venbu$cached;
  @Unique private Object venbu$world;
  @Unique private long venbu$time;
- @Unique private final boolean venbu$enabled=Boolean.getBoolean("venbu.adaptive");
+ @Unique private final boolean venbu$enabled=Boolean.getBoolean("venbu.adaptive")&&Boolean.getBoolean("venbu.experimentalHudCache");
  @Inject(method="getRightText",at=@At("HEAD"),cancellable=true,require=0)
  private void venbu$read(CallbackInfoReturnable<List<String>> cir){
   MinecraftClient mc=MinecraftClient.getInstance();

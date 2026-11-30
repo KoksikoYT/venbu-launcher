@@ -15,6 +15,7 @@ public abstract class RenderMixin {
  @Unique private final OptionOverride<Double> venbu$entities=new OptionOverride<>();
  @Unique private final OptionOverride<ChunkBuilderMode> venbu$chunks=new OptionOverride<>();
  @Unique private long venbu$report, venbu$lastOptions, venbu$targetPoll;
+ @Unique private Object venbu$lastWorld;
  @Unique private int venbu$effectiveTarget=120;
  @Unique private int venbu$lastLevel=-1;
  @Unique private final MemoryMonitor venbu$memory=new MemoryMonitor();
@@ -26,9 +27,10 @@ public abstract class RenderMixin {
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
+  if(venbu$lastWorld!=mc.world){venbu$controller.reset();venbu$lastWorld=mc.world;venbu$report=0;venbu$memory.gcMillis();}
   if(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0){venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());}
   int level=venbu$controller.sample(now,active,venbu$effectiveTarget);
-  if(!venbu$adaptive)level=0;
+  if(!venbu$adaptive||!active)level=0;
   // Apply on transitions, otherwise at most four times per second.
   if(level!=venbu$lastLevel||now-venbu$lastOptions>=250_000_000L){
   venbu$lastLevel=level;venbu$lastOptions=now;
@@ -40,7 +42,7 @@ public abstract class RenderMixin {
   var entities=mc.options.getEntityDistanceScaling();
   venbu$entities.apply(entities,level>=2,AdaptivePolicy.entityScale(entities.getValue(),level));
   }
-  if(active&&venbu$controller.ready&&venbu$metrics&&now-venbu$report>10_000_000_000L){
+  if(active&&venbu$controller.ready&&venbu$metrics&&(venbu$report==0||now-venbu$report>10_000_000_000L)){
    long elapsed=venbu$report==0?0:(now-venbu$report)/1_000_000L;venbu$report=now;Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();
    System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,(r.totalMemory()-r.freeMemory())/1048576,gc,AdaptivePolicy.memoryPressure(r.totalMemory()-r.freeMemory(),r.maxMemory()),AdaptivePolicy.pressureLevel(r.totalMemory()-r.freeMemory(),r.maxMemory(),gc,elapsed),venbu$effectiveTarget,level);
   }

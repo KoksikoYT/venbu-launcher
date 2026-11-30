@@ -87,3 +87,6 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 ## 0.22 Core compatibility expansion
 - CI candidates now include Minecraft 1.20.6, 1.21 and 1.21.2 alongside 1.21.1, 1.21.3 and 1.21.4. All use Java 21. Compatibility is not asserted until CI and in-game tests pass.
 - Mapping adapter for older ParticlesMode package. Core JAR installation validates exact Minecraft metadata. Known previously managed Core binaries can be replaced with a retained backup; unrelated or untracked modified binaries are not overwritten. First upgrade from older launchers may require manually moving their Core JAR out of mods.
+
+## 0.23 Adaptive stability
+- Reset frame history on world changes and pauses over two seconds. Restore quality after five healthy windows even if FPS is capped at the target. Clear stale metrics on reset. Experimental F3 cache now opt-in via JVM property venbu.experimentalHudCache (off by default); regular gameplay HUD untouched. Adds synthetic recovery/stall regression tests; actual FPS improvements need in-game measurement.
