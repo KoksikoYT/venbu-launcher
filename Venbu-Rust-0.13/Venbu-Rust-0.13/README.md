@@ -63,3 +63,10 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Legacy loader argument strings replace vanilla legacy arguments without appending redundant modern loader arguments.
 - Added deterministic tests for path validation and argument merge behavior.
 - These improvements are not proof that all Forge, NeoForge, Quilt or legacy releases work. Full game tests still require a valid Minecraft login.
+
+## 0.18 Update System (development)
+- Optional startup checks and manual check in Settings, using the official repository's latest stable GitHub Release endpoint.
+- Strict numeric version comparisons, exact repository/asset URL, HTTPS redirect restrictions, GitHub asset SHA-256 and length verification, bounded streamed downloads.
+- Verified ZIP staged to LOCALAPPDATA/Venbu/updates; launcher never automatically executes or overwrites the installed EXE. User extracts after closing the application.
+- CI builds a release-ready ZIP and SHA-256 sidecar, but does not publish releases or alter repository visibility.
+- The repository is private; unauthenticated release checks cannot work until a public distribution endpoint exists. Do not embed GitHub access tokens. SHA-256 is integrity verification, not independent code signing.

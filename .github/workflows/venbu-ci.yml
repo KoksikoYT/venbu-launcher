@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18']
   pull_request:
   workflow_dispatch:
 
@@ -145,4 +145,15 @@ jobs:
         with:
           name: venbu-multi-version-windows-x64
           path: package/
+          if-no-files-found: error
+      - name: Create release-ready ZIP and checksum
+        run: |
+          New-Item -ItemType Directory -Force release-ready | Out-Null
+          Compress-Archive -Path package/* -DestinationPath release-ready/venbu-windows-x64.zip -CompressionLevel Optimal
+          $hash = (Get-FileHash release-ready/venbu-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  venbu-windows-x64.zip" | Set-Content release-ready/venbu-windows-x64.zip.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-release-ready
+          path: release-ready/
           if-no-files-found: error

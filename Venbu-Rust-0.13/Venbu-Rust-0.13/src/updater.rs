@@ -1,0 +1,72 @@
+//! Stable release checks and verified, non-executing downloads.
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},time::Duration};
+use sha2::{Digest,Sha256};
+use serde_json::Value;
+type R<T>=Result<T,Box<dyn std::error::Error>>;
+const API:&str="https://api.github.com/repos/KoksikoYT/venbu-launcher/releases/latest";
+const DOWNLOAD_ROOT:&str="https://github.com/KoksikoYT/venbu-launcher/releases/download/";
+const ASSET:&str="venbu-windows-x64.zip";
+const LIMIT:u64=128*1024*1024;
+#[derive(Clone,Debug)]
+pub struct Update{pub tag:String,url:String,digest:String,size:u64}
+fn version(raw:&str)->Option<(u32,u32,u32)>{
+ let s=raw.strip_prefix('v').unwrap_or(raw);
+ let parts=s.split('.').collect::<Vec<_>>();
+ if parts.len()!=3||parts.iter().any(|p|p.is_empty()||p.len()>1&&p.starts_with('0')||!p.bytes().all(|b|b.is_ascii_digit())){return None}
+ Some((parts[0].parse().ok()?,parts[1].parse().ok()?,parts[2].parse().ok()?))
+}
+fn client()->R<reqwest::blocking::Client>{
+ Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(180)).redirect(reqwest::redirect::Policy::custom(|a|{
+ if a.previous().len()>=6{return a.error("Too many redirects")}
+ if a.url().scheme()=="https"&&matches!(a.url().host_str(),Some("github.com"|"api.github.com"|"release-assets.githubusercontent.com"|"objects.githubusercontent.com")){a.follow()}else{a.error("Unexpected update redirect")}
+ })).build()?)
+}
+fn parse_release(v:&Value,current:&str)->R<Option<Update>>{
+ if v["draft"]!=false||v["prerelease"]!=false{return Err("Wydanie nie jest stabilne".into())}
+ let tag=v["tag_name"].as_str().ok_or("Brak wersji wydania")?;
+ let latest=version(tag).ok_or("Nieobsługiwany format wersji")?;
+ if latest<=version(current).ok_or("Invalid current version")?{return Ok(None)}
+ let a=v["assets"].as_array().and_then(|a|a.iter().find(|a|a["name"]==ASSET)).ok_or("Brak pakietu Windows w wydaniu")?;
+ let expected=format!("{DOWNLOAD_ROOT}{tag}/{ASSET}");
+ if a["browser_download_url"].as_str()!=Some(expected.as_str()){return Err("Nieprawidłowy adres aktualizacji".into())}
+ let digest=a["digest"].as_str().and_then(|s|s.strip_prefix("sha256:")).filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Brak prawidłowej sumy SHA-256 wydania")?.to_ascii_lowercase();
+ let size=a["size"].as_u64().filter(|n|*n>0&&*n<=LIMIT).ok_or("Nieprawidłowy rozmiar pakietu")?;
+ Ok(Some(Update{tag:tag.to_owned(),url:expected,digest,size}))
+}
+pub fn check()->R<Option<Update>>{
+ let response=client()?.get(API).header("Accept","application/vnd.github+json").send()?;
+ if response.status()==reqwest::StatusCode::NOT_FOUND{return Err("Brak publicznego wydania Venbu lub repozytorium jest prywatne".into())}
+ let mut bytes=Vec::new();response.error_for_status()?.take(2*1024*1024+1).read_to_end(&mut bytes)?;
+ if bytes.len()>2*1024*1024{return Err("Metadane wydania są za duże".into())}
+ parse_release(&serde_json::from_slice(&bytes)?,env!("CARGO_PKG_VERSION"))
+}
+fn verify_copy(input:&mut impl Read,output:&mut impl Write,size:u64,digest:&str)->R<()>{
+ let mut hasher=Sha256::new();let mut total=0u64;let mut buf=[0u8;65536];
+ loop{let n=input.read(&mut buf)?;if n==0{break}total+=n as u64;if total>size||total>LIMIT{return Err("Pakiet przekracza deklarowany rozmiar".into())}hasher.update(&buf[..n]);output.write_all(&buf[..n])?;}
+ if total!=size||format!("{:x}",hasher.finalize())!=digest{return Err("Weryfikacja pakietu nie powiodła się".into())}
+ Ok(())
+}
+pub fn download(update:&Update,dir:&Path)->R<PathBuf>{
+ fs::create_dir_all(dir)?;
+ let dest=dir.join(format!("venbu-{}-windows-x64.zip",update.tag));
+ if dest.exists(){verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest)?;return Ok(dest)}
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+ let tmp=dir.join(format!(".venbu-update-{}-{stamp}.part",std::process::id()));
+ let result=(||->R<()>{
+  let mut response=client()?.get(&update.url).send()?.error_for_status()?;
+  let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+  verify_copy(&mut response,&mut file,update.size,&update.digest)?;file.sync_all()?;drop(file);
+  if dest.exists(){return Err("Pakiet docelowy już istnieje".into())}
+  fs::rename(&tmp,&dest)?;Ok(())
+ })();
+ if result.is_err(){let _=fs::remove_file(&tmp);}result?;Ok(dest)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ fn release()->Value{serde_json::json!({"tag_name":"v0.19.0","draft":false,"prerelease":false,"assets":[{"name":ASSET,"browser_download_url":format!("{DOWNLOAD_ROOT}v0.19.0/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]})}
+ #[test]fn numeric_versions(){assert!(version("v0.10.0")>version("0.9.9"));assert!(version("v0.19.0-beta").is_none());assert!(version("v../0.1").is_none());assert!(version("00.1.0").is_none());}
+ #[test]fn stable_release(){assert!(parse_release(&release(),"0.18.0").unwrap().is_some());assert!(parse_release(&release(),"0.19.0").unwrap().is_none());}
+ #[test]fn refuses_untrusted_asset(){let mut v=release();v["assets"][0]["browser_download_url"]=serde_json::json!("https://example.com/a.zip");assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["assets"][0]["digest"]=Value::Null;assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["prerelease"]=true.into();assert!(parse_release(&v,"0.18.0").is_err());}
+ #[test]fn verifies_bytes(){let data=b"venbu";let hash=format!("{:x}",Sha256::digest(data));let mut out=Vec::new();assert!(verify_copy(&mut &data[..],&mut out,5,&hash).is_ok());assert_eq!(out,data);assert!(verify_copy(&mut &data[..],&mut std::io::sink(),4,&hash).is_err());assert!(verify_copy(&mut &data[..],&mut std::io::sink(),5,&"0".repeat(64)).is_err());}
+}
