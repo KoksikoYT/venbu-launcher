@@ -1,0 +1,3 @@
+# Security
+Report suspected vulnerabilities privately through GitHub private vulnerability reporting if enabled on this repository. Do not post access tokens, account data, private logs, or exploitable details in public issues. If private reporting is unavailable, contact the project maintainer through an established private channel. Never send credentials.
+Development artifacts are not production releases. Verify release checksums and publisher signatures where available. Imported mods are executable code; only use trusted sources. Authentication is limited to the official Microsoft/Xbox/Minecraft flow. No guarantee of security is made by CI alone.

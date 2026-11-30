@@ -1,0 +1,14 @@
+**/target/
+**/.gradle/
+**/build/
+**/.ci-java-tests/
+**/ci-core/
+package/
+installer/
+msix/
+release-ready/
+*.pfx
+*.p12
+.env
+settings.json
+**/venbu-game.log
