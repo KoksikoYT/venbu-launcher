@@ -126,3 +126,6 @@ Inno Setup per-user x64 installer with optional desktop shortcut, Start menu ent
 
 ## 0.45 MSIX distribution preparation
 Build-MSIX.ps1 generates a full-trust desktop MSIX candidate with original V monogram tile assets. CI uses a test identity and outputs an unsigned package; the real Partner Center identity and publisher must be supplied before submission. Package-identity builds disable the GitHub updater so Store servicing controls updates. Runtime behavior under MSIX must be tested separately. Do not install an unsigned test package by disabling Windows protections.
+
+## 0.75 Beta stability
+Single-process launcher mutex protects shared settings and runtime preparation, allowing a brief handoff when restarting. Static graphics profiles are opt-in and reversible; preserve VSync, frame cap and simulation distance. Profile restoration and staged writes are tested. Detect early game process exits before reporting a successful spawn; this is not a full game readiness check. Close Minecraft before managing its files.
