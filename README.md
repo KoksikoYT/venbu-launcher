@@ -23,3 +23,6 @@ The Windows icon is a square crop of the approved gold V artwork, stored as a 12
 
 ## 1.0.1 candidate
 Imported mods are now listed with recognized loader and file activation state, including common disabled suffixes. The user can explicitly re-enable compatible files, and attach the imported folder to the detected loader. FPS pack installation merges new files into existing mods, using Modrinth hash identification and metadata checks, without overwriting existing files or re-enabling intentionally disabled mods. Compatibility checks cannot guarantee arbitrary third-party modpacks run together.
+
+## 1.0.2 candidate – wider launcher
+Original Venbu black/gold desktop layout with a 1160×740 initial window, side navigation, dedicated play, mods, settings, tools and update pages, compact status with expandable details, and an asynchronously refreshed searchable mod library with ON/OFF controls. Existing data, login and launch flows are retained. The visual design is an independent Venbu interpretation, not a copy of another launcher's assets.
