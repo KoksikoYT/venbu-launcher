@@ -56,13 +56,22 @@ jobs:
       - name: Collect resolved dependency notices
         run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
-        run: cargo build --release --locked
-      - name: Stage multiresolution Venbu icon
         run: |
-          $icons=@(Get-ChildItem target/release/build/venbu-launcher-*/out/venbu.ico)
-          if ($icons.Count -ne 1) {throw 'Expected one generated Venbu icon'}
+          $messages = @(cargo build --release --locked --message-format=json)
+          if ($LASTEXITCODE -ne 0) {throw 'Release build failed'}
+          $buildScripts = @($messages | ForEach-Object {try {$_ | ConvertFrom-Json -ErrorAction Stop} catch {}} | Where-Object {$_.reason -eq 'build-script-executed' -and $_.out_dir -and (Split-Path (Split-Path $_.out_dir -Parent) -Leaf) -like 'venbu-launcher-*'})
+          if ($buildScripts.Count -ne 1) {throw 'Cannot determine Cargo build-script output directory'}
+          $icon = Join-Path $buildScripts[0].out_dir 'venbu.ico'
+          if (!(Test-Path -LiteralPath $icon -PathType Leaf)) {throw 'Generated Venbu icon missing'}
           New-Item -ItemType Directory -Force ci-branding | Out-Null
-          Copy-Item $icons[0].FullName ci-branding/venbu.ico
+          Copy-Item -LiteralPath $icon -Destination ci-branding/venbu.ico
+      - name: Validate staged Venbu icon
+        run: |
+          $bytes=[IO.File]::ReadAllBytes((Resolve-Path ci-branding/venbu.ico).Path)
+          if ($bytes.Length -lt 118 -or [BitConverter]::ToUInt16($bytes,0) -ne 0 -or [BitConverter]::ToUInt16($bytes,2) -ne 1 -or [BitConverter]::ToUInt16($bytes,4) -ne 7) {throw 'Invalid seven-resolution ICO'}
+          $sizes=@()
+          for ($i=0;$i -lt 7;$i++) {$o=6+16*$i;$size=[int]$bytes[$o];if ($size -eq 0) {$size=256};$sizes+=$size;$len=[BitConverter]::ToUInt32($bytes,$o+8);$offset=[BitConverter]::ToUInt32($bytes,$o+12);if ([long]$offset+$len -gt $bytes.Length) {throw 'Invalid ICO image bounds'}}
+          if (($sizes -join ',') -ne '16,24,32,48,64,128,256') {throw 'Wrong icon resolutions'}
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-brand-icon

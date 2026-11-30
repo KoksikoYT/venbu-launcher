@@ -1,6 +1,6 @@
 # Venbu Launcher
 
-<img src="branding/venbu.svg" width="96" alt="Venbu gold V logo">
+<img src="branding/venbu-icon.png" width="96" alt="Venbu gold V logo">
 Independent, free Windows x64 launcher for Minecraft: Java Edition with a Rust/egui frontend and optional Fabric optimization Core.
 
 **Version 1.0.0 candidate — not a certified or published stable release.** Not an official Minecraft product, not approved by or associated with Mojang or Microsoft. A legitimate Minecraft Java entitlement and the official Microsoft account authentication flow are required. No game binaries or account bypasses are distributed.
@@ -18,3 +18,5 @@ For the Store path, see [Store submission](docs/STORE-SUBMISSION.md). Candidate 
 
 ### Windows download
 The intended primary public release asset is **Venbu-Setup-1.0.0-x64.exe** (one self-contained installer; no extraction required). The optional desktop shortcut and Start menu shortcut use the same embedded gold V icon. A separate verified ZIP remains available for portable use and the updater. The CI artifact download itself is a ZIP because GitHub Actions wraps artifacts. The owner can run `packaging/Stage-Release.ps1 -RunId <successful-run-id>` with authenticated GitHub CLI to create an unpublished release draft containing the direct EXE asset and update ZIP. This script validates the candidate manifest and file hashes; it never publishes a release. Sign/rebuild and verify final release evidence before public distribution.
+
+The Windows icon is a square crop of the approved gold V artwork, stored as a 128×128 indexed PNG and resampled into seven ICO sizes. The previous SVG is an obsolete concept, not used by the app. CI obtains the icon directly from Cargo's reported build script output directory and checks its seven image entries.

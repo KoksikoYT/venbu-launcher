@@ -17,6 +17,7 @@ fn icon()->Vec<u8>{
 fn main(){
  println!("cargo:rerun-if-changed=src/branding.rs");
  println!("cargo:rerun-if-changed=build.rs");
+ println!("cargo:rerun-if-changed=../../branding/venbu-icon.png");
  let path=std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("venbu.ico");
  std::fs::write(&path,icon()).expect("write Venbu icon");
  #[cfg(windows)] {
