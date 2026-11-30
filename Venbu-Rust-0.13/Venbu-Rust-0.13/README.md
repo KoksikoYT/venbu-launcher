@@ -56,3 +56,10 @@ Centered, scrollable minimalist UI with larger controls, consistent dark violet 
 - Independent CI matrix for 1.21.1, 1.21.3, 1.21.4. Validate exact version metadata and Mixin class presence inside each built JAR.
 - Multi-version Windows package includes the original EXE and version-specific Core JARs in core-versions beside it; the launcher already selects the exact Minecraft version.
 - Build success is not a game runtime test. Forge, NeoForge, Quilt, and older/newer Fabric versions are not claimed to support these Core binaries.
+
+## 0.17 Compatibility and Launch Diagnostics (development)
+- Live stage-specific launch status in the existing GUI and error messages identify the last stage.
+- Reject ambiguous multi-loader configuration and unsafe library path components.
+- Legacy loader argument strings replace vanilla legacy arguments without appending redundant modern loader arguments.
+- Added deterministic tests for path validation and argument merge behavior.
+- These improvements are not proof that all Forge, NeoForge, Quilt or legacy releases work. Full game tests still require a valid Minecraft login.
