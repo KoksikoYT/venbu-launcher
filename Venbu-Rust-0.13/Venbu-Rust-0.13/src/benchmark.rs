@@ -1,0 +1,31 @@
+//! Local summaries of sampled Core metrics, not continuous per-frame benchmarks.
+use std::{fs,io::{Read,Seek,SeekFrom,Write},path::{Path,PathBuf}};
+type R<T>=Result<T,Box<dyn std::error::Error>>;
+const MAX_LOG:u64=8*1024*1024;
+const MAX_SAMPLES:usize=2000;
+#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64}
+fn sample(line:&str)->Option<Sample>{
+ let (_,fields)=line.split_once("VENBU_METRICS ")?;
+ let mut v=[None;8];
+ for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),_=>continue};
+ let n:f64=x.parse().ok()?;if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
+ Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?})
+}
+fn load(path:&Path)->R<Vec<Sample>>{
+ let mut f=fs::File::open(path)?;let len=f.metadata()?.len();f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG)))?;
+ let mut b=Vec::new();f.take(MAX_LOG).read_to_end(&mut b)?;
+ let text=String::from_utf8_lossy(&b);let mut data=text.lines().rev().filter_map(sample).take(MAX_SAMPLES).collect::<Vec<_>>();data.reverse();
+ if data.is_empty(){return Err("Brak pomiarów Core. Uruchom obsługiwaną wersję Fabric i zagraj przed analizą.".into())}Ok(data)
+}
+fn mean(data:&[Sample],f:impl Fn(&Sample)->f64)->f64{data.iter().map(f).sum::<f64>()/data.len() as f64}
+pub fn analyze(dir:&Path,report_root:&Path)->R<String>{
+ let data=load(&dir.join("venbu-game.log"))?;
+ fs::create_dir_all(report_root)?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+ let path:PathBuf=report_root.join(format!("venbu-benchmark-{}-{stamp}.csv",std::process::id()));
+ let mut out=fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+ writeln!(out,"sample,fps,p95_ms,low1_fps,low01_fps,heap_mib,gc_ms,target,adaptive_level")?;
+ for(i,s)in data.iter().enumerate(){writeln!(out,"{},{:.2},{:.2},{:.2},{:.2},{:.0},{:.0},{:.0},{:.0}",i+1,s.fps,s.p95,s.low,s.low01,s.heap,s.gc,s.target,s.level)?;}
+ out.sync_all()?;
+ Ok(format!("Próbki: {} | Średnie z okien: {:.1} FPS, 1% low {:.1}, 0.1% low {:.1}, p95 {:.2} ms, heap {:.0} MiB. To średnie okresowych pomiarów, nie globalne percentyle. CSV: {}",data.len(),mean(&data,|s|s.fps),mean(&data,|s|s.low),mean(&data,|s|s.low01),mean(&data,|s|s.p95),mean(&data,|s|s.heap),path.display()))
+}
+#[cfg(test)]mod tests{use super::*;const LINE:&str="VENBU_METRICS fps=180.0 p95_ms=6.0 low1_fps=160.0 low01_fps=140.0 heap_mib=2048 gc_ms=20 memory_pressure=false gc_pressure=0 target=180 level=0";#[test]fn parses_only_finite_metrics(){let s=sample(LINE).unwrap();assert_eq!(s.fps,180.);assert_eq!(s.heap,2048.);assert!(sample(&LINE.replace("fps=180.0","fps=NaN")).is_none());assert!(sample("random game log").is_none());assert!(sample(&LINE.replace("target=180","target=9999")).is_none());}#[test]fn average(){let a=sample(LINE).unwrap();let b=Sample{fps:120.,..a};assert_eq!(mean(&[a,b],|s|s.fps),150.);}}

@@ -108,3 +108,6 @@ Allowlisted game data import into a new directory, including worlds, mods, confi
 
 ## 0.29 Security regression checks
 Reject Windows reserved device names in validated metadata paths and reparse points in prepared update folders. Added synthetic ZIP layout, traversal, tamper and extra DLL tests. These are targeted local safeguards, not a comprehensive security audit or publisher signature verification.
+
+## 0.30 Benchmark reporting
+Local bounded parsing of periodic Core telemetry, numeric-only CSV export, mean window FPS, tail FPS, p95 frame time and heap usage. These are averages of sampled windows, not whole-session percentiles. BENCHMARK.md defines a controlled A/B protocol. No real performance result is claimed, and no data is sent remotely.
