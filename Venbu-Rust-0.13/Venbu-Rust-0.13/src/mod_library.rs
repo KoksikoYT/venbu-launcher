@@ -29,16 +29,27 @@ pub fn describe(path:&Path)->R<ModFile>{
  }
  Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders})
 }
-pub fn scan(dir:&Path)->R<Vec<ModFile>>{
- let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
- if !plain(&root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
- let mut rows=Vec::new();
- for e in fs::read_dir(root)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();if !active_name(&name)&&disabled_base(&name).is_none(){continue}
-  if rows.len()>=2000{return Err("Limit 2000 modów".into())}
-  let path=e.path();match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),error:Some(e.to_string())})}
- }
- rows.sort_by_key(|m|m.name.to_ascii_lowercase());Ok(rows)
+// Separate runtime files from the complete, recursive library.
+pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
+fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>)->R<()>{
+ if depth>40{return Err("Przekroczono limit 40 poziomów folderów modów".into())}
+ if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
+ for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 150 000 wpisów w folderze mods".into())}*budget-=1;
+  let path=e.path();let name=e.file_name().to_string_lossy().into_owned();
+  let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};
+  if meta.is_dir(){if recursive{walk(&path,true,depth+1,budget,rows)?;}continue}
+  if !meta.is_file()||(!active_name(&name)&&disabled_base(&name).is_none()){continue}
+  if rows.len()>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
+  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),error:Some(e.to_string())})}
+ }Ok(())
 }
+fn scan_impl(dir:&Path,recursive:bool)->R<Vec<ModFile>>{
+ let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
+ let mut rows=Vec::new();let mut budget=150000;walk(&root,recursive,0,&mut budget,&mut rows)?;
+ rows.sort_by(|a,b|a.path.to_string_lossy().to_ascii_lowercase().cmp(&b.path.to_string_lossy().to_ascii_lowercase()));Ok(rows)
+}
+pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false)}
+pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true)}
 pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
 pub fn detected_loader(rows:&[ModFile])->Option<&'static str>{
  let mut possibilities:BTreeSet<&str>=["fabric","quilt","forge","neoforge"].into_iter().collect();let mut known=0;
@@ -72,5 +83,11 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
  fn root()->PathBuf{let p=std::env::temp_dir().join(format!("venbu-mod-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(p.join("mods")).unwrap();p}
  fn jar(path:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
  #[test]fn imported_disabled_and_duplicates(){let p=root();jar(&p.join("mods/a.jar"),"a");jar(&p.join("mods/b.jar.off"),"b");jar(&p.join("mods/a-copy.jar.disabled"),"a");let rows=scan(&p).unwrap();assert_eq!(detected_loader(&rows),Some("fabric"));enable_compatible(&p,"fabric").unwrap();assert!(p.join("mods/b.jar").exists());assert!(p.join("mods/a-copy.jar.disabled").exists());fs::remove_dir_all(p).unwrap();}
+ #[test]fn recursive_library_separates_active_and_nested(){
+ let p=root();let a=p.join("mods/1.21.4 sodium");let b=p.join("mods/1.20.6/extra/a/b/c/d");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
+ jar(&p.join("mods/same.jar"),"root");jar(&a.join("same.jar"),"nested");jar(&b.join("off.jar.disabled"),"off");fs::write(b.join("broken.jar"),b"not a zip").unwrap();fs::write(b.join("readme.txt"),b"not a mod").unwrap();
+ let rows=scan_all(&p).unwrap();assert_eq!(rows.len(),4);assert_eq!(scan(&p).unwrap().len(),1);assert_eq!(rows.iter().filter(|r|is_root_mod(&p,r)).count(),1);
+ assert!(rows.iter().any(|r|r.name=="off.jar.disabled"&&!r.enabled));assert!(rows.iter().any(|r|r.name=="broken.jar"&&r.error.is_some()));assert!(rows.iter().any(|r|r.ids.contains("nested")));assert!(a.join("same.jar").exists());fs::remove_dir_all(p).unwrap();
+ }
  #[test]fn merging_never_overwrites(){let p=root();let d=p.join("mods");let stage=p.join("stage");fs::create_dir(&stage).unwrap();fs::write(d.join("old.jar"),b"old").unwrap();fs::write(stage.join("new.jar"),b"new").unwrap();fs::write(stage.join("old.jar"),b"bad").unwrap();assert!(install_new(&stage,&d,&[stage.join("new.jar"),stage.join("old.jar")]).is_err());assert_eq!(fs::read(d.join("old.jar")).unwrap(),b"old");assert!(!d.join("new.jar").exists());assert_eq!(install_new(&stage,&d,&[stage.join("new.jar")]).unwrap(),1);fs::remove_dir_all(p).unwrap();}
 }

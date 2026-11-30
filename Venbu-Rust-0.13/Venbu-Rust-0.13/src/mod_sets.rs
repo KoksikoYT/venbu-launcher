@@ -4,16 +4,16 @@ use crate::mod_library as lib;
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 fn mod_name(name:&str)->bool{lib::active_name(name)||lib::disabled_base(name).is_some()}
 fn collect(root:&Path,depth:u8,out:&mut Vec<PathBuf>,budget:&mut usize)->R<()>{
- if depth>4{return Ok(())}if !lib::plain(root)?.is_dir(){return Ok(())}
+ if depth>40{return Err("Przekroczono limit 40 poziomów folderów modów".into())}if !lib::plain(root)?.is_dir(){return Ok(())}
  let mut has=false;let mut sub=Vec::new();
  for entry in fs::read_dir(root)?{let e=entry?;if *budget==0{return Err("Za dużo plików w podfolderach modów".into())}*budget-=1;
- let name=e.file_name().to_string_lossy().into_owned();let p=e.path();let Ok(meta)=lib::plain(&p)else{continue};if meta.is_file()&&mod_name(&name){has=true;}else if meta.is_dir()&&!name.starts_with('.') {sub.push(p);}
+ let name=e.file_name().to_string_lossy().into_owned();let p=e.path();let Ok(meta)=lib::plain(&p)else{continue};if meta.is_file()&&mod_name(&name){has=true;}else if meta.is_dir(){sub.push(p);}
  }
  if has{out.push(root.to_path_buf());}for p in sub{collect(&p,depth+1,out,budget)?;}Ok(())
 }
 pub fn folders(dir:&Path)->R<Vec<PathBuf>>{
  let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
- let mut out=Vec::new();let mut budget=20000;collect(&root,0,&mut out,&mut budget)?;
+ let mut out=Vec::new();let mut budget=150000;collect(&root,0,&mut out,&mut budget)?;
  out.retain(|p|p!=&root);out.sort();Ok(out)
 }
 pub fn matches_version(path:&Path,root:&Path,mc:&str)->bool{

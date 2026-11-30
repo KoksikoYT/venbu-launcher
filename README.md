@@ -32,3 +32,6 @@ Explicit selected game directory persists across loader/version changes. Previou
 
 ## 1.0.4 candidate
 Recover imported version-specific mod folders such as `mods/1.21.4 sodium`. In a Venbu-owned imported instance, a uniquely matching version folder is copied into active `mods` without overwriting existing files; original nested sets are archived outside `mods`. Ambiguous sets require selection. Source launcher data remains untouched. Regression tests cover the reported layout, disabled files and existing FPS files.
+
+## 1.0.5 candidate
+The Mods library recursively lists JAR and disabled JAR files in every nested directory under `mods` (bounded to 40 directory levels, 150,000 entries and 10,000 mods; symbolic links and junctions are skipped). The UI distinguishes the active root from nested stored sets, displays relative paths and offers a subfolder filter. Scanning is read-only. Activating a compatible set remains separate so different game versions are not mixed. FPS merging and runtime checks still use active files.

@@ -69,10 +69,9 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
  if self.mod_scan.as_ref().is_some_and(|(p,_)|p!=&active_dir){self.mod_scan=None;}
  if self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=6){
- let path=active_dir.clone();let mc=self.cfg.mc.clone();let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
- let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{let imports=base().join("imports");let mut note=None;
- if mod_sets::owned_import(&path,&imports){if let Some(chosen)=mod_sets::auto_choice(&path,&mc).map_err(|e|e.to_string())?{note=Some(mod_sets::activate(&path,&chosen,&imports).map_err(|e|e.to_string())?);}}
- Ok((mod_library::scan(&path).map_err(|e|e.to_string())?,mod_sets::folders(&path).map_err(|e|e.to_string())?,note))
+ let path=active_dir.clone();let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
+ let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{
+ Ok((mod_library::scan_all(&path).map_err(|e|e.to_string())?,mod_sets::folders(&path).map_err(|e|e.to_string())?,None))
  })();let _=tx.send(result);
  });
  }
@@ -81,36 +80,36 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
 
  ui.horizontal_wrapped(|ui|{
  ui.label(egui::RichText::new(format!("Minecraft {} · {}",self.cfg.mc,loader)).strong());
- ui.label(egui::RichText::new(format!("{} modów / {} ON / {} OFF",rows.len(),rows.iter().filter(|m|m.enabled).count(),rows.iter().filter(|m|!m.enabled).count())).color(ui_shell::MUTED));
+ let direct=rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)).count();ui.label(egui::RichText::new(format!("{} plików · {} ON · {} OFF · {} w podfolderach",rows.len(),rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)&&m.enabled).count(),rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)&&!m.enabled).count(),rows.len()-direct)).color(ui_shell::MUTED));
  if self.mod_scan.is_some(){ui.spinner();}
  });
  if !self.mod_sets.is_empty(){ui_shell::panel(ui,|ui|{
  ui.colored_label(ui_shell::GOLD,"Wykryto zestawy modów w podfolderach.");
- ui.label("Wybierz folder zgodny z wersją Minecraft. Pozostałe zestawy zostaną zachowane poza aktywnym folderem mods.");
+ ui.label("Wszystkie pliki są widoczne na liście. Aktywuj tylko zestaw zgodny z wersją gry; pozostałe zostaną zachowane poza aktywnym folderem mods.");
  let owned=mod_sets::owned_import(&active_dir,&base().join("imports"));
  if !owned{ui.label("Aby aktywować zestaw, najpierw użyj importu z innego launchera.");}
- for choice in self.mod_sets.clone(){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Aktywuj: {label}"))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}
+ ui.collapsing("Wybierz zestaw do aktywacji",|ui|{for choice in self.mod_sets.clone(){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Aktywuj: {label}"))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}});
  });}
  ui.add_space(8.);
  ui.horizontal_wrapped(|ui|{
- if ui.add_enabled((self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo)&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_sets.is_empty()&&self.mod_cache.is_some(),egui::Button::new(egui::RichText::new("Zainstaluj paczkę FPS").strong().color(egui::Color32::from_rgb(12,12,10))).fill(ui_shell::GOLD).min_size(egui::vec2(210.,42.))).clicked(){let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else{"fabric"};let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie obecnych modów i doinstalowywanie paczki FPS…".into();std::thread::spawn(move||{let r=engine::mods(&dir,&mc,loader).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}
+ if ui.add_enabled((self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo)&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.is_some(),egui::Button::new(egui::RichText::new("Zainstaluj paczkę FPS").strong().color(egui::Color32::from_rgb(12,12,10))).fill(ui_shell::GOLD).min_size(egui::vec2(210.,42.))).clicked(){let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else{"fabric"};let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie obecnych modów i doinstalowywanie paczki FPS…".into();std::thread::spawn(move||{let r=engine::mods(&dir,&mc,loader).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}
 
  if ui.button("Folder modów").clicked(){self.status=ui_shell::open_folder(&active_dir.join("mods")).unwrap_or_else(|e|e);}
  if ui.add_enabled(self.mod_scan.is_none()&&self.work.is_none()&&self.rx.is_none(),egui::Button::new("Odśwież")).clicked(){self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_filter=0;self.mod_search.clear();}
  });
  if loader=="vanilla"{ui.colored_label(ui_shell::GOLD,"Wybierz Fabric, Forge lub inny modloader, aby korzystać z paczki FPS.");}
- if let Some(detected)=mod_library::detected_loader(&rows){if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("Wykryty modloader: {detected}"));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Użyj {detected} z tym folderem"))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}if loader!="vanilla"&&ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&rows.iter().any(|m|!m.enabled),egui::Button::new("Włącz zgodne mody")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Włączanie modów…".into();std::thread::spawn(move||{let r=mod_library::enable_compatible(&dir,loader).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}
+ let active_rows=rows.iter().filter(|r|mod_library::is_root_mod(&active_dir,r)).cloned().collect::<Vec<_>>();if let Some(detected)=mod_library::detected_loader(&active_rows){if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("Wykryty modloader: {detected}"));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Użyj {detected} z tym folderem"))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}if loader!="vanilla"&&ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&active_rows.iter().any(|m|!m.enabled),egui::Button::new("Włącz zgodne mody")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Włączanie modów…".into();std::thread::spawn(move||{let r=mod_library::enable_compatible(&dir,loader).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}
 
  ui.add_space(12.);
- ui.horizontal_wrapped(|ui|{ui.add_sized([280.,36.],egui::TextEdit::singleline(&mut self.mod_search).hint_text("Szukaj moda…"));for(i,t) in ["Wszystkie","ON","OFF"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;}}});
+ ui.horizontal_wrapped(|ui|{ui.add_sized([280.,36.],egui::TextEdit::singleline(&mut self.mod_search).hint_text("Szukaj moda…"));for(i,t) in ["Wszystkie","ON","OFF","Podfoldery"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;}}});
  ui.separator();
   let query=self.mod_search.to_lowercase();
- let visible=rows.iter().filter(|r|(self.mod_filter==0||(self.mod_filter==1&&r.enabled)||(self.mod_filter==2&&!r.enabled))&&(r.name.to_lowercase().contains(&query)||r.ids.iter().any(|id|id.to_lowercase().contains(&query)))).collect::<Vec<_>>();
+ let visible=rows.iter().filter(|r|(self.mod_filter==0||(self.mod_filter==1&&mod_library::is_root_mod(&active_dir,r)&&r.enabled)||(self.mod_filter==2&&mod_library::is_root_mod(&active_dir,r)&&!r.enabled)||(self.mod_filter==3&&!mod_library::is_root_mod(&active_dir,r)))&&(r.path.strip_prefix(active_dir.join("mods")).unwrap_or(&r.path).to_string_lossy().to_lowercase().contains(&query)||r.ids.iter().any(|id|id.to_lowercase().contains(&query)))).collect::<Vec<_>>();
  if visible.is_empty(){if let Some(err)=&self.mod_error{ui.colored_label(ui_shell::GOLD,"Nie udało się odczytać modów.");ui.label(err);}else if self.mod_scan.is_some()||self.mod_cache.is_none(){ui.label("Wczytywanie modów…");}else if rows.is_empty(){ui.label("W tej instancji nie znaleziono plików modów.");ui.label("Wybierz wcześniejszy import z listy folderów powyżej.");}else{ui.label("Brak wyników wyszukiwania.");}}
- else{for row in &visible{let row=*row;ui.push_id(&row.name,|ui|{
+ else{for row in &visible{let row=*row;ui.push_id(&row.path,|ui|{
  ui.horizontal(|ui|{
- let compatible=mod_library::supports(row,loader);let color=if row.enabled{ui_shell::GREEN}else{ui_shell::MUTED};
- let click=ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled{ui_shell::GREEN}else{egui::Color32::from_rgb(42,42,39)}).min_size(egui::vec2(65.,34.))).clicked();
+ let nested=!mod_library::is_root_mod(&active_dir,row);let compatible=mod_library::supports(row,loader);let color=if row.enabled&&!nested{ui_shell::GREEN}else{ui_shell::MUTED};
+ let click=ui.add_enabled(!nested&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if nested{"ZESTAW"}else if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled&&!nested{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled&&!nested{ui_shell::GREEN}else{egui::Color32::from_rgb(42,42,39)}).min_size(egui::vec2(65.,34.))).clicked();
  if click{
  let dir=active_dir.clone();let row=row.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Zmienianie stanu moda…".into();
  std::thread::spawn(move||{let r=(||->Result<String,String>{let fresh=mod_library::scan(&dir).map_err(|e|e.to_string())?;let current=fresh.iter().find(|r|r.path==row.path&&r.enabled==row.enabled).ok_or("Lista modów zmieniła się. Odśwież widok.")?;
@@ -118,8 +117,8 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  instances::toggle_mod(&dir,&current.path).map(|p|format!("Zmieniono stan: {}",p.file_name().unwrap_or_default().to_string_lossy())).map_err(|e|e.to_string())})();let _=tx.send(Event::Done(r,false));});
  }
  ui.vertical(|ui|{let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.label(egui::RichText::new(short).strong().size(15.)).on_hover_text(title);
- let name=row.name.chars().take(72).collect::<String>();let state=if row.error.is_some(){"Nieznany mod"}else if !compatible{"Inny modloader"}else if row.enabled{"Włączony"}else{"Wyłączony"};
- ui.label(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).on_hover_text(&row.name);});
+ let relative=row.path.strip_prefix(active_dir.join("mods")).unwrap_or(&row.path).display().to_string();let name=relative.chars().take(100).collect::<String>();let state=if row.error.is_some(){"Nieznany mod"}else if nested{if row.enabled{"Podfolder · plik JAR"}else{"Podfolder · wyłączony plik"}}else if !compatible{"Inny modloader"}else if row.enabled{"Włączony"}else{"Wyłączony"};
+ ui.label(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).on_hover_text(&relative);});
  });ui.separator();
  });}}
 
