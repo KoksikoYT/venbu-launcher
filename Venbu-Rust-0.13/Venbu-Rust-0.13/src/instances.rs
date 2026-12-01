@@ -14,6 +14,16 @@ fn toggle_name(name:&str)->R<String>{
  if crate::mod_library::active_name(name)&&name.len()>4{return Ok(format!("{name}.disabled"))}
  Err(invalid("Wybierz plik JAR lub JAR.disabled"))
 }
+#[cfg(windows)]
+fn move_without_replace(src:&Path,dst:&Path)->R<()>{
+ use std::os::windows::ffi::OsStrExt;
+ #[link(name="kernel32")]
+ extern "system" {fn MoveFileExW(existing:*const u16,new:*const u16,flags:u32)->i32;}
+ let src:Vec<u16>=src.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+ let dst:Vec<u16>=dst.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+ // Same directory; no REPLACE_EXISTING and no cross-volume copy.
+ if unsafe{MoveFileExW(src.as_ptr(),dst.as_ptr(),0)}==0{return Err(io::Error::last_os_error())}Ok(())
+}
 pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{
  let root=dir.join("mods");safe(&root)?;
  if !safe(path)?.is_file(){return Err(invalid("To nie jest plik"))}
@@ -21,10 +31,15 @@ pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{
  if src.parent()!=Some(root.as_path()){return Err(invalid("Plik nie należy do aktywnego folderu mods"))}
  let name=src.file_name().and_then(|s|s.to_str()).ok_or_else(||invalid("Nieprawidłowa nazwa"))?;
  let dest=root.join(toggle_name(name)?);
- // create_new reserves the destination, never overwrite a second mod.
- let mut target=fs::OpenOptions::new().write(true).create_new(true).open(&dest)?;
- let result=(||->R<()>{io::copy(&mut fs::File::open(&src)?,&mut target)?;target.sync_all()?;drop(target);fs::remove_file(&src)?;Ok(())})();
- if result.is_err(){let _=fs::remove_file(&dest);}result?;Ok(dest)
+ #[cfg(windows)]
+ {move_without_replace(&src,&dest)?;Ok(dest)}
+ #[cfg(not(windows))]
+ {
+  // Retain the portable create-new fallback for non-Windows builds.
+  let mut target=fs::OpenOptions::new().write(true).create_new(true).open(&dest)?;
+  let result=(||->R<()>{let meta=safe(&src)?;let mut input=fs::File::open(&src)?;let n=io::copy(&mut std::io::Read::take(&mut input,meta.len().saturating_add(1)),&mut target)?;if n!=meta.len(){return Err(invalid("Plik zmienił się podczas przełączania"))}target.sync_all()?;drop(target);fs::remove_file(&src)?;Ok(())})();
+  if result.is_err(){let _=fs::remove_file(&dest);}result?;Ok(dest)
+ }
 }
 fn copy_file(src:&Path,dst:&Path)->R<()>{
  if !safe(src)?.is_file(){return Err(invalid("Nie jest zwykłym plikiem"))}
@@ -53,7 +68,7 @@ pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
   Ok(())
  })();if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn reversible_names(){assert_eq!(toggle_name("a.jar").unwrap(),"a.jar.disabled");assert_eq!(toggle_name("a.jar.disabled").unwrap(),"a.jar");assert!(toggle_name("a.exe").is_err());}#[test]fn toggle_never_overwrites(){let root=std::env::temp_dir().join(format!("venbu-test-{}",stamp()));let dir=root.join("mods");fs::create_dir_all(&dir).unwrap();let a=dir.join("a.jar");let b=dir.join("a.jar.disabled");fs::write(&a,b"first").unwrap();fs::write(&b,b"second").unwrap();assert!(toggle_mod(&root,&a).is_err());assert_eq!(fs::read(&a).unwrap(),b"first");assert_eq!(fs::read(&b).unwrap(),b"second");fs::remove_dir_all(root).unwrap();}}
+#[cfg(test)]mod tests{use super::*;#[test]fn reversible_names(){assert_eq!(toggle_name("a.jar").unwrap(),"a.jar.disabled");assert_eq!(toggle_name("a.jar.disabled").unwrap(),"a.jar");assert!(toggle_name("a.exe").is_err());}#[test]fn toggle_preserves_bytes_and_removes_old_name(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let src=mods.join("a.jar");fs::write(&src,b"jar contents").unwrap();let disabled=toggle_mod(d.path(),&src).unwrap();assert!(!src.exists());assert_eq!(fs::read(&disabled).unwrap(),b"jar contents");let restored=toggle_mod(d.path(),&disabled).unwrap();assert!(!disabled.exists());assert_eq!(fs::read(restored).unwrap(),b"jar contents");}#[test]fn toggle_never_overwrites(){let root=std::env::temp_dir().join(format!("venbu-test-{}",stamp()));let dir=root.join("mods");fs::create_dir_all(&dir).unwrap();let a=dir.join("a.jar");let b=dir.join("a.jar.disabled");fs::write(&a,b"first").unwrap();fs::write(&b,b"second").unwrap();assert!(toggle_mod(&root,&a).is_err());assert_eq!(fs::read(&a).unwrap(),b"first");assert_eq!(fs::read(&b).unwrap(),b"second");fs::remove_dir_all(root).unwrap();}}
 
 const SNAPSHOT_MAX:u64=8*1024*1024*1024;
 const SNAPSHOT_FILES:usize=100_000;

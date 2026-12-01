@@ -59,6 +59,35 @@ pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,&[])}
 // Reuse only successful metadata reads for unchanged paths on passive refresh.
 // Explicit refresh and operations that modify files always perform fresh reads.
 pub fn scan_all_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{if previous.is_empty(){scan_all(dir)}else{scan_impl(dir,true,previous)}}
+// Cached presentation data: rebuilding is necessary only when the scan
+// snapshot or the user's filter changes, never on every GUI frame.
+pub struct LibraryView{
+ pub rows:std::sync::Arc<Vec<ModFile>>,
+ root:PathBuf,
+ query:String,
+ filter:usize,
+ pub visible:Vec<usize>,
+ pub on:usize,
+ pub off:usize,
+ pub loader:Option<&'static str>,
+}
+impl LibraryView{
+ pub fn new(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->Self{
+  let root=dir.join("mods");
+  let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
+  for (index,m) in rows.iter().enumerate(){
+   let direct=m.path.parent()==Some(root.as_path());
+   if direct{if m.enabled{on+=1}else{off+=1}}
+   let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
+   if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(index);}
+  }
+  let loader=detected_loader(rows.iter().filter(|m|m.path.parent()==Some(root.as_path())));
+  Self{rows,root,query:query.to_owned(),filter,visible,on,off,loader}
+ }
+ pub fn matches(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->bool{
+  std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter
+ }
+}
 pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
 pub fn detected_loader<'a,I>(rows:I)->Option<&'static str> where I:IntoIterator<Item=&'a ModFile>,I::IntoIter:Clone{
  let rows=rows.into_iter();
@@ -105,6 +134,16 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
  jar(&p.join("mods/same.jar"),"root");jar(&a.join("same.jar"),"nested");jar(&b.join("off.jar.disabled"),"off");fs::write(b.join("broken.jar"),b"not a zip").unwrap();fs::write(b.join("readme.txt"),b"not a mod").unwrap();
  let rows=scan_all(&p).unwrap();assert_eq!(rows.len(),4);assert_eq!(scan(&p).unwrap().len(),1);assert_eq!(rows.iter().filter(|r|is_root_mod(&p,r)).count(),1);
  assert!(rows.iter().any(|r|r.name=="off.jar.disabled"&&!r.enabled));assert!(rows.iter().any(|r|r.name=="broken.jar"&&r.error.is_some()));assert!(rows.iter().any(|r|r.ids.contains("nested")));assert!(a.join("same.jar").exists());fs::remove_dir_all(p).unwrap();
+ }
+ #[test]fn view_filters_and_invalidates_by_snapshot(){
+  let p=root();let nested=p.join("mods/nested");fs::create_dir(&nested).unwrap();
+  jar(&p.join("mods/a.jar"),"alpha");jar(&p.join("mods/b.jar.disabled"),"beta");jar(&nested.join("c.jar"),"gamma");
+  let rows=std::sync::Arc::new(scan_all(&p).unwrap());
+  let all=LibraryView::new(rows.clone(),&p,"",0);assert_eq!((all.on,all.off,all.visible.len()),(1,1,3));assert_eq!(all.loader,Some("fabric"));
+  assert!(all.matches(&rows,&p,"",0));assert!(!all.matches(&rows,&p,"alpha",0));
+  let view=LibraryView::new(rows.clone(),&p,"beta",2);assert_eq!(view.visible.len(),1);assert!(rows[view.visible[0]].ids.contains("beta"));
+  assert_eq!(LibraryView::new(rows.clone(),&p,"",3).visible.len(),1);
+  assert!(!all.matches(&std::sync::Arc::new((*rows).clone()),&p,"",0));fs::remove_dir_all(p).unwrap();
  }
  #[test]fn cached_refresh_tracks_changes_and_deletions(){
  let p=root();let a=p.join("mods/a.jar");let b=p.join("mods/b.jar");jar(&a,"first");jar(&b,"second");

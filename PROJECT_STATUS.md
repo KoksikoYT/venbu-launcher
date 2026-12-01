@@ -28,6 +28,8 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 | Chmura, kompilacja krzyżowa Windows x64 | `cargo build --locked --release --target x86_64-pc-windows-gnullvm` | Powstał EXE x64. Potwierdzono obecność całego JAR-a Core w pliku. Kompilator Rust zakończył build lokalny i krzyżowy bez ostrzeżeń. |
 | GitHub Actions, Windows x64 | Wcześniejszy przebieg PR dla kodu `6ef0fa3` | Wszystkie 8 zadań przeszło. CI zbudował EXE, 6 wariantów Core, paczkę przenośną, instalator i niepodpisany MSIX z tożsamością testową. Sprawdził instalację, autotest zainstalowanego launchera i odinstalowanie. [Przebieg CI](https://github.com/MrVengance/venbu-launcher/actions/runs/46608153788) |
 
+Najnowszy zakończony przebieg zbiorczy dla commita `4a002fc`: 8/8 zadań, 60/60 testów Rust, oba samodzielne testy Java, sześć wariantów Fabric Core, EXE, instalator, portable i niepodpisany MSIX. [CI](https://github.com/MrVengance/venbu-launcher/actions/runs/46623727940). Powyższe historyczne wyniki chmury nie dotyczą najnowszego kodu.
+
 ## Usunięte błędy i rozbieżności
 
 - Parser zachowuje puste wartości, także na końcu listy. Argumenty `--name "" --demo` trafiają do gry jako trzy elementy. Test obejmuje również ścieżkę Windows ze spacją oraz kilka pustych wartości. [Parser i regresja](Venbu-Rust-0.13/Venbu-Rust-0.13/src/engine.rs)
@@ -35,19 +37,19 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Błąd zapisu pozostaje widoczny do udanej próby. Launcher pozwala ponowić zapis przed restartem do nowej wersji lub automatycznym zamknięciem po starcie gry. Przyciski otwierające foldery pokazują wynik operacji.
 - Usunięto nieużywany import `BTreeMap` i funkcję `stat`. Dokumentacja wskazuje instalator 1.0.5 oraz opisuje dodawanie paczki FPS do istniejącego katalogu modów. [README](README.md) · [Instrukcja użytkownika](docs/USER-GUIDE.md)
 
-## Runda 2 — zarządzanie importami (zmiana kodu, weryfikacja CI oczekuje)
+## Runda 2 — zarządzanie importami (zweryfikowane w CI 46623727940)
 
 - Trwałe nazwy wyświetlane, sortowanie, wybór, otwieranie folderów i usuwanie wpisów z listy z potwierdzeniem. Dane gry pozostają na dysku; nie ma operacji fizycznego kasowania importu.
 - Lista pamięta poprzednie foldery, ukrywa usunięte wpisy także po restarcie i oznacza brakujące foldery. Ręczny wybór przywraca ukryty wpis. Bufor listy odświeża się co 2 sekundy.
 - Dodano dwa testy regresji konfiguracji i zachowania plików. Nie uruchomiono ich lokalnie; wynik dla tej zmiany zostanie ustalony przez GitHub Actions.
 
-## Runda 3 — wydajność biblioteki modów (weryfikacja CI oczekuje)
+## Runda 3 — wydajność biblioteki modów (zweryfikowane w CI 46623727940)
 
 - Pasywne odświeżanie wykorzystuje poprawnie odczytane metadane JAR o niezmienionej ścieżce, rozmiarze i czasie modyfikacji. Ręczne odświeżanie oraz operacje modyfikujące pliki nadal wymuszają świeży odczyt. Nie jest to weryfikacja kryptograficzna zawartości.
 - Zmiana instancji unieważnia stary skan, błędy i zestawy modów. Puste wyszukiwanie omija przetwarzanie tekstu. Poprawiono też zapamiętywanie zastąpionego folderu importu.
 - Dodano test regresji odświeżania po zmianie i usunięciu JAR. Testy tej zmiany nie zostały uruchomione lokalnie.
 
-## Kolejna optymalizacja — GUI, start, pamięć i Core (CI oczekuje)
+## Kolejna optymalizacja — GUI, start, pamięć i Core (zweryfikowane w CI 46623727940)
 
 - Wirtualizowana lista modów ogranicza liczbę renderowanych elementów, a statystyki ON/OFF są liczone jednym przebiegiem.
 - Scalanie bibliotek korzysta z indeksu zamiast przeszukiwania listy; indeks zasobów jest walidowany przed pobieraniem, a po błędzie pracownicy kończą przydzielanie kolejnych pobrań. Weryfikacja SHA-1 pozostaje bez zmian.
@@ -55,19 +57,27 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Core ogranicza pracę poza aktywną rozgrywką i przy zerowym poziomie adaptacji; pomiar GC jest resetowany przy zmianie aktywności, a pomiary pamięci są spójniejsze. Nie zmieniono poziomów jakości ani zachowania HUD.
 - Dodano dwa testy regresji. Zmiany oczekują na kompilację i testy CI; wzrost wydajności nie został zmierzony.
 
-## Kolejna optymalizacja — I/O, aktualizacje i responsywność (CI oczekuje)
+## Kolejna optymalizacja — I/O, aktualizacje i responsywność (zweryfikowane w CI 46623727940)
 
 - Lista zestawów modów jest wyprowadzana z tego samego skanu biblioteki, bez dodatkowego rekurencyjnego skanowania dysku. Wykrywanie loadera korzysta z iteratorów bez klonowania metadanych JAR. Diagnostyka logu działa poza wątkiem GUI.
 - Identyczny zapis ustawień nie nadpisuje dobrej kopii zapasowej ani nie wykonuje zbędnego synchronizowania pliku.
 - Weryfikacja aktualizacji nadal obejmuje SHA-256 dokładnie tych bajtów, które zostaną rozpakowane. Duże archiwa korzystają z prywatnego pliku tymczasowego zamiast bufora w RAM; odrzucono dowiązania przy ponownym użyciu pakietu.
 - Dodano testy regresji niezmienionych ustawień i integralności kopii aktualizacji oraz porównanie zestawów z obu mechanizmów odczytu. CI nie zakończyło się jeszcze dla tej zmiany.
 
-## Kolejna optymalizacja — ponowny start i kompatybilność argumentów (CI oczekuje)
+## Kolejna optymalizacja — ponowny start i kompatybilność argumentów (zweryfikowane w CI 46623727940)
 
 - Rozpakowywanie porównuje istniejące biblioteki natywne bajt po bajcie z archiwum i nie przepisuje identycznych plików. Zmodyfikowane pliki są nadal naprawiane. Nie pomijamy weryfikacji SHA-1 pobieranych archiwów.
 - Zapis profilu grafiki pomija identyczną zawartość, sprawdza typ pliku i odrzuca dowiązania; launcher nie zapisuje ponownie poprawnej sumy kontrolnej biblioteki.
 - Argumenty JVM i gry są rozwijane jednokrotnie, bez zastępowania fragmentów już wstawionej wartości. Scalanie bibliotek uwzględnia rozszerzenie artefaktu Maven. Identyfikator profilu Forge/NeoForge podlega istniejącej walidacji komponentów ścieżki.
 - Wygasła sesja jest wykrywana przed rozpoczęciem pobierania. Dodano trzy testy regresji; wynik kompilacji i testów tej zmiany jest jeszcze nieznany. Nie zmierzono przyrostu FPS ani skrócenia startu.
+
+## Kolejna optymalizacja — biblioteka, import i frametime (CI oczekuje)
+
+- Widok biblioteki buforuje indeksy wyników filtrowania, liczniki ON/OFF oraz wykryty loader dla konkretnego niezmiennego skanu i zapytania. Nie przetwarza całej listy w każdej klatce GUI.
+- Na Windows przełączanie stanu JAR korzysta z przeniesienia w obrębie tego samego katalogu bez nadpisywania celu. Nie kopiuje całej zawartości. Pozostałe platformy zachowują mechanizm kopiowania z kontrolą rozmiaru.
+- Import zapisuje dane w katalogu staging, a dopiero po ukończeniu publikuje instancję. Niekompletne kopie po przerwaniu nie są automatycznie wykrywane; limit kopiowania jest dopasowany do rozmiaru pliku.
+- FrameController sortuje kończące się okno pomiarowe w miejscu. Usunięto drugi bufor 4096 wartości long (32 KiB) i kopiowanie okna bez zmiany definicji metryk.
+- Dodano trzy testy Rust i rozszerzono FrameTest. Kompilacja najnowszej zmiany oczekuje na CI. Nie zmierzono przyrostu FPS, poprawy frametime ani czasów operacji na docelowym PC.
 
 ## Pozostałe zadania
 
