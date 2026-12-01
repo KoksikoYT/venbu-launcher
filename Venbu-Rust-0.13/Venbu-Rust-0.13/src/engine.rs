@@ -410,7 +410,7 @@ for (name,obj) in objects {if idx["virtual"]==true||idx["map_to_resources"]==tru
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-0.3.1.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-0.8.0.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let Some(parent)=exe.parent()else{return Ok(())};
  let name=format!("venbu-core-{mc}.jar");

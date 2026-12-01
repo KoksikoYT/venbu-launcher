@@ -7,7 +7,7 @@ pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Pla
  let reserve=if total>=24{4}else{2};
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
  let ram=manual.unwrap_or(target).clamp(2,cap);
- Plan{ram,initial:if ram>=6{2}else{1},collector:if zgc{"ZGC"}else{"G1"}}
+ Plan{ram,initial:if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
 pub fn memory()->(u32,u32){
  #[cfg(windows)] {use std::mem::size_of; #[repr(C)] struct Status{length:u32,load:u32,total:u64,available:u64,page_total:u64,page_available:u64,virtual_total:u64,virtual_available:u64,extended:u64}
@@ -63,3 +63,5 @@ pub fn hardware_summary()->String{
 #[cfg(test)]mod jvm_tests{use super::*;#[test]fn version_and_heap(){assert_eq!(jvm_flags(8,true,8),vec!["-XX:+UseG1GC"]);assert_eq!(jvm_flags(21,true,3),vec!["-XX:+UseG1GC"]);assert_eq!(jvm_flags(21,true,8),vec!["-XX:+UseZGC","-XX:+ZGenerational"]);assert_eq!(jvm_flags(25,true,8),vec!["-XX:+UseZGC"]);assert!(jvm_flags(7,false,2).is_empty());}}
 
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn cap_handles_inconsistent_memory_reading(){assert_eq!(plan(8,99,300,None,false).ram,4);assert_eq!(plan(32,5,300,None,false).ram,2);}}
+
+#[cfg(test)]mod collector_plan_tests{use super::*;#[test]fn low_heap_uses_g1(){assert_eq!(plan(8,4,0,None,true).collector,"G1");assert_eq!(plan(32,24,0,None,true).collector,"ZGC");}}

@@ -11,6 +11,8 @@ public final class FrameController {
  private boolean started;
  public double fps,p95,low,low01;
  public boolean ready;
+ public long completedWindows,windowFrames,windowNanos;
+ public int retainedSamples;
 
  public FrameController(){this(true);}
  public FrameController(boolean detailedMetrics){this.detailedMetrics=detailedMetrics;}
@@ -38,6 +40,7 @@ public final class FrameController {
    Arrays.sort(samples,percentile,count);
    low=tailFps(.01);low01=tailFps(.001);
   }
+  windowFrames=frames;windowNanos=total;retainedSamples=count;completedWindows++;
   ready=true;
   double budget=1000.0/Math.max(10,target);
   if(p95>budget*1.25&&fps<target*.95){bad++;good=0;}
@@ -82,5 +85,6 @@ public final class FrameController {
   started=false;last=window=frames=total=0;
   count=cursor=bad=good=level=lastTarget=0;
   ready=false;fps=p95=low=low01=0;
+  completedWindows=windowFrames=windowNanos=0;retainedSamples=0;
  }
 }

@@ -3,6 +3,7 @@ use std::{fs,io::{Read,Seek,SeekFrom,Write},path::{Path,PathBuf}};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 const MAX_LOG:u64=8*1024*1024;
 const MAX_SAMPLES:usize=2000;
+#[derive(Clone,Debug)]pub struct Report{pub current:Vec<(f64,f64)>,pub previous:Vec<(f64,f64)>,pub summary:String}
 #[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64}
 fn sample(line:&str)->Option<Sample>{
  let (_,fields)=line.split_once("VENBU_METRICS ")?;
@@ -18,6 +19,16 @@ fn load(path:&Path)->R<Vec<Sample>>{
  if data.is_empty(){return Err("Brak pomiarów Core. Uruchom obsługiwaną wersję Fabric i zagraj przed analizą.".into())}Ok(data)
 }
 fn mean(data:&[Sample],f:impl Fn(&Sample)->f64)->f64{data.iter().map(f).sum::<f64>()/data.len() as f64}
+pub fn report(dir:&Path)->Result<Report,String>{
+ let data=load(&dir.join("venbu-game.log")).map_err(|e|e.to_string())?;
+ let previous=load(&dir.join("venbu-game.previous.log")).unwrap_or_default();
+ let summarize=|d:&[Sample]|format!("{} próbek · {:.1} FPS · 1% low {:.1} · p95 {:.2} ms · heap {:.0} MiB · adaptacja {:.0}%",d.len(),mean(d,|s|s.fps),mean(d,|s|s.low),mean(d,|s|s.p95),mean(d,|s|s.heap),100.*mean(d,|s|if s.level>0.{1.}else{0.}));
+ let mut summary=format!("Bieżąca sesja: {}",summarize(&data));
+ if !previous.is_empty(){let old=mean(&previous,|s|s.fps);let new=mean(&data,|s|s.fps);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));if old>0.{summary.push_str(&format!("\nRóżnica średnich próbek: {:+.1}%",100.*(new/old-1.)));}}
+ summary.push_str("\nPorównuj te same ustawienia, trasę i wersję gry; to próbki okien, nie kontrolowany benchmark.");
+ let series=|d:&[Sample]|d.iter().map(|s|(s.fps,s.p95)).collect::<Vec<_>>();
+ Ok(Report{current:series(&data),previous:series(&previous),summary})
+}
 pub fn analyze(dir:&Path,report_root:&Path)->R<String>{
  let data=load(&dir.join("venbu-game.log"))?;
  fs::create_dir_all(report_root)?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();

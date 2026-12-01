@@ -1,4 +1,4 @@
-# Venbu Launcher 1.0.6 — stan projektu
+# Venbu Launcher 1.2.0 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -101,3 +101,8 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Manual option changes remain authoritative until the relevant adaptive level recovers; rejected option writes are not retried until recovery. Experimental F3 cache hits do not extend expiry. GC monitoring is allocated only when metrics are enabled.
 - The 1.21.4 installed managed filename intentionally remains venbu-core-0.3.0.jar to preserve ownership receipts; its embedded mod metadata and build artifact are 0.3.1. The other targets retain their version-specific managed names.
 - CI and real game measurements still need verification for this candidate; no measured FPS gain claimed.
+
+## 1.2.0 / Core 0.8.0 — combined candidate
+- Adaptive feedback trials with rollback and cooldown; conservative Sodium/Embeddium chunk-mode handling.
+- Fresh per-window metrics, reusable GC counters, and previous-session FPS/p95 plots in Performance Center.
+- Test coverage for guard transitions and frame-window metadata. Full renderer culling, chunk scheduler replacement, input pipeline changes and reliable CPU/GPU bottleneck detection are deferred until actual runtime profiling. No FPS improvement has been measured. Historical 1.0.6 notes above are retained.

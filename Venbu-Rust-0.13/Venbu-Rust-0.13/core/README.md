@@ -1,4 +1,6 @@
-# Venbu Core 0.3.1
+# Venbu Core 0.8.0
 Fabric client-only Core for Minecraft 1.20.6, 1.21 and 1.21.1–1.21.4 (Java 21). Build each target using the mapping-specific Gradle configuration. CI verifies the remapped JARs.
 The bounded frame controller computes FPS across the full window and p95/slow-tail metrics from up to 4096 retained frame intervals. Adaptive rendering is opt-in (-Dvenbu.adaptive=true); optional target FPS (-Dvenbu.targetFps=120), metrics (-Dvenbu.metrics=true), and experimental singleplayer F3 cache (-Dvenbu.experimentalHudCache=true). Adaptation adjusts visual particles, shadows, entity render distance and chunk builder mode; it does not change simulation distance. User edits take precedence. Visual settings are restored on recovery or inactivity where Venbu still owns the change.
 Compare actual gameplay performance with identical visual settings and separate adaptive-quality comparisons. Compilation and synthetic tests are not evidence of FPS gains.
+
+Adaptive feedback evaluates two complete windows, rolls back a step if neither FPS nor p95 improves sufficiently, and pauses escalation for ten windows. Set -Dvenbu.feedback=false for the previous behavior. Chunk-builder overrides are skipped if Sodium or Embeddium is present. Every completed window is reported once, with frame count and duration. No forced GC, input manipulation, or claim of CPU/GPU bottleneck identification.

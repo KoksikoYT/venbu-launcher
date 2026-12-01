@@ -18,6 +18,7 @@ public class FrameTest {public static void main(String[] args){var c=new FrameCo
    int count=Math.min(frames,values.length);
    java.util.Arrays.sort(values,0,count);
    double expected=values[(int)((count-1)*.95)]/1e6;
+   if(c.completedWindows!=1||c.windowFrames!=frames||c.windowNanos!=total||c.retainedSamples!=count)throw new AssertionError("window metadata");
    if(!c.ready||!basic.ready||Math.abs(c.p95-expected)>1e-10||c.p95!=basic.p95)throw new AssertionError("percentile");
    if(Math.abs(c.fps-1e9*frames/total)>1e-8||basic.fps!=c.fps)throw new AssertionError("fps");
    for(double fraction:new double[]{.01,.001}){
