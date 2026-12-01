@@ -44,9 +44,9 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool)->R<Vec<ModFile>>{
- let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
+ let root=dir.join("mods");match fs::symlink_metadata(&root){Ok(_)=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),Err(e)=>return Err(e.into())}
  let mut rows=Vec::new();let mut budget=150000;walk(&root,recursive,0,&mut budget,&mut rows)?;
- rows.sort_by(|a,b|a.path.to_string_lossy().to_ascii_lowercase().cmp(&b.path.to_string_lossy().to_ascii_lowercase()));Ok(rows)
+ rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
 }
 pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false)}
 pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true)}
@@ -67,7 +67,14 @@ pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{
  }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))
 }
 pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
- if !plain(dst)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
+ if !plain(dst)?.is_dir()||!plain(stage)?.is_dir(){return Err("Nieprawidłowy folder mods lub staging".into())}
+ let mut names=BTreeSet::new();
+ for file in files{
+  if file.parent()!=Some(stage)||!plain(file)?.is_file(){return Err("Nieprawidłowy plik staging".into())}
+  let name=file.file_name().and_then(|n|n.to_str()).ok_or("Brak nazwy")?;
+  if !active_name(name)||!names.insert(name.to_ascii_lowercase()){return Err("Nieprawidłowa lub powielona nazwa moda".into())}
+  match fs::symlink_metadata(dst.join(name)){Ok(_)=>return Err("Mod już istnieje".into()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ }
  let mut installed:Vec<PathBuf>=Vec::new();
  let r=(||->R<usize>{for file in files{
   if file.parent()!=Some(stage)||!plain(file)?.is_file(){return Err("Nieprawidłowy plik staging".into())}
@@ -91,3 +98,5 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
  }
  #[test]fn merging_never_overwrites(){let p=root();let d=p.join("mods");let stage=p.join("stage");fs::create_dir(&stage).unwrap();fs::write(d.join("old.jar"),b"old").unwrap();fs::write(stage.join("new.jar"),b"new").unwrap();fs::write(stage.join("old.jar"),b"bad").unwrap();assert!(install_new(&stage,&d,&[stage.join("new.jar"),stage.join("old.jar")]).is_err());assert_eq!(fs::read(d.join("old.jar")).unwrap(),b"old");assert!(!d.join("new.jar").exists());assert_eq!(install_new(&stage,&d,&[stage.join("new.jar")]).unwrap(),1);fs::remove_dir_all(p).unwrap();}
 }
+
+#[cfg(test)] mod polish_tests{use super::*;#[test]fn missing_and_invalid_mod_directory(){let p=std::env::temp_dir().join(format!("venbu-polish-scan-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&p).unwrap();assert!(scan_all(&p).unwrap().is_empty());fs::write(p.join("mods"),b"not a directory").unwrap();assert!(scan_all(&p).is_err());fs::remove_dir_all(p).unwrap();}}
