@@ -14,7 +14,8 @@ public abstract class RenderMixin {
  @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
  @Unique private final OptionOverride<Double> venbu$entities=new OptionOverride<>();
  @Unique private final OptionOverride<ChunkBuilderMode> venbu$chunks=new OptionOverride<>();
- @Unique private long venbu$report, venbu$lastOptions, venbu$targetPoll;
+ @Unique private long venbu$report, venbu$lastOptions, venbu$targetPoll, venbu$baseline;
+ @Unique private boolean venbu$wasActive;
  @Unique private Object venbu$lastWorld;
  @Unique private int venbu$effectiveTarget=120;
  @Unique private int venbu$lastLevel=-1;
@@ -24,15 +25,16 @@ public abstract class RenderMixin {
  @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
  @Inject(method="render",at=@At("HEAD"))
  private void venbu$render(boolean tick,CallbackInfo ci){
+  if(!venbu$adaptive&&!venbu$metrics)return;
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
-  if(venbu$lastWorld!=mc.world){venbu$controller.reset();venbu$lastWorld=mc.world;venbu$report=0;venbu$memory.gcMillis();}
-  if(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0){venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());}
+  if(venbu$lastWorld!=mc.world||active!=venbu$wasActive){venbu$controller.reset();venbu$lastWorld=mc.world;venbu$wasActive=active;venbu$report=0;venbu$targetPoll=0;venbu$baseline=now;if(venbu$metrics)venbu$memory.gcMillis();}
+  if(active&&(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0)){venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());}
   int level=venbu$controller.sample(now,active,venbu$effectiveTarget);
   if(!venbu$adaptive||!active)level=0;
   // Apply on transitions, otherwise at most four times per second.
-  if(level!=venbu$lastLevel||now-venbu$lastOptions>=250_000_000L){
+  if(venbu$adaptive&&(level!=venbu$lastLevel||(level>0&&now-venbu$lastOptions>=250_000_000L))){
   venbu$lastLevel=level;venbu$lastOptions=now;
   var particles=mc.options.getParticles();
   venbu$particles.apply(particles,AdaptivePolicy.reduceParticles(level)&&(particles.getValue()==ParticlesMode.ALL||venbu$particles.engaged),ParticlesMode.DECREASED);
@@ -43,8 +45,8 @@ public abstract class RenderMixin {
   venbu$entities.apply(entities,level>=2,AdaptivePolicy.entityScale(entities.getValue(),level));
   }
   if(active&&venbu$controller.ready&&venbu$metrics&&(venbu$report==0||now-venbu$report>10_000_000_000L)){
-   long elapsed=venbu$report==0?0:(now-venbu$report)/1_000_000L;venbu$report=now;Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();
-   System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,(r.totalMemory()-r.freeMemory())/1048576,gc,AdaptivePolicy.memoryPressure(r.totalMemory()-r.freeMemory(),r.maxMemory()),AdaptivePolicy.pressureLevel(r.totalMemory()-r.freeMemory(),r.maxMemory(),gc,elapsed),venbu$effectiveTarget,level);
+   long elapsed=(now-(venbu$report==0?venbu$baseline:venbu$report))/1_000_000L;venbu$report=now;Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();long used=r.totalMemory()-r.freeMemory(),max=r.maxMemory();
+   System.out.printf(java.util.Locale.ROOT,"VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d%n",venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,level);
   }
  }
 }

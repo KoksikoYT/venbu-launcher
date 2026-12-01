@@ -7,7 +7,7 @@ public final class FrameController {
  public double fps,p95,low,low01;
  public boolean ready;
  public int sample(long now,boolean active,int target){
-  if(!active){reset();return 0;}
+  if(!active){if(last!=0||ready)reset();return 0;}
   if(lastTarget!=target){reset();lastTarget=target;}
   if(last==0){last=window=now;return level;}
   long dt=now-last;last=now;

@@ -14,8 +14,18 @@ pub fn memory()->(u32,u32){
  #[link(name="kernel32")] extern "system" {fn GlobalMemoryStatusEx(s:*mut Status)->i32;}
  let mut s=Status{length:size_of::<Status>() as u32,load:0,total:0,available:0,page_total:0,page_available:0,virtual_total:0,virtual_available:0,extended:0};
  if unsafe{GlobalMemoryStatusEx(&mut s)}!=0{return ((s.total>>30) as u32,(s.available>>30) as u32)} }
+ #[cfg(target_os="linux")]
+ if let Ok(raw)=fs::read_to_string("/proc/meminfo"){if let Some(pair)=parse_meminfo(&raw){return pair}}
  (8,4)
 }
+#[cfg(any(target_os="linux",test))]
+fn parse_meminfo(raw:&str)->Option<(u32,u32)>{
+ let mut total=None;let mut available=None;
+ for line in raw.lines(){let Some((key,value))=line.split_once(':')else{continue};let mut fields=value.split_whitespace();let Some(n)=fields.next().and_then(|v|v.parse::<u64>().ok())else{continue};if fields.next()!=Some("kB"){continue}match key{"MemTotal"=>total=Some(n),"MemAvailable"=>available=Some(n),_=>{}}}
+ let t=total?;let a=available?.min(t);if t==0{return None}
+ Some(((t/1_048_576).min(u32::MAX as u64) as u32,(a/1_048_576).min(u32::MAX as u64) as u32))
+}
+#[cfg(test)]mod memory_read_tests{use super::*;#[test]fn parse_linux_memory(){assert_eq!(parse_meminfo("MemTotal: 33554432 kB\nMemAvailable: 18874368 kB\n"),Some((32,18)));assert_eq!(parse_meminfo("MemTotal: 8388608 kB\nMemAvailable: 10000000 kB"),Some((8,8)));assert!(parse_meminfo("MemTotal: 8 kB").is_none());}}
 pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|crate::mod_library::active_name(&e.file_name().to_string_lossy())&&crate::mod_library::plain(&e.path()).is_ok_and(|m|m.is_file())).count()).unwrap_or(0)}
 pub fn audit(dir:&Path)->Vec<String>{
  let rows=match crate::mod_library::scan(dir){Ok(rows)=>rows,Err(e)=>return vec![format!("Nie można odczytać folderu mods: {e}")]};

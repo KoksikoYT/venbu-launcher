@@ -131,7 +131,7 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
 
  ui.horizontal_wrapped(|ui|{
  ui.label(egui::RichText::new(format!("Minecraft {} · {}",self.cfg.mc,loader)).strong());
- let direct=rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)).count();ui.label(egui::RichText::new(format!("{} plików · {} ON · {} OFF · {} w podfolderach",rows.len(),rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)&&m.enabled).count(),rows.iter().filter(|m|mod_library::is_root_mod(&active_dir,m)&&!m.enabled).count(),rows.len()-direct)).color(ui_shell::MUTED));
+ let (on,off)=rows.iter().fold((0usize,0usize),|(on,off),m|if mod_library::is_root_mod(&active_dir,m){if m.enabled{(on+1,off)}else{(on,off+1)}}else{(on,off)});ui.label(egui::RichText::new(format!("{} plików · {} ON · {} OFF · {} w podfolderach",rows.len(),on,off,rows.len()-on-off)).color(ui_shell::MUTED));
  if self.mod_scan.is_some(){ui.spinner();}
  });
  if !self.mod_sets.is_empty(){ui_shell::panel(ui,|ui|{
@@ -158,8 +158,8 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  let mod_root=active_dir.join("mods");
  let visible=rows.iter().filter(|r|(self.mod_filter==0||(self.mod_filter==1&&mod_library::is_root_mod(&active_dir,r)&&r.enabled)||(self.mod_filter==2&&mod_library::is_root_mod(&active_dir,r)&&!r.enabled)||(self.mod_filter==3&&!mod_library::is_root_mod(&active_dir,r)))&&(query.is_empty()||r.path.strip_prefix(&mod_root).unwrap_or(&r.path).to_string_lossy().to_lowercase().contains(&query)||r.ids.iter().any(|id|id.to_lowercase().contains(&query)))).collect::<Vec<_>>();
  if visible.is_empty(){if let Some(err)=&self.mod_error{ui.colored_label(ui_shell::GOLD,"Nie udało się odczytać modów.");ui.label(err);}else if self.mod_scan.is_some()||self.mod_cache.is_none(){ui.label("Wczytywanie modów…");}else if rows.is_empty(){ui.label("W tej instancji nie znaleziono plików modów.");ui.label("Wybierz wcześniejszy import z listy folderów powyżej.");}else{ui.label("Brak wyników wyszukiwania.");}}
- else{for row in &visible{let row=*row;ui.push_id(&row.path,|ui|{
- ui.horizontal(|ui|{
+ else{egui::ScrollArea::vertical().id_salt("visible-mod-rows").max_height(420.).auto_shrink([false,true]).show_rows(ui,48.,visible.len(),|ui,range|{for i in range{let row=visible[i];ui.push_id(&row.path,|ui|{
+ ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),48.),egui::Layout::left_to_right(egui::Align::Center),|ui|{
  let nested=!mod_library::is_root_mod(&active_dir,row);let compatible=mod_library::supports(row,loader);let color=if row.enabled&&!nested{ui_shell::GREEN}else{ui_shell::MUTED};
  let click=ui.add_enabled(!nested&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if nested{"ZESTAW"}else if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled&&!nested{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled&&!nested{ui_shell::GREEN}else{egui::Color32::from_rgb(42,42,39)}).min_size(egui::vec2(65.,34.))).clicked();
  if click{
@@ -168,11 +168,11 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  if !current.enabled&&(current.error.is_some()||!mod_library::supports(current,loader)||fresh.iter().any(|other|other.enabled&&!other.ids.is_disjoint(&current.ids))){return Err("Nie można włączyć: niezgodny modloader lub duplikat.".into())}
  instances::toggle_mod(&dir,&current.path).map(|p|format!("Zmieniono stan: {}",p.file_name().unwrap_or_default().to_string_lossy())).map_err(|e|e.to_string())})();let _=tx.send(Event::Done(r,false));});
  }
- ui.vertical(|ui|{let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.label(egui::RichText::new(short).strong().size(15.)).on_hover_text(title);
+ ui.vertical(|ui|{let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.add(egui::Label::new(egui::RichText::new(short).strong().size(15.)).truncate()).on_hover_text(title);
  let relative=row.path.strip_prefix(active_dir.join("mods")).unwrap_or(&row.path).display().to_string();let name=relative.chars().take(100).collect::<String>();let state=if row.error.is_some(){"Nieznany mod"}else if nested{if row.enabled{"Podfolder · plik JAR"}else{"Podfolder · wyłączony plik"}}else if !compatible{"Inny modloader"}else if row.enabled{"Włączony"}else{"Wyłączony"};
- ui.label(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).on_hover_text(&relative);});
- });ui.separator();
- });}}
+ ui.add(egui::Label::new(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).truncate()).on_hover_text(&relative);});
+ });
+ });}});}
 
  ui.add_space(8.);
  ui.collapsing("Narzędzia modów",|ui|{ui.label("Zamknij Minecraft przed zmianami. Paczka FPS wysyła sumy kontrolne aktywnych modów do Modrinth.");if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new("Sprawdź konflikty")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie konfliktów…".into();self.status_open=true;std::thread::spawn(move||{let issues=performance::audit(&dir);let status=if issues.is_empty(){"Brak wykrytych konfliktów".into()}else{issues.join("\n")};let _=tx.send(Event::Done(Ok(status),false));});}});
@@ -189,7 +189,7 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  });});}}
 impl App{
  fn folder_picker(&mut self,ui:&mut egui::Ui){
-  let active=Config::folder_key(&self.cfg.active());
+  let active=self.cfg.active();
   if self.folder_cache.as_ref().is_none_or(|(t,_)|t.elapsed()>=std::time::Duration::from_secs(2)){
    self.folder_cache=Some((std::time::Instant::now(),self.cfg.remembered()));
   }

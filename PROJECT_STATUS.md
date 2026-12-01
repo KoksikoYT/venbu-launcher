@@ -47,6 +47,14 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Zmiana instancji unieważnia stary skan, błędy i zestawy modów. Puste wyszukiwanie omija przetwarzanie tekstu. Poprawiono też zapamiętywanie zastąpionego folderu importu.
 - Dodano test regresji odświeżania po zmianie i usunięciu JAR. Testy tej zmiany nie zostały uruchomione lokalnie.
 
+## Kolejna optymalizacja — GUI, start, pamięć i Core (CI oczekuje)
+
+- Wirtualizowana lista modów ogranicza liczbę renderowanych elementów, a statystyki ON/OFF są liczone jednym przebiegiem.
+- Scalanie bibliotek korzysta z indeksu zamiast przeszukiwania listy; indeks zasobów jest walidowany przed pobieraniem, a po błędzie pracownicy kończą przydzielanie kolejnych pobrań. Weryfikacja SHA-1 pozostaje bez zmian.
+- Na Linuksie odczytywana jest rzeczywista dostępna pamięć z /proc/meminfo; Windows zachowuje dotychczasowe API i reguły doboru RAM.
+- Core ogranicza pracę poza aktywną rozgrywką i przy zerowym poziomie adaptacji; pomiar GC jest resetowany przy zmianie aktywności, a pomiary pamięci są spójniejsze. Nie zmieniono poziomów jakości ani zachowania HUD.
+- Dodano dwa testy regresji. Zmiany oczekują na kompilację i testy CI; wzrost wydajności nie został zmierzony.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
