@@ -41,6 +41,12 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Lista pamięta poprzednie foldery, ukrywa usunięte wpisy także po restarcie i oznacza brakujące foldery. Ręczny wybór przywraca ukryty wpis. Bufor listy odświeża się co 2 sekundy.
 - Dodano dwa testy regresji konfiguracji i zachowania plików. Nie uruchomiono ich lokalnie; wynik dla tej zmiany zostanie ustalony przez GitHub Actions.
 
+## Runda 3 — wydajność biblioteki modów (weryfikacja CI oczekuje)
+
+- Pasywne odświeżanie wykorzystuje poprawnie odczytane metadane JAR o niezmienionej ścieżce, rozmiarze i czasie modyfikacji. Ręczne odświeżanie oraz operacje modyfikujące pliki nadal wymuszają świeży odczyt. Nie jest to weryfikacja kryptograficzna zawartości.
+- Zmiana instancji unieważnia stary skan, błędy i zestawy modów. Puste wyszukiwanie omija przetwarzanie tekstu. Poprawiono też zapamiętywanie zastąpionego folderu importu.
+- Dodano test regresji odświeżania po zmianie i usunięciu JAR. Testy tej zmiany nie zostały uruchomione lokalnie.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
