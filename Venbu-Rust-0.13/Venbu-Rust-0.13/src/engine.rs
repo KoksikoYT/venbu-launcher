@@ -4,13 +4,13 @@ use sha1::{Sha1,Digest};
 fn file_hash(p:&Path)->R<String>{let mut f=fs::File::open(p)?;let mut h=Sha1::new();let mut buf=[0u8;65536];loop{let n=f.read(&mut buf)?;if n==0{break}h.update(&buf[..n]);}Ok(format!("{:x}",h.finalize()))}
 type R<T> = Result<T,Box<dyn std::error::Error>>;
 pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;Ok(m["versions"].as_array().ok_or("Missing versions")?.iter().filter_map(|v|Some((v["id"].as_str()?.to_owned(),v["type"].as_str()?.to_owned()))).collect())}
-fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).timeout(std::time::Duration::from_secs(180)).build()?)}
+fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(180)).build()?)}
 fn json(c:&reqwest::blocking::Client,url:&str)->R<Value>{Ok(c.get(url).send()?.error_for_status()?.json()?)}
 fn s(v:&Value)->R<&str>{v.as_str().ok_or_else(||"Missing metadata field".into())}
 fn replace_verified(tmp:&Path,dest:&Path)->R<()>{
  if !dest.exists(){fs::rename(tmp,dest)?;return Ok(())}
- let meta=fs::symlink_metadata(dest)?;
- if !meta.is_file()||meta.file_type().is_symlink(){return Err("Destination is not a regular file".into())}
+ let meta=plain_meta(dest)?;
+ if !meta.is_file(){return Err("Destination is not a regular file".into())}
  let backup=tmp.with_extension("previous");
  if backup.exists(){return Err("Backup already exists".into())}
  fs::rename(dest,&backup)?;
@@ -22,11 +22,12 @@ fn replace_verified(tmp:&Path,dest:&Path)->R<()>{
 }
 fn download(c:&reqwest::blocking::Client,url:&str,p:&Path,hash:&str)->R<()>{
  if !hash.is_empty()&&(hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit())){return Err("Invalid SHA1 metadata".into())}
- if p.is_file()&&!hash.is_empty()&&file_hash(p)?.eq_ignore_ascii_case(hash){return Ok(())}
+ if plain_meta(p).is_ok_and(|m|m.is_file())&&!hash.is_empty()&&file_hash(p)?.eq_ignore_ascii_case(hash){return Ok(())}
  if let Some(parent)=p.parent(){fs::create_dir_all(parent)?}
  let tmp=p.with_extension(format!("venbu-part-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
- let result=(||->R<()>{let mut response=c.get(url).send()?.error_for_status()?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;std::io::copy(&mut response,&mut output)?;output.sync_all()?;drop(output);
- if !hash.is_empty()&&!file_hash(&tmp)?.eq_ignore_ascii_case(hash){return Err("SHA1 mismatch".into())}
+ let result=(||->R<()>{let mut response=c.get(url).send()?.error_for_status()?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;use std::io::Write;let mut hasher=Sha1::new();let mut buf=[0u8;65536];let mut bytes=0u64;let expected=response.content_length();loop{let n=response.read(&mut buf)?;if n==0{break}bytes+=n as u64;if bytes>2*1024*1024*1024{return Err("Download exceeds size limit".into())}if !hash.is_empty(){hasher.update(&buf[..n]);}output.write_all(&buf[..n])?;}
+ if expected.is_some_and(|n|n!=bytes){return Err("Incomplete download".into())}
+ if !hash.is_empty()&&!format!("{:x}",hasher.finalize()).eq_ignore_ascii_case(hash){return Err("SHA1 mismatch".into())}output.sync_all()?;drop(output);
  replace_verified(&tmp,p)?;Ok(())})();if result.is_err(){let _=fs::remove_file(&tmp);}result
 }
 #[cfg(test)]mod replacement_tests{use super::*;#[test]fn replace_and_rollback(){let d=std::env::temp_dir().join(format!("venbu-replace-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&d).unwrap();let dest=d.join("game.jar");let tmp=d.join("new.part");fs::write(&dest,b"old").unwrap();assert!(replace_verified(&tmp,&dest).is_err());assert_eq!(fs::read(&dest).unwrap(),b"old");fs::write(&tmp,b"new").unwrap();replace_verified(&tmp,&dest).unwrap();assert_eq!(fs::read(&dest).unwrap(),b"new");fs::remove_dir_all(d).unwrap();}}
