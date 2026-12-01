@@ -35,6 +35,12 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Błąd zapisu pozostaje widoczny do udanej próby. Launcher pozwala ponowić zapis przed restartem do nowej wersji lub automatycznym zamknięciem po starcie gry. Przyciski otwierające foldery pokazują wynik operacji.
 - Usunięto nieużywany import `BTreeMap` i funkcję `stat`. Dokumentacja wskazuje instalator 1.0.5 oraz opisuje dodawanie paczki FPS do istniejącego katalogu modów. [README](README.md) · [Instrukcja użytkownika](docs/USER-GUIDE.md)
 
+## Runda 2 — zarządzanie importami (zmiana kodu, weryfikacja CI oczekuje)
+
+- Trwałe nazwy wyświetlane, sortowanie, wybór, otwieranie folderów i usuwanie wpisów z listy z potwierdzeniem. Dane gry pozostają na dysku; nie ma operacji fizycznego kasowania importu.
+- Lista pamięta poprzednie foldery, ukrywa usunięte wpisy także po restarcie i oznacza brakujące foldery. Ręczny wybór przywraca ukryty wpis. Bufor listy odświeża się co 2 sekundy.
+- Dodano dwa testy regresji konfiguracji i zachowania plików. Nie uruchomiono ich lokalnie; wynik dla tej zmiany zostanie ustalony przez GitHub Actions.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
