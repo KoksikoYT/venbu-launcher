@@ -14,3 +14,6 @@ Core modules: settings include individual toggles for particles, shadows, chunk 
 Smart Chunks is experimental and off by default. It budgets vanilla chunk uploads in singleplayer gameplay only. Learned module ordering uses the previous matching session's metrics; the auto-recovery switch allows one retry after a nonzero early exit with active Core logic disabled and a separate failed-start log.
 
 Performance Center shows chunk upload counts and sampled render-thread CPU time when available, plus a heuristic heap trend warning. CPU time does not measure GPU load. Smart Chunks remains experimental and singleplayer-only.
+
+### Interfejs 2.1
+Start zawiera wybór gry, modloadera, profilu, instancji, konto i przycisk Graj. Mody są odrębnym widokiem z powrotem do Start; zmiana instancji została przeniesiona do Ustawienia → Instancje. Ekrany ustawień i narzędzi mają podzakładki. Lista importów jest stronicowana. Core pozostaje w wersji 1.0.0.

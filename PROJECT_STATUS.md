@@ -1,4 +1,4 @@
-# Venbu Launcher 2.0.0 — stan projektu
+# Venbu Launcher 2.1.0 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -127,3 +127,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Adaptive measured FIFO upload budget and pressure telemetry, sampled render-thread CPU/wall timing, invalidation of confounded module trials.
 - Parallel checksummed library preparation (up to six workers), serial native extraction/classpath order retained, existing hashes still verified. Extended benchmark exports, heap trend warning and early-retry diagnostics.
 - CI remains on develop/next; full builds queue instead of canceling active builds. New culling renderer, distance-based chunk rebuild scheduler, gameplay task scheduling, reliable GPU utilization and persisted crash-safe configurations remain deferred. No release published.
+
+## 2.1.0 UI candidate
+- Compact Start, top navigation, separate full-window mod library, no page scroll, paginated imported folders, settings and tools subpages.
+- Core stays 1.0.0. Existing launch/auth/repair/backup/update operations retained. Headless UI layout regression test at 1000x700. CI and real Windows visual verification pending.
