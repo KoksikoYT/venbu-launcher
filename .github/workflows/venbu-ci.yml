@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0', 'develop/1.0-polish', 'develop/1.0-updater-polish', 'develop/1.0.6-core', 'develop/1.2.0', 'develop/1.9.0']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0', 'develop/1.0-polish', 'develop/1.0-updater-polish', 'develop/1.0.6-core', 'develop/1.2.0', 'develop/1.9.0', 'develop/1.9.1']
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +33,7 @@ jobs:
       - name: Standalone Java unit tests
         run: |
           New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
-          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java tests/ModuleTest.java
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests FrameTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -43,11 +43,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests ModuleTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests ChunkBudgetTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-0.9.0.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-0.9.1.jar)) { throw 'Required Core JAR missing' }
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -93,7 +95,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-0.9.0.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-0.9.1.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -137,7 +139,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-0.9.0.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-0.9.1.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -146,7 +148,7 @@ jobs:
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter')) {
+            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }

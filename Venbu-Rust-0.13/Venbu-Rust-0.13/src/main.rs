@@ -243,10 +243,13 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
     let mut enabled=self.cfg.core.modules&bit!=0;
     if ui.checkbox(&mut enabled,label).changed(){if enabled{self.cfg.core.modules|=bit;}else{self.cfg.core.modules&=!bit;}}
    }
+   ui.checkbox(&mut self.cfg.core.smart_chunks,"Smart Chunks — eksperymentalny budżet przesyłania (singleplayer)");
+   ui.checkbox(&mut self.cfg.core.learn_modules,"Zapamiętuj kolejność skutecznych modułów");
+   ui.checkbox(&mut self.cfg.core.recover_start,"Jedna automatyczna próba awaryjna po błędzie startu");
    ui.checkbox(&mut self.cfg.core.metrics,"Metryki wydajności");
    ui.add_enabled(self.cfg.core.metrics,egui::Checkbox::new(&mut self.cfg.core.profile_render,"Eksperymentalny pomiar czasu render()"));
   });
-  ui.label("Moduły adaptacyjne działają w profilu Najwięcej FPS. Core pomija tryb chunków przy Sodium/Embeddium. Zmiany obowiązują od następnego uruchomienia gry.");
+  ui.label("Moduły adaptacyjne działają w profilu Najwięcej FPS. Smart Chunks jest domyślnie wyłączony i nie działa przy Sodium/Embeddium. Pamięć modułów wymaga metryk. Zmiany obowiązują od następnego uruchomienia gry.");
  });
  if before_core!=self.cfg.core{self.save();}
  ui.add_space(12.);ui_shell::panel(ui,|ui|{ui.heading("Grafika");ui.checkbox(&mut self.cfg.apply_profile_on_launch,"Stosuj wybrany profil grafiki przy starcie");ui.label("Profil Własny nie zmienia ustawień gry.");if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new("Przywróć kopię ustawień grafiki").min_size(egui::vec2(240.,34.))).clicked(){self.status=engine::restore_options(&self.cfg.active()).map(|_|"Przywrócono ustawienia z kopii. Zamknij grę przed zmianami.".into()).unwrap_or_else(|e|e.to_string());}});

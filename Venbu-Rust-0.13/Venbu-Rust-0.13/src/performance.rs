@@ -68,14 +68,29 @@ pub fn hardware_summary()->String{
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
-pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool}
-impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false}}}
+pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool}
+impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true}}}
 impl CoreSettings{
- pub fn flags(self,profile:usize)->[String;4]{
+ pub fn flags(self,profile:usize)->[String;5]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
    format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
    format!("-Dvenbu.modules={}",self.modules&15),
-   format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode)]
+   format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode),
+   format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0)]
  }
 }
-#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
+#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
+
+pub fn preferred_from_log(path:&Path,key:&str)->u8{
+ use std::io::{BufRead,Read,Seek,SeekFrom};
+ let Ok(mut f)=fs::File::open(path)else{return 0};
+ let mut first=String::new();
+ if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return 0}
+ let Ok(meta)=f.metadata()else{return 0};
+ let start=meta.len().saturating_sub(2*1024*1024);
+ if f.seek(SeekFrom::Start(start)).is_err(){return 0}
+ let mut bytes=Vec::new();if f.take(2*1024*1024).read_to_end(&mut bytes).is_err(){return 0}
+ String::from_utf8_lossy(&bytes).lines().rev().filter(|l|l.starts_with("VENBU_METRICS ")).find_map(|line|
+  line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|v|*v<=15))).unwrap_or(0)
+}
+#[cfg(test)]mod learning_tests{use super::*;#[test]fn context_and_latest(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=8\n").unwrap();assert_eq!(preferred_from_log(&p,"abc"),8);assert_eq!(preferred_from_log(&p,"xyz"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(preferred_from_log(&p,"abc"),0);}}

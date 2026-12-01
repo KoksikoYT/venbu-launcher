@@ -16,7 +16,7 @@ public abstract class RenderMixin {
  @Unique private final boolean venbu$profile=venbu$metrics&&Boolean.getBoolean("venbu.profileRender");
  @Unique private final boolean venbu$alternateRenderer=FabricLoader.getInstance().isModLoaded("sodium")||FabricLoader.getInstance().isModLoaded("embeddium");
  @Unique private final int venbu$allowed=Integer.getInteger("venbu.modules",ModulePolicy.ALL)&(venbu$alternateRenderer?ModulePolicy.ALL&~ModulePolicy.CHUNKS:ModulePolicy.ALL);
- @Unique private final ModulePolicy venbu$policy=new ModulePolicy(venbu$allowed);
+ @Unique private final ModulePolicy venbu$policy=new ModulePolicy(venbu$allowed,Integer.getInteger("venbu.preferred",0));
  @Unique private final FrameController venbu$controller=new FrameController(venbu$metrics);
  @Unique private final OptionOverride<ParticlesMode> venbu$particles=new OptionOverride<>();
  @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
@@ -26,6 +26,7 @@ public abstract class RenderMixin {
  @Unique private final MetricsReporter venbu$reporter=venbu$metrics?new MetricsReporter():null;
  @Unique private final int venbu$target=Integer.getInteger("venbu.targetFps",0);
  @Unique private long venbu$lastOptions,venbu$targetPoll,venbu$baseline,venbu$seenWindow;
+ @Unique private final boolean venbu$smartChunks=venbu$adaptive&&!venbu$alternateRenderer&&Boolean.getBoolean("venbu.smartChunks")&&(venbu$allowed&ModulePolicy.CHUNKS)!=0;
  @Unique private long venbu$renderStart,venbu$renderTotal,venbu$renderCount;
  @Unique private boolean venbu$timing,venbu$wasActive;
  @Unique private Object venbu$lastWorld;
@@ -74,14 +75,16 @@ public abstract class RenderMixin {
    long elapsed=(now-venbu$baseline)/1_000_000L;venbu$baseline=now;
    Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();long used=r.totalMemory()-r.freeMemory(),max=r.maxMemory();
    double renderMs=venbu$renderCount==0?0:venbu$renderTotal/(1e6*venbu$renderCount);
-   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs));
+   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned()));
    venbu$renderTotal=venbu$renderCount=0;
   }
+  if(venbu$smartChunks&&active&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$controller.p95:0);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
  }
  @Inject(method="render",at=@At("RETURN"))
  private void venbu$renderEnd(boolean tick,CallbackInfo ci){
+  if(venbu$smartChunks)ChunkUploadBudget.disarm();
   if(venbu$timing){venbu$timing=false;long dt=System.nanoTime()-venbu$renderStart;if(dt>0&&dt<=2_000_000_000L){venbu$renderTotal+=dt;venbu$renderCount++;}}
  }
 }

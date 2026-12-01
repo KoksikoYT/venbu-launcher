@@ -12,6 +12,14 @@ public class ModuleTest {
   if(p.update(2,2,110,14)!=2||p.rejected()!=9)throw new AssertionError("user override");
   if(p.update(0,2,180,5)!=0||p.rejected()!=0)throw new AssertionError("restore");
   if(new ModulePolicy(0).update(2,0,100,15)!=0)throw new AssertionError("safe mode");
+  var learned=new ModulePolicy(15,8);
+  if(learned.update(2,0,100,15)!=8)throw new AssertionError("preferred order");
+  learned.update(2,8,110,14);learned.update(2,8,110,14);
+  if(learned.learned()!=8)throw new AssertionError("accepted evidence");
+  learned.reset();if(learned.learned()!=8||learned.chosen()!=0)throw new AssertionError("prior not forced");
+  if(learned.update(2,0,100,15)!=8)throw new AssertionError("retest");
+  learned.update(2,8,100,15);learned.update(2,8,100,15);
+  if(learned.learned()!=0)throw new AssertionError("failed evidence");
   System.out.println("Module PASS");
  }
 }
