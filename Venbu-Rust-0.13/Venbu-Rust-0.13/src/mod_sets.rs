@@ -16,6 +16,12 @@ pub fn folders(dir:&Path)->R<Vec<PathBuf>>{
  let mut out=Vec::new();let mut budget=150000;collect(&root,0,&mut out,&mut budget)?;
  out.retain(|p|p!=&root);out.sort();Ok(out)
 }
+// The read-only library already scanned every eligible JAR. Derive the
+// visible set folders from that same snapshot instead of walking the disk twice.
+pub fn folders_from_rows(dir:&Path,rows:&[lib::ModFile])->Vec<PathBuf>{
+ let root=dir.join("mods");
+ rows.iter().filter_map(|m|m.path.parent()).filter(|p|*p!=root.as_path()&&p.starts_with(&root)).map(Path::to_path_buf).collect::<BTreeSet<_>>().into_iter().collect()
+}
 pub fn matches_version(path:&Path,root:&Path,mc:&str)->bool{
  // Token boundaries prevent 1.21.4 from matching 1.21.40 or 1.21.4.1.
  path.strip_prefix(root).ok().is_some_and(|p|p.components().any(|c|c.as_os_str().to_string_lossy().split(|ch:char|!ch.is_ascii_digit()&&ch!='.').any(|token|token==mc)))
@@ -71,7 +77,7 @@ pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
  fn jar(p:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
  #[test]fn ogulniega_version_folder_and_fps_merge(){
  let temp=std::env::temp_dir().join(format!("venbu-mod-sets-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));let source=temp.join("ogulniega");let imports=temp.join("imports");let a=source.join("mods/1.21.4 sodium");let b=source.join("mods/1.21.40 sodium");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
- jar(&a.join("imported.jar"),"imported");jar(&a.join("off.jar.disabled"),"off");jar(&b.join("wrong.jar"),"wrong");let (_,direct)=crate::migration::import(&a,&imports).unwrap();assert_eq!(lib::scan(&direct).unwrap().len(),2);assert!(folders(&direct).unwrap().is_empty());let (_,dir)=crate::migration::import(&source,&imports).unwrap();let chosen=auto_choice(&dir,"1.21.4").unwrap().unwrap();assert_eq!(chosen.file_name().unwrap(),"1.21.4 sodium");
+ jar(&a.join("imported.jar"),"imported");jar(&a.join("off.jar.disabled"),"off");jar(&b.join("wrong.jar"),"wrong");let (_,direct)=crate::migration::import(&a,&imports).unwrap();assert_eq!(lib::scan(&direct).unwrap().len(),2);assert!(folders(&direct).unwrap().is_empty());let (_,dir)=crate::migration::import(&source,&imports).unwrap();assert_eq!(folders_from_rows(&dir,&lib::scan_all(&dir).unwrap()),folders(&dir).unwrap());let chosen=auto_choice(&dir,"1.21.4").unwrap().unwrap();assert_eq!(chosen.file_name().unwrap(),"1.21.4 sodium");
  jar(&dir.join("mods/fps.jar"),"fps");activate(&dir,&chosen,&imports).unwrap();let rows=lib::scan(&dir).unwrap();assert_eq!(rows.len(),3);assert!(rows.iter().any(|r|r.name=="imported.jar"&&r.enabled));assert!(rows.iter().any(|r|r.name=="off.jar.disabled"&&!r.enabled));assert!(!rows.iter().any(|r|r.name=="wrong.jar"));assert!(folders(&dir).unwrap().is_empty());assert!(a.join("imported.jar").exists());assert!(b.join("wrong.jar").exists());assert!(fs::read_dir(&dir).unwrap().flatten().any(|e|e.file_name().to_string_lossy().starts_with("venbu-mod-sets-")));fs::remove_dir_all(temp).unwrap();
  }
  #[test]fn ambiguous_versions_require_selection(){let temp=std::env::temp_dir().join(format!("venbu-ambiguous-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));for name in ["1.21.4 sodium","1.21.4 fabric"]{let p=temp.join("mods").join(name);fs::create_dir_all(&p).unwrap();jar(&p.join("a.jar"),"a");}assert!(auto_choice(&temp,"1.21.4").unwrap().is_none());fs::remove_dir_all(temp).unwrap();}

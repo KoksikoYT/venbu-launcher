@@ -55,6 +55,13 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Core ogranicza pracę poza aktywną rozgrywką i przy zerowym poziomie adaptacji; pomiar GC jest resetowany przy zmianie aktywności, a pomiary pamięci są spójniejsze. Nie zmieniono poziomów jakości ani zachowania HUD.
 - Dodano dwa testy regresji. Zmiany oczekują na kompilację i testy CI; wzrost wydajności nie został zmierzony.
 
+## Kolejna optymalizacja — I/O, aktualizacje i responsywność (CI oczekuje)
+
+- Lista zestawów modów jest wyprowadzana z tego samego skanu biblioteki, bez dodatkowego rekurencyjnego skanowania dysku. Wykrywanie loadera korzysta z iteratorów bez klonowania metadanych JAR. Diagnostyka logu działa poza wątkiem GUI.
+- Identyczny zapis ustawień nie nadpisuje dobrej kopii zapasowej ani nie wykonuje zbędnego synchronizowania pliku.
+- Weryfikacja aktualizacji nadal obejmuje SHA-256 dokładnie tych bajtów, które zostaną rozpakowane. Duże archiwa korzystają z prywatnego pliku tymczasowego zamiast bufora w RAM; odrzucono dowiązania przy ponownym użyciu pakietu.
+- Dodano testy regresji niezmienionych ustawień i integralności kopii aktualizacji oraz porównanie zestawów z obu mechanizmów odczytu. CI nie zakończyło się jeszcze dla tej zmiany.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.

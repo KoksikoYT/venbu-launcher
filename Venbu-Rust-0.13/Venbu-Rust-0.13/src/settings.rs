@@ -49,11 +49,21 @@ pub fn save<T: Serialize + DeserializeOwned>(root: &Path, value: &T) -> io::Resu
     }
 
     fs::create_dir_all(root)?;
+    let current = root.join("settings.json");
+    // Avoid replacing a known-good backup or syncing unchanged settings.
+    if let Ok(mut old) = File::open(&current) {
+        if old.metadata()?.len() == data.len() as u64 {
+            let mut existing = Vec::with_capacity(data.len());
+            (&mut old).take(MAX + 1).read_to_end(&mut existing)?;
+            if existing == data {
+                return Ok(());
+            }
+        }
+    }
     let mut next = NamedTempFile::new_in(root)?;
     next.write_all(&data)?;
     next.as_file().sync_all()?;
 
-    let current = root.join("settings.json");
     match File::open(&current) {
         Ok(file) => preserve_current::<T>(root, file)?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -67,6 +77,17 @@ pub fn save<T: Serialize + DeserializeOwned>(root: &Path, value: &T) -> io::Resu
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn unchanged_settings_keep_previous_backup() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        save(root, &vec![1]).unwrap();
+        save(root, &vec![2]).unwrap();
+        save(root, &vec![2]).unwrap();
+        fs::remove_file(root.join("settings.json")).unwrap();
+        assert_eq!(load::<Vec<i32>>(root).0, [1]);
+    }
 
     #[test]
     fn recover_previous() {

@@ -60,10 +60,11 @@ pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,&[])}
 // Explicit refresh and operations that modify files always perform fresh reads.
 pub fn scan_all_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{if previous.is_empty(){scan_all(dir)}else{scan_impl(dir,true,previous)}}
 pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
-pub fn detected_loader(rows:&[ModFile])->Option<&'static str>{
+pub fn detected_loader<'a,I>(rows:I)->Option<&'static str> where I:IntoIterator<Item=&'a ModFile>,I::IntoIter:Clone{
+ let rows=rows.into_iter();
  let mut possibilities:BTreeSet<&str>=["fabric","quilt","forge","neoforge"].into_iter().collect();let mut known=0;
- let active_known=rows.iter().any(|m|m.enabled&&!m.loaders.is_empty());
- for m in rows.iter().filter(|m|(!active_known||m.enabled)&&!m.loaders.is_empty()){known+=1;possibilities.retain(|l|supports(m,l));}
+ let active_known=rows.clone().any(|m|m.enabled&&!m.loaders.is_empty());
+ for m in rows.filter(|m|(!active_known||m.enabled)&&!m.loaders.is_empty()){known+=1;possibilities.retain(|l|supports(m,l));}
  if known==0{return None}
  if possibilities.len()==1{return possibilities.into_iter().next()}
  if possibilities.len()==2&&possibilities.contains("fabric")&&possibilities.contains("quilt"){return Some("fabric")}
