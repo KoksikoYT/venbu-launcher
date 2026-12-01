@@ -72,7 +72,7 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
  for file in files{
   if file.parent()!=Some(stage)||!plain(file)?.is_file(){return Err("Nieprawidłowy plik staging".into())}
   let name=file.file_name().and_then(|n|n.to_str()).ok_or("Brak nazwy")?;
-  if !active_name(name)||!names.insert(name.to_ascii_lowercase()){return Err("Nieprawidłowa lub powielona nazwa moda".into())}
+  if (!active_name(name)&&disabled_base(name).is_none())||!names.insert(name.to_ascii_lowercase()){return Err("Nieprawidłowa lub powielona nazwa moda".into())}
   match fs::symlink_metadata(dst.join(name)){Ok(_)=>return Err("Mod już istnieje".into()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
  }
  let mut installed:Vec<PathBuf>=Vec::new();
