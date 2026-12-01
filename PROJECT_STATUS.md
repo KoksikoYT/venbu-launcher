@@ -1,46 +1,45 @@
-# Stan projektu Venbu Launcher
+# Venbu Launcher 1.0.5 — stan projektu
 
-**Aktualizacja: 2026-12-01** · **Sprawdzony commit aplikacji: `489948b`** · **Platforma docelowa: Windows x64**
+**1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
-Venbu Launcher 0.15.0 buduje się do pliku `venbu-launcher.exe`. Zawiera Venbu Core 0.3.0 dla Minecrafta 1.21.4 z Fabric. Wszystkie 11 testów jednostkowych przeszło. Pełny przebieg od logowania do wejścia do świata gry nadal wymaga sprawdzenia na Windows.
+Venbu 1.0.5 jest kandydatem do wydania. Wersję potwierdza manifest Cargo. Ostatni commit zmieniający kod aplikacji to `6ef0fa3`. Lokalną weryfikację wykonano na `a4456c3`, który dodaje do tego kodu wyłącznie poprzednią wersję raportu. [Manifest launchera](Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml) · [Sprawdzony kod](https://github.com/MrVengance/venbu-launcher/tree/6ef0fa3177b09e9b74cdaee3a8b21c6e52df1480)
 
 ## Zaimplementowane funkcje
 
-- **Instancje i uruchamianie gry.** Launcher pobiera katalog wersji, importuje folder gry do osobnej instancji, przygotowuje środowisko Java, biblioteki i zasoby. Weryfikuje sumy kontrolne pobieranych plików. Udostępnia Vanilla i Fabric oraz eksperymentalną obsługę Quilt, Forge i NeoForge.
-- **Konto i mody.** Zaimplementowano logowanie Microsoft kodem urządzenia. Integracja z Modrinth dobiera wydania do wersji gry i loadera, sprawdza wymagane zależności oraz zadeklarowane konflikty i instaluje zestaw w pustym folderze modów.
-- **Pamięć i grafika.** Launcher dobiera limit pamięci i opcje JVM. Core mierzy czasy klatek i obciążenie pamięci. W profilu Maximum FPS może dostosowywać cząsteczki, cienie, zasięg renderowania encji i tryb przebudowy chunków. Eksperymentalna pamięć podręczna prawej części ekranu F3 działa w trybie jednoosobowym.
+- **Biblioteka modów w 1.0.5.** Skanowanie odczytuje aktywne i wyłączone pliki JAR również w podfolderach `mods`. Widok pokazuje ścieżki względne i pozwala filtrować zestawy według podfolderu. Dopiero osobna operacja aktywuje wybrany zestaw. Skan ma limity 40 poziomów, 150 000 wpisów i 10 000 modów. [Biblioteka modów](Venbu-Rust-0.13/Venbu-Rust-0.13/src/mod_library.rs)
+- **Import i kopie.** Wybrany katalog gry pozostaje przypisany po zmianie wersji lub loadera. Import rozpoznaje zagnieżdżone zestawy, zachowuje stan wyłączonych JAR-ów i wymaga wyboru przy niejednoznacznym dopasowaniu. Pakiet FPS można scalić z istniejącymi modami. Kopia zapasowa zachowuje także podfoldery i wyłączone mody. [Zestawy](Venbu-Rust-0.13/Venbu-Rust-0.13/src/mod_sets.rs) · [Kopie instancji](Venbu-Rust-0.13/Venbu-Rust-0.13/src/instances.rs)
+- **Gra i wydajność.** Launcher udostępnia katalog gry, logowanie Microsoft kodem urządzenia, wybór wersji i loadera oraz profile pamięci i grafiki. Opcjonalny Venbu Core 0.3.0 mierzy czas klatek i dostosowuje wybrane ustawienia renderowania. Dla Fabric powstają osobne JAR-y dla 1.20.6, 1.21 i 1.21.1–1.21.4. [Silnik launchera](Venbu-Rust-0.13/Venbu-Rust-0.13/src/engine.rs) · [Konfiguracja Core](Venbu-Rust-0.13/Venbu-Rust-0.13/core/build.gradle)
+- **Obsługa instalacji.** Interfejs Rust/egui ma osobne widoki gry, modów, ustawień, narzędzi i aktualizacji. Dostępne są diagnostyka logów, raporty z pomiarów oraz przygotowanie zweryfikowanej aktualizacji obok dotychczasowej instalacji. [Interfejs](Venbu-Rust-0.13/Venbu-Rust-0.13/src/main.rs) · [Aktualizator](Venbu-Rust-0.13/Venbu-Rust-0.13/src/updater.rs)
 
-## Środowisko i kompilacja
+## Środowisko i sposób budowania
 
-Źródła aplikacji znajdują się w [Venbu-Rust-0.13/Venbu-Rust-0.13](Venbu-Rust-0.13/Venbu-Rust-0.13/). Wersję launchera określa `Cargo.toml`, a wersję Core — `core/build.gradle`.
+W przygotowanej chmurze działają Debian 13 x86-64, Rust i Cargo 1.100.1, Temurin JDK 21.0.13.1 oraz Gradle 8.12. Skrypt instalacyjny maszyny to `/workspace/venbu-toolchain/setup.sh`, a polecenie aktywacji powłoki to `source /workspace/venbu-toolchain/activate.sh`.
 
-| Element | Sprawdzona konfiguracja |
-| --- | --- |
-| Maszyna chmurowa | Debian 13 x86-64, Rust i Cargo 1.100.1, Temurin JDK 21.0.13.1, Gradle 8.12 |
-| Fabric Core | Loom 1.9.2 z deklaracji `1.9-SNAPSHOT`, Yarn `1.21.4+build.8`, Fabric Loader 0.16.10 |
-| Przygotowanie kolejnej sesji | Skrypt instalacyjny zapisano w konfiguracji Cloud. Na przygotowanej maszynie jego kopia to `/workspace/venbu-toolchain/setup.sh`. Aktywacja powłoki: `source /workspace/venbu-toolchain/activate.sh`. Ponowne uruchomienie skryptu przeszło pomyślnie. |
-| Dostęp do zależności | Publiczny internet jest dostępny. Maven Fabric zwrócił HTTP 200, a Gradle pobrał zależności Fabric i Minecrafta. |
-
-Najpierw uruchom `gradle -p core clean build` w katalogu źródeł i poczekaj na zakończenie. Cargo osadza gotowy `core/build/libs/venbu-core-0.3.0.jar` w pliku wykonywalnym. Na Windows oba kroki wykonuje [BUILD.bat](Venbu-Rust-0.13/Venbu-Rust-0.13/BUILD.bat) przy zainstalowanych Rust MSVC i Visual Studio C++ Build Tools. W chmurze wersję release zbudowano kompilatorem LLVM-MinGW dla celu `x86_64-pc-windows-gnullvm`.
+Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończyć `gradle -p core clean build` z Fabric Loom 1.9.2 i Fabric Loader 0.16.10. Dopiero wtedy Cargo może osadzić gotowy `core/build/libs/venbu-core-0.3.0.jar` dla Minecrafta 1.21.4. Pełny pakiet Windows umieszcza sześć wersji Core w katalogu `core-versions` obok pliku EXE. [Workflow Windows](.github/workflows/venbu-ci.yml)
 
 ## Wyniki weryfikacji
 
-| Sprawdzenie | Wynik dla `489948b` |
-| --- | --- |
-| Testy Rust | `cargo test --all-targets`: 9 zaliczonych, 0 błędów, 0 pominiętych. Obejmują m.in. argumenty starszych wersji, biblioteki Maven, konflikty modów i dobór pamięci. |
-| Testy Javy | Oba samodzielne programy przeszły na JDK 21: `FrameTest` sprawdza pomiary klatek, a `PolicyTest` reguły adaptacyjne. Uruchamia się je osobno, poza zadaniem Gradle `test`. |
-| Build w chmurze | Gradle zbudował Core. Przeszły `cargo check --all-targets`, kompilacja natywna na Linuksie i kompilacja EXE dla Windows x64. Potwierdzono obecność całego zbudowanego JAR-a w EXE. |
-| Interfejs | Linux wyświetlił okno „Venbu Launcher” o rozmiarze 520 × 720 na wirtualnym ekranie. |
-| Windows CI | Runner `windows-latest` wykonał testy i build release oraz opublikował artefakty `venbu-launcher-windows-x64` i `venbu-core-fabric-1.21.4`. [Workflow](.github/workflows/venbu-ci.yml) · [Przebieg dla tego commita](https://github.com/MrVengance/venbu-launcher/actions/runs/46455264789) |
+| Środowisko | Wykonane sprawdzenie | Wynik |
+| --- | --- | --- |
+| Chmura, Linux | Czysta kompilacja Gradle dla domyślnego Core 1.21.4 | JAR zbudowany poprawnie. |
+| Chmura, JDK 21 | Samodzielne programy `FrameTest` i `PolicyTest` | Oba przeszły. Są uruchamiane osobno od zadania Gradle `test`. |
+| Chmura, Rust | `cargo test --all-targets` | 47 zaliczonych, 0 błędów, 0 pominiętych. Obejmują m.in. skan podfolderów, kopie wyłączonych modów, import, aktualizacje i odzyskiwanie ustawień. |
+| Chmura, Linux | `cargo build --locked` i `venbu-launcher --self-test` | Build i autotest przeszły. Sprawdzono osadzony Core i domyślną konfigurację. |
+| GitHub Actions, Windows x64 | Przebieg PR dla kodu `6ef0fa3` | Wszystkie 8 zadań przeszło. CI zbudował EXE, 6 wariantów Core, paczkę przenośną, instalator i niepodpisany MSIX z tożsamością testową. Sprawdził instalację, autotest zainstalowanego launchera i odinstalowanie. [Przebieg CI](https://github.com/MrVengance/venbu-launcher/actions/runs/46608153788) |
 
-## Znane błędy i ostrzeżenia
+## Znane błędy i rozbieżności
 
-- Parser starszych argumentów gry w `src/engine.rs` pomija pusty argument w cudzysłowie. Dla `--name "" --demo` funkcja `legacy_args` zwróciła tylko `["--name", "--demo"]`. Istniejący test obejmuje tekst ze spacją w cudzysłowie.
-- Kompilator Rust zgłasza nieużywany import `Path` w `src/main.rs`. Kompilacja kończy się powodzeniem.
+- W `legacy_args` odtworzono utratę pustego argumentu w cudzysłowie. Dla `--name "" --demo` parser zwraca dwa elementy i pomija wartość między opcjami. Test `legacy_quoted` obejmuje tekst ze spacją. [Parser i test](Venbu-Rust-0.13/Venbu-Rust-0.13/src/engine.rs)
+- Build Rust zgłasza dwa ostrzeżenia dotyczące nieużywanego importu `BTreeMap` w `mod_library.rs` oraz funkcji `stat` w `ui_shell.rs`.
+- README i instrukcja użytkownika nadal wymieniają instalator 1.0.0, a instrukcja opisuje instalację pakietu FPS tylko w pustym katalogu. Kod 1.0.5 obsługuje scalanie z istniejącymi plikami. [README](README.md) · [Instrukcja użytkownika](docs/USER-GUIDE.md)
 
 ## Pozostałe zadania
 
-- Poprawić obsługę pustych argumentów w `legacy_args` i dodać test regresji.
-- Zweryfikować na Windows logowanie z zarejestrowanym identyfikatorem klienta Microsoft, pobranie czystej instancji i wejście do świata Fabric 1.21.4 z wbudowanym Core.
-- Sprawdzić starsze wersje gry i eksperymentalne loadery. Sprawdzić zestawy modów, w których dobranie zgodnych wersji wymaga cofnięcia wcześniejszego wyboru.
-- Porównać czasy klatek przy tej samej scenie i ustawieniach oraz sprawdzić w grze zmiany przebudowy chunków i odświeżanie F3. Wpływ Core na FPS pozostaje niezmierzony.
+1. Naprawić obsługę pustych argumentów, dodać test regresji i uaktualnić instrukcję instalacji.
+2. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
+3. Zmierzyć czasy klatek w kontrolowanych warunkach, zanim zostanie podany wpływ Core na wydajność. [Procedura benchmarku](Venbu-Rust-0.13/Venbu-Rust-0.13/BENCHMARK.md)
+4. Przed publikacją przejść przegląd licencji i prywatności, podpisywanie instalatora oraz walidację MSIX z docelową tożsamością wydawcy. [Lista kontrolna wydania](docs/RELEASE-CHECKLIST.md) · [Wymagania Store](docs/STORE-SUBMISSION.md)
+
+## Utrzymanie raportu
+
+Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zadaniu aktualizujemy ten plik w ramach tej samej zmiany. Zapisujemy datę, wynik i zakres wykonanej weryfikacji oraz przenosimy rozwiązane problemy z listy otwartych.
