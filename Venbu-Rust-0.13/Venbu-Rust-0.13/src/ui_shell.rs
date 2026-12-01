@@ -7,7 +7,7 @@ pub const GREEN:egui::Color32=egui::Color32::from_rgb(132,207,157);
 const SURFACE:egui::Color32=egui::Color32::from_rgb(25,25,30);
 const BORDER:egui::Color32=egui::Color32::from_rgb(49,49,56);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
- egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(12).show(ui,|ui|{ui.set_min_width(ui.available_width());body(ui);});
+ egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(10).show(ui,|ui|{ui.set_min_width(ui.available_width());body(ui);});
 }
 pub fn navigation(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::top("venbu_topbar").frame(egui::Frame::new().fill(SURFACE).inner_margin(12)).show(ctx,|ui|{
@@ -52,7 +52,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
   app.status_open=open;
  }
 }
-pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>("Start","Minecraft Java Edition"),1=>("Biblioteka modów","Zarządzaj modami bez opuszczania tego widoku"),2=>("Ustawienia","Dostosuj launcher do siebie"),3=>("Narzędzia","Kopie zapasowe i naprawa gry"),_=>("Aktualizacje","Zarządzaj wersją Venbu")};ui.label(egui::RichText::new(title).size(26.).strong());ui.label(egui::RichText::new(sub).size(12.).color(MUTED));ui.add_space(10.);}
+pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>("Start","Minecraft Java Edition"),1=>("Biblioteka modów","Zarządzaj modami bez opuszczania tego widoku"),2=>("Ustawienia","Dostosuj launcher do siebie"),3=>("Narzędzia","Kopie zapasowe i naprawa gry"),_=>("Aktualizacje","Zarządzaj wersją Venbu")};ui.horizontal(|ui|{ui.label(egui::RichText::new(title).size(26.).strong());ui.label(egui::RichText::new(sub).size(12.).color(MUTED));});ui.add_space(8.);}
 pub fn hero(ui:&mut egui::Ui,logo:&egui::TextureHandle,mc:&str){
  let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),150.),egui::Sense::hover());
  let p=ui.painter_at(rect);

@@ -131,3 +131,5 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## 2.1.0 UI candidate
 - Compact Start, top navigation, separate full-window mod library, no page scroll, paginated imported folders, settings and tools subpages.
 - Core stays 1.0.0. Existing launch/auth/repair/backup/update operations retained. Headless UI layout regression test at 1000x700. CI and real Windows visual verification pending.
+
+- UI fix: first CI caught 26-point overflow on Performance settings. RAM/graphics, instance controls, charts and update/license panels now share horizontal columns. Minimum-window regression remains unchanged and reports all overflowing pages. No reintroduction of page scrolling.
