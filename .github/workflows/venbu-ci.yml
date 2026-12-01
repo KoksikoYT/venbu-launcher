@@ -65,6 +65,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable
+      - name: Resolve Cargo lockfile
+        run: |
+          if (!(Test-Path Cargo.lock)) {
+            cargo generate-lockfile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Restore Rust dependency and compilation cache
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
