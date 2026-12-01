@@ -79,6 +79,13 @@ Najnowszy zakończony przebieg zbiorczy dla commita `4a002fc`: 8/8 zadań, 60/60
 - FrameController sortuje kończące się okno pomiarowe w miejscu. Usunięto drugi bufor 4096 wartości long (32 KiB) i kopiowanie okna bez zmiany definicji metryk.
 - Dodano trzy testy Rust i rozszerzono FrameTest. Kompilacja najnowszej zmiany oczekuje na CI. Nie zmierzono przyrostu FPS, poprawy frametime ani czasów operacji na docelowym PC.
 
+## Kolejna optymalizacja — aktualizator, GUI i paczka FPS (CI oczekuje)
+
+- Samodzielna instalacja sprawdza aktualizacje przy każdym starcie, niezależnie od logowania i innych zadań. Górna belka pozostaje widoczna na wszystkich zakładkach po wykryciu nowszego zweryfikowanego wydania. Jedno kliknięcie przygotowuje pakiet i uruchamia nową wersję po ponownej weryfikacji. Automatyczne przygotowanie jest opcjonalne; Store pozostaje zarządzany przez Store.
+- Uszkodzony plik pobranego pakietu można pobrać ponownie; stary plik zastępują dopiero bajty o prawidłowej sumie SHA-256. Nadal używana jest instalacja obok poprzedniej wersji. Stare skróty instalatora nie są automatycznie przekierowywane. Brak publicznego GitHub Release uniemożliwia rzeczywisty test aktualizacji end-to-end.
+- Zachowano cache listy modów przy zmianie zakładki, zaplanowano odświeżanie bez ciągłego renderowania, wyczyszczono stare widoki po zmianie danych, uporządkowano mapy konfiguracji dla stabilnego zapisu. Bufor zależności Modrinth jest ograniczony do jednej transakcji; kontrola konfliktów wykorzystuje indeks identyfikatorów.
+- Dodano dwa testy regresji. Zmiany oczekują na kompilację i weryfikację CI; nie zmierzono wydajności na docelowym PC.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.

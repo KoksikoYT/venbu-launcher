@@ -7,7 +7,7 @@ const API:&str="https://api.github.com/repos/MrVengance/venbu-launcher/releases/
 const DOWNLOAD_ROOT:&str="https://github.com/MrVengance/venbu-launcher/releases/download/";
 const ASSET:&str="venbu-windows-x64.zip";
 const LIMIT:u64=128*1024*1024;
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Update{pub tag:String,url:String,digest:String,size:u64}
 fn version(raw:&str)->Option<(u32,u32,u32)>{
  let s=raw.strip_prefix('v').unwrap_or(raw);
@@ -49,17 +49,17 @@ fn verify_copy(input:&mut impl Read,output:&mut impl Write,size:u64,digest:&str)
 pub fn download(update:&Update,dir:&Path)->R<PathBuf>{
  fs::create_dir_all(dir)?;
  let dest=dir.join(format!("venbu-{}-windows-x64.zip",update.tag));
- if dest.exists(){if !plain_meta(&dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest)?;return Ok(dest)}
- let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
- let tmp=dir.join(format!(".venbu-update-{}-{stamp}.part",std::process::id()));
- let result=(||->R<()>{
-  let mut response=client()?.get(&update.url).send()?.error_for_status()?;
-  let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-  verify_copy(&mut response,&mut file,update.size,&update.digest)?;file.sync_all()?;drop(file);
-  if dest.exists(){return Err("Pakiet docelowy już istnieje".into())}
-  fs::rename(&tmp,&dest)?;Ok(())
- })();
- if result.is_err(){let _=fs::remove_file(&tmp);}result?;Ok(dest)
+ match fs::symlink_metadata(&dest){Ok(_)=>{if !plain_meta(&dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}if verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest).is_ok(){return Ok(dest)}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ let mut response=client()?.get(&update.url).send()?.error_for_status()?;
+ publish_download(update,dir,&dest,&mut response)?;
+ Ok(dest)
+}
+fn publish_download(update:&Update,dir:&Path,dest:&Path,input:&mut impl Read)->R<()>{
+ let mut file=tempfile::Builder::new().prefix(".venbu-update-").suffix(".part").tempfile_in(dir)?;
+ verify_copy(input,&mut file,update.size,&update.digest)?;file.as_file().sync_all()?;
+ match fs::symlink_metadata(dest){Ok(_)=>{if !plain_meta(dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ // Replace a damaged cache entry only after the new bytes pass verification.
+ file.persist(dest)?;Ok(())
 }
 #[cfg(test)]
 mod tests{
@@ -68,6 +68,12 @@ mod tests{
  #[test]fn numeric_versions(){assert!(version("v0.10.0")>version("0.9.9"));assert!(version("v0.19.0-beta").is_none());assert!(version("v../0.1").is_none());assert!(version("00.1.0").is_none());}
  #[test]fn stable_release(){assert!(parse_release(&release(),"0.18.0").unwrap().is_some());assert!(parse_release(&release(),"0.19.0").unwrap().is_none());}
  #[test]fn refuses_untrusted_asset(){let mut v=release();v["assets"][0]["browser_download_url"]=serde_json::json!("https://example.com/a.zip");assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["assets"][0]["digest"]=Value::Null;assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["prerelease"]=true.into();assert!(parse_release(&v,"0.18.0").is_err());}
+ #[test]fn verified_retry_preserves_old_cache_on_failure(){
+ let d=tempfile::tempdir().unwrap();let dest=d.path().join("cached.zip");fs::write(&dest,b"damaged").unwrap();let data=b"correct";
+ let update=Update{tag:"v1.0.6".into(),url:String::new(),digest:format!("{:x}",Sha256::digest(data)),size:data.len() as u64};
+ assert!(publish_download(&update,d.path(),&dest,&mut &b"bad"[..]).is_err());assert_eq!(fs::read(&dest).unwrap(),b"damaged");
+ publish_download(&update,d.path(),&dest,&mut &data[..]).unwrap();assert_eq!(fs::read(&dest).unwrap(),data);
+ }
  #[test]fn verifies_bytes(){let data=b"venbu";let hash=format!("{:x}",Sha256::digest(data));let mut out=Vec::new();assert!(verify_copy(&mut &data[..],&mut out,5,&hash).is_ok());assert_eq!(out,data);assert!(verify_copy(&mut &data[..],&mut std::io::sink(),4,&hash).is_err());assert!(verify_copy(&mut &data[..],&mut std::io::sink(),5,&"0".repeat(64)).is_err());}
 }
 

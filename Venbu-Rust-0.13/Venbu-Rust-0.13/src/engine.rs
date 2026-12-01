@@ -271,7 +271,26 @@ fn project_versions(c:&reqwest::blocking::Client,project:&str,mc:&str,loader:&st
  let a=json(c,url.as_str())?;
  Ok(a.as_array().ok_or("Invalid Modrinth response")?.iter().filter(|v|compatible(v,mc,loader)&&v["version_type"]=="release").cloned().collect())
 }
-fn resolve_version(c:&reqwest::blocking::Client,v:Value,mc:&str,loader:&str,selected:&mut std::collections::BTreeMap<String,Value>)->R<()>{
+#[derive(Default)]
+struct DependencyCache{exact:HashMap<String,Value>,latest:HashMap<String,Value>}
+impl DependencyCache{
+ fn get(&mut self,c:&reqwest::blocking::Client,requested:Option<&str>,project:Option<&str>,mc:&str,loader:&str)->R<Value>{
+  if let Some(id)=requested{
+   if let Some(v)=self.exact.get(id){return Ok(v.clone())}
+   let mut url=reqwest::Url::parse("https://api.modrinth.com/v2/version/")?;
+   url.path_segments_mut().map_err(|_|"Invalid dependency URL")?.pop_if_empty().push(id);
+   let v=json(c,url.as_str())?;
+   if v["id"].as_str()!=Some(id){return Err("Dependency version mismatch".into())}
+   if self.exact.len()<128{self.exact.insert(id.to_owned(),v.clone());}Ok(v)
+  }else if let Some(p)=project{
+   if let Some(v)=self.latest.get(p){return Ok(v.clone())}
+   let v=project_versions(c,p,mc,loader)?.into_iter().next().ok_or_else(||format!("No compatible release for dependency {p}"))?;
+   if v["project_id"].as_str()!=Some(p){return Err("Dependency project mismatch".into())}
+   if self.latest.len()<128{self.latest.insert(p.to_owned(),v.clone());}Ok(v)
+  }else{Err("Required dependency has no Modrinth ID".into())}
+ }
+}
+fn resolve_version(c:&reqwest::blocking::Client,v:Value,mc:&str,loader:&str,selected:&mut std::collections::BTreeMap<String,Value>,cache:&mut DependencyCache)->R<()>{
  if !compatible(&v,mc,loader){return Err("Required mod does not support selected Minecraft/loader".into())}
  let project=s(&v["project_id"])?.to_owned(); let id=s(&v["id"])?.to_owned();
  if let Some(old)=selected.get(&project){if old["id"]==id{return Ok(())}return Err(format!("Conflicting required versions for project {project}").into())}
@@ -284,22 +303,18 @@ fn resolve_version(c:&reqwest::blocking::Client,v:Value,mc:&str,loader:&str,sele
   if let Some(old)=project.and_then(|p|selected.get(p)){
    if compatible(old,mc,loader)&&(requested.is_none()||old["id"].as_str()==requested){continue}return Err("Zainstalowana zależność ma niezgodną wersję".into())
   }
-  let next=if let Some(id)=requested{
-   let mut url=reqwest::Url::parse("https://api.modrinth.com/v2/version/")?;
-   url.path_segments_mut().map_err(|_|"Invalid dependency URL")?.pop_if_empty().push(id);
-   json(c,url.as_str())?
-  }else if let Some(p)=project{project_versions(c,p,mc,loader)?.into_iter().next().ok_or_else(||format!("No compatible release for dependency {p}"))?}
-  else{return Err("Required dependency has no Modrinth ID".into())};
+  let next=cache.get(c,requested,project,mc,loader)?;
   if project.is_some()&&next["project_id"].as_str()!=project{return Err("Dependency project mismatch".into())}
-  resolve_version(c,next,mc,loader,selected)?;
+  resolve_version(c,next,mc,loader,selected,cache)?;
  }
  Ok(())
 }
 fn validate_conflicts(selected:&std::collections::BTreeMap<String,Value>)->R<()>{
+ let ids:std::collections::HashSet<&str>=selected.values().filter_map(|v|v["id"].as_str()).collect();
  for v in selected.values(){
   for dep in v["dependencies"].as_array().into_iter().flatten(){
    if dep["dependency_type"]!="incompatible"{continue}
-   let conflicts=if let Some(id)=dep["version_id"].as_str(){selected.values().any(|x|x["id"]==id)}
+   let conflicts=if let Some(id)=dep["version_id"].as_str(){ids.contains(id)}
    else if let Some(p)=dep["project_id"].as_str(){selected.contains_key(p)}else{false};
    if conflicts{return Err(format!("Known mod conflict in project {}",v["project_id"]).into())}
   }
@@ -328,7 +343,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  let c=client()?;let dst=dir.join("mods");fs::create_dir_all(&dst)?;
  let rows=lib::scan(dir)?;
  let known=installed_versions(&c,&rows)?;
- let mut selected=known.clone();
+ let mut selected=known.clone();let mut dependencies=DependencyCache::default();
  let mut occupied=std::collections::BTreeSet::new();let mut names=std::collections::BTreeSet::new();
  for m in &rows{names.insert(m.name.to_ascii_lowercase());if m.enabled{occupied.extend(m.ids.iter().cloned());}}
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let stage=dir.join(format!(".venbu-mods-{stamp}"));fs::create_dir(&stage)?;
@@ -340,7 +355,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
    let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
    for v in versions.into_iter().take(5){
     let mut trial=selected.clone();
-    if let Err(err)=resolve_version(&c,v,mc,loader,&mut trial).and_then(|_|validate_conflicts(&trial)){reason=err.to_string();continue}
+    if let Err(err)=resolve_version(&c,v,mc,loader,&mut trial,&mut dependencies).and_then(|_|validate_conflicts(&trial)){reason=err.to_string();continue}
     let mut new_ids=occupied.clone();let mut new_names=names.clone();let mut pending=Vec::new();
     let attempt=(||->R<()>{
      for (project,v) in &trial{if selected.contains_key(project){continue}
@@ -370,7 +385,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
   Ok(format!("Dodano {n} modów (w tym zależności); {existing} projektów już obecnych. Pominięto: {}. Nie usunięto żadnego istniejącego moda.",if skipped.is_empty(){"brak".into()}else{skipped.join(", ")}))
  })();let _=fs::remove_dir_all(&stage);result
 }
-#[cfg(test)] mod resolver_tests{use super::*;#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
+#[cfg(test)] mod resolver_tests{use super::*;#[test]fn dependency_cache_reuses_metadata(){let c=client().unwrap();let mut cache=DependencyCache::default();let v=serde_json::json!({"id":"v1","project_id":"p1"});cache.exact.insert("v1".into(),v.clone());cache.latest.insert("p1".into(),v.clone());assert_eq!(cache.get(&c,Some("v1"),Some("p1"),"1.21.4","fabric").unwrap(),v);assert_eq!(cache.get(&c,None,Some("p1"),"1.21.4","fabric").unwrap(),v);assert!(cache.get(&c,None,None,"1.21.4","fabric").is_err());}#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
 pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;fs::create_dir_all(root)?;fs::create_dir_all(dir)?;let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_hashes(objects)?;let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
