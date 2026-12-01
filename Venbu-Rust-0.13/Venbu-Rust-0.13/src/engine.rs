@@ -34,7 +34,13 @@ fn download(c:&reqwest::blocking::Client,url:&str,p:&Path,hash:&str)->R<()>{
 fn allowed(v:&Value)->bool{let Some(rules)=v.get("rules").and_then(Value::as_array) else{return true};let mut yes=false;for r in rules{if r.get("features").is_some(){continue}if let Some(os)=r.get("os"){if os.get("name").is_some()&&os["name"]!="windows"{continue}if os.get("arch").is_some()&&os["arch"]!="x86_64"{continue}if os.get("version").is_some(){continue}}yes=r["action"]=="allow";}yes}
 fn args(v:&Value)->Vec<String>{let mut out=vec![];if let Some(a)=v.as_array(){for x in a{if let Some(t)=x.as_str(){out.push(t.into())}else if allowed(x){if let Some(t)=x["value"].as_str(){out.push(t.into())}else if let Some(a)=x["value"].as_array(){out.extend(a.iter().filter_map(Value::as_str).map(str::to_owned));}}}}out}
 fn maven(name:&str)->R<String>{let (coord,ext)=name.split_once('@').unwrap_or((name,"jar"));let p:Vec<_>=coord.split(':').collect();if p.len()<3||p.len()>4||p.iter().any(|x|x.is_empty()||x.contains('/')||x.contains('\\')||*x=="..")||!ext.bytes().all(|b|b.is_ascii_alphanumeric()){return Err("Invalid Maven coordinate".into())}Ok(format!("{}/{}/{}/{}-{}{}.{}",p[0].replace('.',"/"),p[1],p[2],p[1],p[2],if p.len()==4{format!("-{}",p[3])}else{String::new()},ext))}
-fn library_key(v:&Value)->String{let name=v["name"].as_str().unwrap_or("");let parts:Vec<_>=name.split('@').next().unwrap_or("").split(':').collect();if parts.len()<3{return name.to_owned()}format!("{}:{}:{}",parts[0],parts[1],parts.get(3).unwrap_or(&""))}
+fn library_key(v:&Value)->String{
+ let name=v["name"].as_str().unwrap_or("");
+ let (coordinate,extension)=name.split_once('@').unwrap_or((name,"jar"));
+ let parts:Vec<_>=coordinate.split(':').collect();
+ if parts.len()<3{return name.to_owned()}
+ format!("{}:{}:{}@{}",parts[0],parts[1],parts.get(3).unwrap_or(&""),extension)
+}
 fn merged_libraries(base:&Value,child:&Value)->Vec<Value>{
  let mut out:Vec<Value>=vec![];let mut positions:HashMap<String,usize>=HashMap::new();
  for lib in base.as_array().into_iter().flatten().chain(child.as_array().into_iter().flatten()){
@@ -98,6 +104,23 @@ fn archive_parent(root:&Path,rel:&Path)->R<PathBuf>{
  }
  Ok(dir)
 }
+// Compare the exact uncompressed bytes before deciding to rewrite an existing
+// native library. Size alone is not sufficient to trust a cached file.
+fn entry_matches(source:&mut impl Read,path:&Path,size:u64)->R<bool>{
+ let mut existing=fs::File::open(path)?;
+ let mut expected=[0u8;65536];let mut actual=[0u8;65536];let mut remaining=size;
+ while remaining>0{
+  let n=remaining.min(expected.len() as u64) as usize;
+  source.read_exact(&mut expected[..n])?;
+  match existing.read_exact(&mut actual[..n]){
+   Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::UnexpectedEof=>return Ok(false),Err(e)=>return Err(e.into())
+  }
+  if expected[..n]!=actual[..n]{return Ok(false)}
+  remaining-=n as u64;
+ }
+ // Read to EOF to allow the ZIP reader to check the entry checksum.
+ Ok(source.read(&mut expected[..1])?==0&&existing.read(&mut actual[..1])?==0)
+}
 fn unpack(p:&Path,dst:&Path)->R<()>{
  use std::io::Write;
  let mut z=zip::ZipArchive::new(fs::File::open(p)?)?;
@@ -111,7 +134,20 @@ fn unpack(p:&Path,dst:&Path)->R<()>{
   if !seen.insert(name.to_ascii_lowercase()){return Err("Duplicate archive entry".into())}
   total=total.checked_add(f.size()).ok_or("Archive size overflow")?;if total>ARCHIVE_MAX{return Err("Archive exceeds extraction limit".into())}
   let parent=archive_parent(dst,rel)?;let out=dst.join(rel);
-  if out.exists(){if !plain_meta(&out)?.is_file(){return Err("Invalid existing archive file".into())}}
+  match fs::symlink_metadata(&out){
+   Ok(_)=>{
+    let existing=plain_meta(&out)?;
+    if !existing.is_file(){return Err("Invalid existing archive file".into())}
+    if existing.len()==f.size(){
+     let size=f.size();
+     if entry_matches(&mut f,&out,size)?{continue}
+     // A comparison consumed some of the entry. Reopen it before extraction.
+     drop(f);f=z.by_index(i)?;
+    }
+   },
+   Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+   Err(e)=>return Err(e.into())
+  }
   let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
   let tmp=parent.join(format!(".venbu-unpack-{}-{stamp}.part",std::process::id()));
   let result=(||->R<()>{let mut target=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;let limit=f.size();let n=std::io::copy(&mut (&mut f).take(limit+1),&mut target)?;if n!=limit{return Err("Archive entry size mismatch".into())}target.flush()?;drop(target);replace_verified(&tmp,&out)?;Ok(())})();
@@ -120,6 +156,7 @@ fn unpack(p:&Path,dst:&Path)->R<()>{
 }
 #[cfg(test)]mod extraction_tests{
  use super::*;
+ #[test]fn existing_native_is_reused_and_corruption_repaired(){use std::io::Write;let d=tempfile::tempdir().unwrap();let out=d.path().join("out");fs::create_dir(&out).unwrap();let p=d.path().join("a.zip");let mut z=zip::ZipWriter::new(fs::File::create(&p).unwrap());z.start_file("test.dll",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(b"native").unwrap();z.finish().unwrap();unpack(&p,&out).unwrap();let native=out.join("test.dll");let before=fs::metadata(&native).unwrap().modified().unwrap();unpack(&p,&out).unwrap();assert_eq!(fs::metadata(&native).unwrap().modified().unwrap(),before);fs::write(&native,b"broken").unwrap();unpack(&p,&out).unwrap();assert_eq!(fs::read(&native).unwrap(),b"native");}
  #[test]fn safe_archive(){use std::io::Write;let d=std::env::temp_dir().join(format!("venbu-unpack-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(d.join("out")).unwrap();let p=d.join("a.zip");let mut z=zip::ZipWriter::new(fs::File::create(&p).unwrap());z.start_file("bin/test.dll",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(b"test").unwrap();z.finish().unwrap();unpack(&p,&d.join("out")).unwrap();assert_eq!(fs::read(d.join("out/bin/test.dll")).unwrap(),b"test");fs::remove_dir_all(d).unwrap();}
 }
 fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
@@ -191,11 +228,17 @@ pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
 #[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
 fn write_options(dir:&Path,bytes:&[u8])->R<()>{
  use std::io::Write;
- let dest=dir.join("options.txt");let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let tmp=dir.join(format!(".options-{stamp}.part"));
+ let dest=dir.join("options.txt");
+ match fs::symlink_metadata(&dest){
+  Ok(_)=>{let meta=plain_meta(&dest)?;if !meta.is_file(){return Err("Invalid options file".into())}if meta.len()==bytes.len() as u64&&bytes.len()<=2*1024*1024&&fs::read(&dest)?==bytes{return Ok(())}},
+  Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())
+ }
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let tmp=dir.join(format!(".options-{stamp}.part"));
  let r=(||->R<()>{let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;f.write_all(bytes)?;f.sync_all()?;drop(f);replace_verified(&tmp,&dest)})();
  if r.is_err(){let _=fs::remove_file(tmp);}r
 }
 fn read_options(path:&Path)->R<String>{
+ if !plain_meta(path)?.is_file(){return Err("Invalid options file".into())}
  let mut data=Vec::new();fs::File::open(path)?.take(2*1024*1024+1).read_to_end(&mut data)?;if data.len()>2*1024*1024{return Err("Options file too large".into())}Ok(String::from_utf8(data)?)
 }
 pub fn restore_options(dir:&Path)->R<()>{
@@ -328,7 +371,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  })();let _=fs::remove_dir_all(&stage);result
 }
 #[cfg(test)] mod resolver_tests{use super::*;#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
-pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;progress("Katalog wersji i metadane");let c=client()?;fs::create_dir_all(root)?;fs::create_dir_all(dir)?;let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;fs::write(checksum,&hash)?;cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
+pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;fs::create_dir_all(root)?;fs::create_dir_all(dir)?;let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_hashes(objects)?;let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
  let workers=crate::performance::asset_workers(crate::performance::logical_cpus(),jobs.len());
@@ -347,7 +390,7 @@ std::thread::scope(|scope|->R<()>{
 for (name,obj) in objects {if idx["virtual"]==true||idx["map_to_resources"]==true {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(())};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
- progress("Przygotowanie instancji i ustawień");prepare_mod_sets(dir,mc)?;let java=runtime;if use_fabric {install_core(dir,mc)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|mut x:String|{for(k,v)in &vars{x=x.replace(&format!("${{{k}}}"),v);}x};let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let mut cmd=Command::new(java);cmd.arg("-Dvenbu.metrics=true").arg(format!("-Dvenbu.adaptive={}",profile==0)).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(log_path)?;cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));let mut child=cmd.spawn()?;progress("Sprawdzanie startu procesu gry");for _ in 0..10{std::thread::sleep(std::time::Duration::from_millis(250));if let Some(exit)=child.try_wait()?{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}}Ok(())}
+ progress("Przygotowanie instancji i ustawień");prepare_mod_sets(dir,mc)?;let java=runtime;if use_fabric {install_core(dir,mc)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let mut cmd=Command::new(java);cmd.arg("-Dvenbu.metrics=true").arg(format!("-Dvenbu.adaptive={}",profile==0)).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(log_path)?;cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));let mut child=cmd.spawn()?;progress("Sprawdzanie startu procesu gry");for _ in 0..10{std::thread::sleep(std::time::Duration::from_millis(250));if let Some(exit)=child.try_wait()?{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}}Ok(())}
 
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
@@ -440,7 +483,7 @@ fn install_forge(c:&reqwest::blocking::Client,root:&Path,mc:&str,java:&Path,neo:
  ("https://maven.minecraftforge.net/net/minecraftforge/forge","forge",format!("{mc}-{v}"))};
  let url=format!("{base}/{version}/{artifact}-{version}-installer.jar");let installer=root.join("installers").join(format!("{artifact}-{version}-installer.jar"));let hash=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;download(c,&url,&installer,hash.trim())?;
  let (id,profile)={let mut z=zip::ZipArchive::new(fs::File::open(&installer)?)?;let p:Value=serde_json::from_reader(z.by_name("install_profile.json")?)?;let v:Value=if p.get("versionInfo").is_some(){p["versionInfo"].clone()}else{serde_json::from_reader(z.by_name("version.json")?)?};(s(&v["id"])?.to_owned(),v)};
- if id.contains('/')||id.contains('\\')||id==".."{return Err("Invalid loader id".into())}
+ safe_component(&id)?;
  let target=root.join("versions").join(&id).join(format!("{id}.json"));if target.is_file(){let installed:Value=serde_json::from_slice(&fs::read(&target)?)?;if installed["id"]==profile["id"]{return Ok(installed)}}
  let vanilla=root.join("versions").join(mc);fs::create_dir_all(&vanilla)?;fs::write(vanilla.join(format!("{mc}.json")),serde_json::to_vec(meta)?)?;download(c,s(&meta["downloads"]["client"]["url"])?,&vanilla.join(format!("{mc}.jar")),s(&meta["downloads"]["client"]["sha1"])?)?;
  let profiles=root.join("launcher_profiles.json");if !profiles.exists(){fs::write(profiles,b"{\"profiles\":{}}")?;}
@@ -461,6 +504,20 @@ fn safe_relative(s:&str)->R<&Path>{
  if s.is_empty()||s.split('/').any(|p|safe_component(p).is_err()){return Err("Invalid library path".into())}
  let p=Path::new(s);if p.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid library path".into())}Ok(p)
 }
+// Expand placeholders in one pass. Inserted values must never be treated as
+// more placeholders (e.g. a folder name containing literal ${auth_uuid}).
+fn expand_argument(input:&str,vars:&HashMap<&str,String>)->String{
+ let Some(_)=input.find("${")else{return input.to_owned()};
+ let mut out=String::with_capacity(input.len());let mut rest=input;
+ while let Some(start)=rest.find("${"){
+  out.push_str(&rest[..start]);
+  let field=&rest[start+2..];
+  let Some(end)=field.find('}')else{out.push_str(&rest[start..]);return out};
+  if let Some(value)=vars.get(&field[..end]){out.push_str(value)}else{out.push_str(&rest[start..start+end+3]);}
+  rest=&field[end+1..];
+ }
+ out.push_str(rest);out
+}
 // A legacy loader's complete argument string supersedes the vanilla legacy string.
 fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
  if let Some(old)=loader["minecraftArguments"].as_str(){return legacy_args(old)}
@@ -479,6 +536,16 @@ fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
      let loader = serde_json::json!({"minecraftArguments": r#"--name ""  "" --dir "C:\Game Files" pre" two"post "" "#});
      assert_eq!(merged_game_args(&args, &loader), ["--name", "", "", "--dir", r"C:\Game Files", "pre twopost", ""]);
      assert!(legacy_args("  \t\n").is_empty());
+ }
+ #[test]fn placeholders_are_expanded_once(){
+  let vars=HashMap::from([("game_directory","C:/games/${auth_uuid}".to_owned()),("auth_uuid","123".to_owned())]);
+  assert_eq!(expand_argument("${game_directory} ${auth_uuid} ${unknown}",&vars),"C:/games/${auth_uuid} 123 ${unknown}");
+  assert_eq!(expand_argument("unclosed ${abc",&vars),"unclosed ${abc");
+ }
+ #[test]fn distinct_library_extensions_are_preserved(){
+  let a=serde_json::json!([{"name":"a:b:1"},{"name":"a:b:1@zip"}]);
+  let b=serde_json::json!([{"name":"a:b:2@jar"}]);
+  let result=merged_libraries(&a,&b);assert_eq!(result.len(),2);assert_eq!(result[0]["name"],"a:b:2@jar");assert_eq!(result[1]["name"],"a:b:1@zip");
  }
  #[test]fn modern_appends(){let m=serde_json::json!({"arguments":{"game":["--a","1"]}});let l=serde_json::json!({"arguments":{"game":["--b","2"]}});assert_eq!(merged_game_args(&m,&l),vec!["--a","1","--b","2"]);}
 }

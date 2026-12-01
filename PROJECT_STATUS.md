@@ -62,6 +62,13 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 - Weryfikacja aktualizacji nadal obejmuje SHA-256 dokładnie tych bajtów, które zostaną rozpakowane. Duże archiwa korzystają z prywatnego pliku tymczasowego zamiast bufora w RAM; odrzucono dowiązania przy ponownym użyciu pakietu.
 - Dodano testy regresji niezmienionych ustawień i integralności kopii aktualizacji oraz porównanie zestawów z obu mechanizmów odczytu. CI nie zakończyło się jeszcze dla tej zmiany.
 
+## Kolejna optymalizacja — ponowny start i kompatybilność argumentów (CI oczekuje)
+
+- Rozpakowywanie porównuje istniejące biblioteki natywne bajt po bajcie z archiwum i nie przepisuje identycznych plików. Zmodyfikowane pliki są nadal naprawiane. Nie pomijamy weryfikacji SHA-1 pobieranych archiwów.
+- Zapis profilu grafiki pomija identyczną zawartość, sprawdza typ pliku i odrzuca dowiązania; launcher nie zapisuje ponownie poprawnej sumy kontrolnej biblioteki.
+- Argumenty JVM i gry są rozwijane jednokrotnie, bez zastępowania fragmentów już wstawionej wartości. Scalanie bibliotek uwzględnia rozszerzenie artefaktu Maven. Identyfikator profilu Forge/NeoForge podlega istniejącej walidacji komponentów ścieżki.
+- Wygasła sesja jest wykrywana przed rozpoczęciem pobierania. Dodano trzy testy regresji; wynik kompilacji i testów tej zmiany jest jeszcze nieznany. Nie zmierzono przyrostu FPS ani skrócenia startu.
+
 ## Pozostałe zadania
 
 1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
