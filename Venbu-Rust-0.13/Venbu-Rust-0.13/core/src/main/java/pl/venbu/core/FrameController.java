@@ -1,31 +1,86 @@
 package pl.venbu.core;
+
 import java.util.Arrays;
+
+/** Bounded, allocation-free frame sampling. Selection runs only at window boundaries. */
 public final class FrameController {
  private final long[] samples=new long[4096];
+ private final boolean detailedMetrics;
  private int count,cursor,bad,good,level,lastTarget;
  private long last,window,frames,total;
+ private boolean started;
  public double fps,p95,low,low01;
  public boolean ready;
+
+ public FrameController(){this(true);}
+ public FrameController(boolean detailedMetrics){this.detailedMetrics=detailedMetrics;}
+
  public int sample(long now,boolean active,int target){
-  if(!active){if(last!=0||ready)reset();return 0;}
+  if(!active){if(started||ready)reset();return 0;}
   if(lastTarget!=target){reset();lastTarget=target;}
-  if(last==0){last=window=now;return level;}
-  long dt=now-last;last=now;
+  if(!started){start(now);return level;}
+  long dt=now-last;
   if(dt<=0)return level;
+  last=now;
   // Suspend/resume, debugger pauses and long focus stalls are not gameplay samples.
-  if(dt>2_000_000_000L){reset();lastTarget=target;last=window=now;return 0;}
+  if(dt>2_000_000_000L){reset();lastTarget=target;start(now);return 0;}
   frames++;total+=dt;
-  samples[cursor]=dt;cursor=(cursor+1)%samples.length;count=Math.min(count+1,samples.length);
+  samples[cursor]=dt;cursor=(cursor+1)&(samples.length-1);
+  if(count<samples.length)count++;
   if(now-window<3_000_000_000L)return level;
-  // The window is discarded below; sorting its buffer in place avoids copying.
-  Arrays.sort(samples,0,count);
-  fps=1e9*frames/total;p95=samples[(int)((count-1)*.95)]/1e6;
-  low=tailFps(.01);low01=tailFps(.001);ready=true;
+
+  int percentile=(int)((count-1)*.95);
+  select(samples,count,percentile);
+  fps=1e9*frames/total;
+  p95=samples[percentile]/1e6;
+  if(detailedMetrics){
+   // Everything above the selected rank is already >= p95. Only sort this tail.
+   Arrays.sort(samples,percentile,count);
+   low=tailFps(.01);low01=tailFps(.001);
+  }
+  ready=true;
   double budget=1000.0/Math.max(10,target);
-  if(p95>budget*1.25 && fps<target*.95){bad++;good=0;}else if(fps>=target*.96 && p95<=budget*1.10){good++;bad=0;}else{bad=good=0;}
-  if(bad>=2){level=Math.min(2,level+1);bad=0;}if(good>=5){level=Math.max(0,level-1);good=0;}
-  count=cursor=0;frames=total=0;window=now;return level;
+  if(p95>budget*1.25&&fps<target*.95){bad++;good=0;}
+  else if(fps>=target*.96&&p95<=budget*1.10){good++;bad=0;}
+  else{bad=good=0;}
+  if(bad>=2){level=Math.min(2,level+1);bad=0;}
+  if(good>=5){level=Math.max(0,level-1);good=0;}
+  count=cursor=0;frames=total=0;window=now;
+  return level;
  }
- private double tailFps(double fraction){int n=Math.max(1,(int)Math.ceil(count*fraction));double sum=0;for(int i=count-n;i<count;i++)sum+=samples[i];return 1e9*n/sum;}
- public void reset(){last=window=frames=total=0;count=cursor=bad=good=level=lastTarget=0;ready=false;fps=p95=low=low01=0;}
+
+ private void start(long now){started=true;last=window=now;}
+
+ // Three-way partition handles identical frame times efficiently.
+ // The iteration cap prevents pathological distributions from causing quadratic work.
+ private static void select(long[] a,int length,int k){
+  int lo=0,hi=length-1,remaining=24;
+  while(lo<hi){
+   if(remaining--==0){Arrays.sort(a,lo,hi+1);return;}
+   long pivot=a[lo+((hi-lo)>>>1)];
+   int lt=lo,i=lo,gt=hi;
+   while(i<=gt){
+    long v=a[i];
+    if(v<pivot){a[i++]=a[lt];a[lt++]=v;}
+    else if(v>pivot){a[i]=a[gt];a[gt--]=v;}
+    else i++;
+   }
+   if(k<lt)hi=lt-1;
+   else if(k>gt)lo=gt+1;
+   else return;
+  }
+ }
+
+ private double tailFps(double fraction){
+  int n=Math.max(1,(int)Math.ceil(count*fraction));
+  long sum=0;
+  for(int i=count-n;i<count;i++)sum+=samples[i];
+  return 1e9*n/sum;
+ }
+
+ public void reset(){
+  started=false;last=window=frames=total=0;
+  count=cursor=bad=good=level=lastTarget=0;
+  ready=false;fps=p95=low=low01=0;
+ }
 }

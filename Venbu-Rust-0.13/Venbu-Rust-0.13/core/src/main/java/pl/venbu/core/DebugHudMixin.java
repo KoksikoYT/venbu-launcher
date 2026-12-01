@@ -14,16 +14,23 @@ public abstract class DebugHudMixin {
  @Unique private List<String> venbu$cached;
  @Unique private Object venbu$world;
  @Unique private long venbu$time;
+ @Unique private boolean venbu$cacheHit;
  @Unique private final boolean venbu$enabled=Boolean.getBoolean("venbu.adaptive")&&Boolean.getBoolean("venbu.experimentalHudCache");
  @Inject(method="getRightText",at=@At("HEAD"),cancellable=true,require=0)
  private void venbu$read(CallbackInfoReturnable<List<String>> cir){
+  venbu$cacheHit=false;
+  if(!venbu$enabled)return;
   MinecraftClient mc=MinecraftClient.getInstance();
-  if(!venbu$enabled||!mc.isInSingleplayer()||mc.world==null||mc.currentScreen!=null){venbu$cached=null;venbu$world=null;return;}
-  if(venbu$world==mc.world&&venbu$cached!=null&&AdaptivePolicy.hudCacheFresh(System.nanoTime(),venbu$time))cir.setReturnValue(new ArrayList<>(venbu$cached));
+  if(!mc.isInSingleplayer()||mc.world==null||mc.currentScreen!=null){venbu$cached=null;venbu$world=null;return;}
+  if(venbu$world==mc.world&&venbu$cached!=null&&AdaptivePolicy.hudCacheFresh(System.nanoTime(),venbu$time)){
+   venbu$cacheHit=true;
+   cir.setReturnValue(new ArrayList<>(venbu$cached));
+  }
  }
  @Inject(method="getRightText",at=@At("RETURN"),require=0)
  private void venbu$write(CallbackInfoReturnable<List<String>> cir){
+  if(!venbu$enabled||venbu$cacheHit)return;
   MinecraftClient mc=MinecraftClient.getInstance();
-  if(venbu$enabled&&mc.isInSingleplayer()&&mc.world!=null&&mc.currentScreen==null&&cir.getReturnValue()!=null){venbu$world=mc.world;venbu$time=System.nanoTime();venbu$cached=new ArrayList<>(cir.getReturnValue());}
+  if(mc.isInSingleplayer()&&mc.world!=null&&mc.currentScreen==null&&cir.getReturnValue()!=null){venbu$world=mc.world;venbu$time=System.nanoTime();venbu$cached=new ArrayList<>(cir.getReturnValue());}
  }
 }

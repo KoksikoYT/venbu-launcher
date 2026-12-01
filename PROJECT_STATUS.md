@@ -1,4 +1,4 @@
-# Venbu Launcher 1.0.5 — stan projektu
+# Venbu Launcher 1.0.6 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -95,3 +95,9 @@ Najnowszy zakończony przebieg zbiorczy dla commita `4a002fc`: 8/8 zadań, 60/60
 ## Utrzymanie raportu
 
 Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zadaniu aktualizujemy ten plik w ramach tej samej zmiany. Zapisujemy datę, wynik i zakres wykonanej weryfikacji oraz przenosimy rozwiązane problemy z listy otwartych.
+
+## 1.0.6 / Core 0.3.1 — candidate
+- Bounded three-way selection for p95; only the slow tail is sorted for detailed metrics. Added deterministic tests for identical, random and ring-overflow frame durations.
+- Manual option changes remain authoritative until the relevant adaptive level recovers; rejected option writes are not retried until recovery. Experimental F3 cache hits do not extend expiry. GC monitoring is allocated only when metrics are enabled.
+- The 1.21.4 installed managed filename intentionally remains venbu-core-0.3.0.jar to preserve ownership receipts; its embedded mod metadata and build artifact are 0.3.1. The other targets retain their version-specific managed names.
+- CI and real game measurements still need verification for this candidate; no measured FPS gain claimed.
