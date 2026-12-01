@@ -2,6 +2,8 @@ use std::{fs,io::{Read,Seek,SeekFrom},path::Path};
 fn classify(log:&str)->Vec<&'static str>{
  let l=log.to_ascii_lowercase();let mut findings=Vec::new();
  for (patterns,msg) in [
+  (&["venbu_safe_retry"][..],"Poprzedni start nie powiódł się; wykonano próbę z wyłączonymi aktywnymi modułami Core."),
+  (&["venbu.core","pl.venbu.core"][..],"Log zawiera odniesienie do Venbu Core; sprawdź komunikaty Mixin i tryb awaryjny."),
   (&["outofmemoryerror","could not reserve enough space"][..],"Problem z pamięcią JVM; sprawdź plan RAM."),
   (&["unsupportedclassversionerror"][..],"Niezgodna wersja Javy lub moda."),
   (&["mixinapplyerror","invalidmixinexception","mixin transformation"][..],"Możliwy konflikt Mixin; sprawdź zgodność modów."),

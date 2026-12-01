@@ -243,11 +243,11 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
     let mut enabled=self.cfg.core.modules&bit!=0;
     if ui.checkbox(&mut enabled,label).changed(){if enabled{self.cfg.core.modules|=bit;}else{self.cfg.core.modules&=!bit;}}
    }
-   ui.checkbox(&mut self.cfg.core.smart_chunks,"Smart Chunks — eksperymentalny budżet przesyłania (singleplayer)");
+   ui.checkbox(&mut self.cfg.core.smart_chunks,"Smart Chunks 2.0 — adaptacyjny budżet uploadu (singleplayer)");
    ui.checkbox(&mut self.cfg.core.learn_modules,"Zapamiętuj kolejność skutecznych modułów");
    ui.checkbox(&mut self.cfg.core.recover_start,"Jedna automatyczna próba awaryjna po błędzie startu");
    ui.checkbox(&mut self.cfg.core.metrics,"Metryki wydajności");
-   ui.add_enabled(self.cfg.core.metrics,egui::Checkbox::new(&mut self.cfg.core.profile_render,"Eksperymentalny pomiar czasu render()"));
+   ui.add_enabled(self.cfg.core.metrics,egui::Checkbox::new(&mut self.cfg.core.profile_render,"Profilowanie wątku renderowania (CPU i czas całkowity)"));
   });
   ui.label("Moduły adaptacyjne działają w profilu Najwięcej FPS. Smart Chunks jest domyślnie wyłączony i nie działa przy Sodium/Embeddium. Pamięć modułów wymaga metryk. Zmiany obowiązują od następnego uruchomienia gry.");
  });

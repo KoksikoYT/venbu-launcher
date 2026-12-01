@@ -15,6 +15,8 @@ public class ChunkBudgetTest{
   for(int i=0;i<2;i++)ChunkUploadBudget.served();
   Thread.sleep(5);if(ChunkUploadBudget.permits())throw new AssertionError("world scope");
   ChunkUploadBudget.disarm();if(!ChunkUploadBudget.permits())throw new AssertionError("scope exit");
+  var stats=ChunkUploadBudget.takeStats();if(stats.jobs()<104||stats.deferrals()<2||stats.nanos()<=0)throw new AssertionError("telemetry");
+  ChunkUploadBudget.reset();if(ChunkUploadBudget.takeStats().jobs()!=0)throw new AssertionError("reset");
   System.out.println("Chunk budget PASS");
  }
 }

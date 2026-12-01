@@ -1,4 +1,4 @@
-# Venbu Launcher 1.9.1 — stan projektu
+# Venbu Launcher 2.0.0 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -122,3 +122,8 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## CI optimization (develop/next; launcher stays 1.9.1)
 - 1.9.1 base run 46639971397: all eight jobs successful in 5m53s.
 - Added pinned Rust dependency/build cache, enabled Gradle cache writes on the persistent development branch, removed duplicate cargo check, and added manually selectable quick mode. All release validation retained in full mode. Cache benefits need a second run on the same branch.
+
+## 2.0.0 / Core 1.0.0 — development candidate
+- Adaptive measured FIFO upload budget and pressure telemetry, sampled render-thread CPU/wall timing, invalidation of confounded module trials.
+- Parallel checksummed library preparation (up to six workers), serial native extraction/classpath order retained, existing hashes still verified. Extended benchmark exports, heap trend warning and early-retry diagnostics.
+- CI remains on develop/next; full builds queue instead of canceling active builds. New culling renderer, distance-based chunk rebuild scheduler, gameplay task scheduling, reliable GPU utilization and persisted crash-safe configurations remain deferred. No release published.

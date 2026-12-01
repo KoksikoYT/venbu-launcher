@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: venbu-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -59,7 +59,7 @@ jobs:
         run: |
           gradle -p core clean build --build-cache --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-0.9.1.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.0.0.jar)) { throw 'Required Core JAR missing' }
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -126,7 +126,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-0.9.1.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.0.0.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'quick') }}
@@ -172,7 +172,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-0.9.1.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.0.0.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -181,7 +181,7 @@ jobs:
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin')) {
+            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','RenderProfiler')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }

@@ -23,6 +23,7 @@ public final class ModulePolicy {
   int lost=chosen&~actual;
   rejected|=lost;chosen&=actual;learned&=~lost;
   if((trial&chosen)==0){trial=0;age=0;}
+  else if(lost!=0){chosen&=~trial;trial=0;age=0;return chosen;}
   if(!Double.isFinite(fps)||!Double.isFinite(p95)||fps<=0||p95<=0)return chosen;
   if(trial!=0){
    if(++age<2)return chosen;
