@@ -6,4 +6,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Core compilation failed; this version needs a 
 $root=Split-Path $PSScriptRoot -Parent
 $dest=Join-Path $root 'target/release/core-versions'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'build/libs/venbu-core-0.8.0.jar') (Join-Path $dest "venbu-core-$Minecraft.jar") -Force
+Copy-Item (Join-Path $PSScriptRoot 'build/libs/venbu-core-0.9.0.jar') (Join-Path $dest "venbu-core-$Minecraft.jar") -Force

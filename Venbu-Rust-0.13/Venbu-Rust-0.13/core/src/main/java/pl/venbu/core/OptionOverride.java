@@ -7,6 +7,7 @@ import java.util.Objects;
 public final class OptionOverride<T>{
  private boolean engaged,blocked;
  private T original,applied;
+ public boolean engaged(){return engaged;}
 
  public void apply(SimpleOption<T> option,boolean enable,T value){
   T current=option.getValue();

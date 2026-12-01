@@ -1,4 +1,4 @@
-# Venbu Launcher 1.2.0 — stan projektu
+# Venbu Launcher 1.9.0 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -106,3 +106,10 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Adaptive feedback trials with rollback and cooldown; conservative Sodium/Embeddium chunk-mode handling.
 - Fresh per-window metrics, reusable GC counters, and previous-session FPS/p95 plots in Performance Center.
 - Test coverage for guard transitions and frame-window metadata. Full renderer culling, chunk scheduler replacement, input pipeline changes and reliable CPU/GPU bottleneck detection are deferred until actual runtime profiling. No FPS improvement has been measured. Historical 1.0.6 notes above are retained.
+
+## 1.9.0 / Core 0.9.0 — combined candidate
+- Independent module trial, acceptance and rejection state, conservative alternative-renderer exclusions, per-module launch settings and safe mode.
+- Bounded asynchronous metric output; stutter/max-frame telemetry, optional render wall-time profiling, weak world reference in experimental F3 cache.
+- Lazy asset download URL construction, deduplication before sorting and skipping legacy asset mapping loop on modern versions. Full SHA1 verification is retained.
+- Performance Center and CSV extended; old settings and numeric logs remain readable. CI tests new module behavior and stutter counters. No automatic changes to third-party mod files.
+- Deferred: replacement chunk rebuild scheduler, new rendering/culling algorithms, changes to client task/input pipeline, cross-session learned hardware profiles and automatic crash rollback. These require deeper runtime integration; existing module safe mode is manual. No claim of measured speedup.

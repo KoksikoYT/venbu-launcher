@@ -7,26 +7,30 @@ public final class FrameController {
  private final long[] samples=new long[4096];
  private final boolean detailedMetrics;
  private int count,cursor,bad,good,level,lastTarget;
- private long last,window,frames,total;
+ private long last,window,frames,total,stutters,maxFrame,stutterThreshold;
  private boolean started;
  public double fps,p95,low,low01;
  public boolean ready;
  public long completedWindows,windowFrames,windowNanos;
  public int retainedSamples;
+ public long windowStutters;
+ public double maxFrameMs;
 
  public FrameController(){this(true);}
  public FrameController(boolean detailedMetrics){this.detailedMetrics=detailedMetrics;}
 
  public int sample(long now,boolean active,int target){
   if(!active){if(started||ready)reset();return 0;}
-  if(lastTarget!=target){reset();lastTarget=target;}
+  if(lastTarget!=target){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);}
   if(!started){start(now);return level;}
   long dt=now-last;
   if(dt<=0)return level;
   last=now;
   // Suspend/resume, debugger pauses and long focus stalls are not gameplay samples.
-  if(dt>2_000_000_000L){reset();lastTarget=target;start(now);return 0;}
+  if(dt>2_000_000_000L){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);start(now);return 0;}
   frames++;total+=dt;
+  if(dt>stutterThreshold)stutters++;
+  if(dt>maxFrame)maxFrame=dt;
   samples[cursor]=dt;cursor=(cursor+1)&(samples.length-1);
   if(count<samples.length)count++;
   if(now-window<3_000_000_000L)return level;
@@ -41,6 +45,7 @@ public final class FrameController {
    low=tailFps(.01);low01=tailFps(.001);
   }
   windowFrames=frames;windowNanos=total;retainedSamples=count;completedWindows++;
+  windowStutters=stutters;maxFrameMs=maxFrame/1e6;
   ready=true;
   double budget=1000.0/Math.max(10,target);
   if(p95>budget*1.25&&fps<target*.95){bad++;good=0;}
@@ -48,7 +53,7 @@ public final class FrameController {
   else{bad=good=0;}
   if(bad>=2){level=Math.min(2,level+1);bad=0;}
   if(good>=5){level=Math.max(0,level-1);good=0;}
-  count=cursor=0;frames=total=0;window=now;
+  count=cursor=0;frames=total=stutters=maxFrame=0;window=now;
   return level;
  }
 
@@ -85,6 +90,7 @@ public final class FrameController {
   started=false;last=window=frames=total=0;
   count=cursor=bad=good=level=lastTarget=0;
   ready=false;fps=p95=low=low01=0;
-  completedWindows=windowFrames=windowNanos=0;retainedSamples=0;
+  completedWindows=windowFrames=windowNanos=windowStutters=0;retainedSamples=0;
+  stutters=maxFrame=stutterThreshold=0;maxFrameMs=0;
  }
 }

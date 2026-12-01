@@ -65,3 +65,17 @@ pub fn hardware_summary()->String{
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn cap_handles_inconsistent_memory_reading(){assert_eq!(plan(8,99,300,None,false).ram,4);assert_eq!(plan(32,5,300,None,false).ram,2);}}
 
 #[cfg(test)]mod collector_plan_tests{use super::*;#[test]fn low_heap_uses_g1(){assert_eq!(plan(8,4,0,None,true).collector,"G1");assert_eq!(plan(32,24,0,None,true).collector,"ZGC");}}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+#[serde(default)]
+pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool}
+impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false}}}
+impl CoreSettings{
+ pub fn flags(self,profile:usize)->[String;4]{
+  [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
+   format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
+   format!("-Dvenbu.modules={}",self.modules&15),
+   format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode)]
+ }
+}
+#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
