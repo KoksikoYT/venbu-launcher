@@ -30,6 +30,17 @@ fn copy_file(src:&Path,dst:&Path)->R<()>{
  if !safe(src)?.is_file(){return Err(invalid("Nie jest zwykłym plikiem"))}
  let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;io::copy(&mut fs::File::open(src)?,&mut output)?;Ok(())
 }
+fn backup_mods(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->R<()>{
+ if depth>40||!safe(src)?.is_dir(){return Err(invalid("Nieprawidłowy folder kopii modów"))}
+ fs::create_dir(dst)?;
+ for entry in fs::read_dir(src)?{
+  let e=entry?;let name=e.file_name();let path=e.path();let m=safe(&path)?;
+  if m.is_dir(){backup_mods(&path,&dst.join(&name),depth+1,files,bytes)?;}
+  else if m.is_file()&&(crate::mod_library::active_name(&name.to_string_lossy())||crate::mod_library::disabled_base(&name.to_string_lossy()).is_some()){
+   snapshot_copy(&path,&dst.join(&name),depth+1,files,bytes)?;
+  }
+ }Ok(())
+}
 pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
  safe(dir)?;fs::create_dir_all(root)?;safe(root)?;
  let dir=dir.canonicalize()?;let root=root.canonicalize()?;
@@ -38,7 +49,7 @@ pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
  let result=(||->R<()>{
   for name in ["options.txt","options.venbu-backup.txt","servers.dat"]{let p=dir.join(name);if p.exists(){copy_file(&p,&dst.join(name))?;}}
   let mods=dir.join("mods");
-  if mods.exists(){safe(&mods)?;fs::create_dir(dst.join("mods"))?;for entry in fs::read_dir(mods)?{let e=entry?;let n=e.file_name();let nstr=n.to_string_lossy();if nstr.ends_with(".jar")||nstr.ends_with(".jar.disabled"){copy_file(&e.path(),&dst.join("mods").join(n))?;}}}
+  if mods.exists(){let mut files=0;let mut bytes=0;backup_mods(&mods,&dst.join("mods"),0,&mut files,&mut bytes)?;}
   Ok(())
  })();if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
 }
@@ -68,3 +79,5 @@ pub fn snapshot(dir:&Path,root:&Path)->R<PathBuf>{
  if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
 }
 #[cfg(test)]mod snapshot_tests{use super::*;#[test]fn saves_and_settings(){let root=std::env::temp_dir().join(format!("venbu-snapshot-test-{}",stamp()));let game=root.join("game");fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(game.join("saves/world/level.dat"),b"world").unwrap();fs::write(game.join("saves/world/session.lock"),b"lock").unwrap();fs::write(game.join("accounts.json"),b"private").unwrap();let p=snapshot(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("saves/world/level.dat")).unwrap(),b"world");assert!(!p.join("accounts.json").exists());assert!(!p.join("saves/world/session.lock").exists());fs::remove_dir_all(root).unwrap();}}
+
+#[cfg(test)]mod polish_tests{use super::*;#[test]fn backup_preserves_nested_and_disabled_mods(){let root=std::env::temp_dir().join(format!("venbu-polish-backup-{}",stamp()));let game=root.join("game");let mods=game.join("mods/1.21.4");fs::create_dir_all(&mods).unwrap();fs::write(mods.join("a.JAR.OFF"),b"mod").unwrap();fs::write(mods.join("readme.txt"),b"note").unwrap();let p=backup(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("mods/1.21.4/a.JAR.OFF")).unwrap(),b"mod");assert!(!p.join("mods/1.21.4/readme.txt").exists());fs::remove_dir_all(root).unwrap();}}
