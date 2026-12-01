@@ -118,3 +118,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Experimental, disabled-by-default singleplayer chunk upload budget; optional mixin, no Sodium/Embeddium overlap. FIFO progress and periodic full drains.
 - Per-module learned priority on matching launch context, revalidated every session. One early-exit automatic safe retry preserving the original failure log.
 - Standalone tests for budget progress, preferred-module feedback and context parsing. Full chunk rebuild scheduler replacement, new culling renderer and game task/input pipeline changes remain deferred. No persistent GPU-specific hardware tuning or recovery of later crashes.
+
+## CI optimization (develop/next; launcher stays 1.9.1)
+- 1.9.1 base run 46639971397: all eight jobs successful in 5m53s.
+- Added pinned Rust dependency/build cache, enabled Gradle cache writes on the persistent development branch, removed duplicate cargo check, and added manually selectable quick mode. All release validation retained in full mode. Cache benefits need a second run on the same branch.

@@ -1,9 +1,18 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0', 'develop/1.0-polish', 'develop/1.0-updater-polish', 'develop/1.0.6-core', 'develop/1.2.0', 'develop/1.9.0', 'develop/1.9.1']
+    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0', 'develop/1.0-polish', 'develop/1.0-updater-polish', 'develop/1.0.6-core', 'develop/1.2.0', 'develop/1.9.0', 'develop/1.9.1', 'develop/next']
   pull_request:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Full: all Core versions, EXE and installer; quick: Java/Rust tests and default Core only'
+        type: choice
+        options:
+          - full
+          - quick
+        default: full
+        required: true
 
 permissions:
   contents: read
@@ -30,6 +39,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12'
+          cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop/next') }}
       - name: Standalone Java unit tests
         run: |
           New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
@@ -47,7 +57,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
         run: |
-          gradle -p core clean build --no-daemon --stacktrace
+          gradle -p core clean build --build-cache --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path core/build/libs/venbu-core-0.9.1.jar)) { throw 'Required Core JAR missing' }
       - name: Set up Rust
@@ -55,13 +65,22 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable
-      - name: Check Rust
-        run: cargo check --all-targets
+      - name: Restore Rust dependency and compilation cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            Venbu-Rust-0.13/Venbu-Rust-0.13 -> target
+          cache-bin: false
+          cache-workspace-crates: false
+          save-if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/next') && (github.event_name != 'workflow_dispatch' || inputs.mode != 'quick') }}
       - name: Rust unit tests
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
       - name: Collect resolved dependency notices
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         run: |
           New-Item -ItemType Directory -Force ci-branding | Out-Null
           $env:VENBU_ICON_EXPORT = Join-Path (Resolve-Path ci-branding).Path 'venbu.ico'
@@ -70,6 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {throw 'Release build failed'}
           if (!(Test-Path -LiteralPath $env:VENBU_ICON_EXPORT -PathType Leaf)) {throw 'Build script did not export the embedded icon'}
       - name: Validate staged Venbu icon
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         run: |
           $bytes=[IO.File]::ReadAllBytes((Resolve-Path ci-branding/venbu.ico).Path)
           if ($bytes.Length -lt 118 -or [BitConverter]::ToUInt16($bytes,0) -ne 0 -or [BitConverter]::ToUInt16($bytes,2) -ne 1 -or [BitConverter]::ToUInt16($bytes,4) -ne 7) {throw 'Invalid seven-resolution ICO'}
@@ -77,19 +97,30 @@ jobs:
           for ($i=0;$i -lt 7;$i++) {$o=6+16*$i;$size=[int]$bytes[$o];if ($size -eq 0) {$size=256};$sizes+=$size;$len=[BitConverter]::ToUInt32($bytes,$o+8);$offset=[BitConverter]::ToUInt32($bytes,$o+12);if ([long]$offset+$len -gt $bytes.Length) {throw 'Invalid ICO image bounds'}}
           if (($sizes -join ',') -ne '16,24,32,48,64,128,256') {throw 'Wrong icon resolutions'}
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         with:
           name: venbu-brand-icon
           path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-branding/venbu.ico
           if-no-files-found: error
       - name: Smoke test compiled executable
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         run: |
           $p=Start-Process -FilePath (Resolve-Path target/release/venbu-launcher.exe) -ArgumentList '--self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) {throw 'Launcher self-test failed'}
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
         with:
           name: venbu-resolved-rust-notices
           path: Venbu-Rust-0.13/Venbu-Rust-0.13/src/resolved_notices.txt
           if-no-files-found: error
+      - name: Summarize cache and CI mode
+        if: always()
+        run: |
+          $mode = '${{ inputs.mode }}'
+          if (!$mode) { $mode = 'full' }
+          "### Venbu CI" >> $env:GITHUB_STEP_SUMMARY
+          "- Mode: $mode" >> $env:GITHUB_STEP_SUMMARY
+          "- Rust exact cache hit: ${{ steps.rust-cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
       - name: Upload Core JAR
         if: always()
         uses: actions/upload-artifact@v4
@@ -98,7 +129,7 @@ jobs:
           path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-0.9.1.jar
           if-no-files-found: warn
       - name: Upload launcher
-        if: success()
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'quick') }}
         uses: actions/upload-artifact@v4
         with:
           name: venbu-launcher-windows-x64
@@ -106,6 +137,7 @@ jobs:
           if-no-files-found: error
 
   core-matrix:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -133,9 +165,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12'
+          cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop/next') }}
       - name: Compile mapped Core
         run: |
-          gradle -p core clean build --no-daemon --stacktrace "-Pmc=${{ matrix.mc }}" "-Pyarn=${{ matrix.yarn }}" "-PjavaMajor=21"
+          gradle -p core clean build --build-cache --no-daemon --stacktrace "-Pmc=${{ matrix.mc }}" "-Pyarn=${{ matrix.yarn }}" "-PjavaMajor=21"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
@@ -160,6 +193,7 @@ jobs:
           path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core/venbu-core-${{ matrix.mc }}.jar
           if-no-files-found: error
   package:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
     runs-on: windows-latest
     needs: [build, core-matrix]
     defaults:
