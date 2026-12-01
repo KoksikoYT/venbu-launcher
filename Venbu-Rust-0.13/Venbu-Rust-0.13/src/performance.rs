@@ -1,8 +1,9 @@
-use std::{fs,path::Path,collections::BTreeMap,io::Read};
+use std::{fs,path::Path,collections::BTreeMap};
 #[derive(Debug,Clone)]
 pub struct Plan {pub ram:u32,pub initial:u32,pub collector:&'static str}
 pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Plan {
  let target=match mods {0..=25=>4,26..=80=>5,81..=160=>6,161..=300=>8,_=>10};
+ let available=available.min(total);
  let reserve=if total>=24{4}else{2};
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
  let ram=manual.unwrap_or(target).clamp(2,cap);
@@ -13,10 +14,28 @@ pub fn memory()->(u32,u32){
  #[link(name="kernel32")] extern "system" {fn GlobalMemoryStatusEx(s:*mut Status)->i32;}
  let mut s=Status{length:size_of::<Status>() as u32,load:0,total:0,available:0,page_total:0,page_available:0,virtual_total:0,virtual_available:0,extended:0};
  if unsafe{GlobalMemoryStatusEx(&mut s)}!=0{return ((s.total>>30) as u32,(s.available>>30) as u32)} }
+ #[cfg(target_os="linux")]
+ if let Ok(raw)=fs::read_to_string("/proc/meminfo"){if let Some(pair)=parse_meminfo(&raw){return pair}}
  (8,4)
 }
-pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|crate::mod_library::active_name(&e.file_name().to_string_lossy())).count()).unwrap_or(0)}
-pub fn audit(dir:&Path)->Vec<String>{let mut ids:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut issues=vec![];let Ok(entries)=fs::read_dir(dir.join("mods"))else{return issues};for e in entries.flatten(){let p=e.path();if p.extension().and_then(|s|s.to_str())!=Some("jar"){continue}let name=e.file_name().to_string_lossy().into_owned();let result=(||->Result<Option<String>,Box<dyn std::error::Error>>{let mut z=zip::ZipArchive::new(fs::File::open(p)?)?;let Ok(f)=z.by_name("fabric.mod.json")else{return Ok(None)};let mut b=String::new();f.take(1024*1024).read_to_string(&mut b)?;let v:serde_json::Value=serde_json::from_str(&b)?;Ok(v["id"].as_str().map(str::to_owned))})();match result{Ok(Some(id))=>ids.entry(id).or_default().push(name),Ok(None)=>issues.push(format!("Brak identyfikatora Fabric: {name}")),Err(e)=>issues.push(format!("Nie można odczytać {name}: {e}"))}}for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues}
+#[cfg(any(target_os="linux",test))]
+fn parse_meminfo(raw:&str)->Option<(u32,u32)>{
+ let mut total=None;let mut available=None;
+ for line in raw.lines(){let Some((key,value))=line.split_once(':')else{continue};let mut fields=value.split_whitespace();let Some(n)=fields.next().and_then(|v|v.parse::<u64>().ok())else{continue};if fields.next()!=Some("kB"){continue}match key{"MemTotal"=>total=Some(n),"MemAvailable"=>available=Some(n),_=>{}}}
+ let t=total?;let a=available?.min(t);if t==0{return None}
+ Some(((t/1_048_576).min(u32::MAX as u64) as u32,(a/1_048_576).min(u32::MAX as u64) as u32))
+}
+#[cfg(test)]mod memory_read_tests{use super::*;#[test]fn parse_linux_memory(){assert_eq!(parse_meminfo("MemTotal: 33554432 kB\nMemAvailable: 18874368 kB\n"),Some((32,18)));assert_eq!(parse_meminfo("MemTotal: 8388608 kB\nMemAvailable: 10000000 kB"),Some((8,8)));assert!(parse_meminfo("MemTotal: 8 kB").is_none());}}
+pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|crate::mod_library::active_name(&e.file_name().to_string_lossy())&&crate::mod_library::plain(&e.path()).is_ok_and(|m|m.is_file())).count()).unwrap_or(0)}
+pub fn audit(dir:&Path)->Vec<String>{
+ let rows=match crate::mod_library::scan(dir){Ok(rows)=>rows,Err(e)=>return vec![format!("Nie można odczytać folderu mods: {e}")]};
+ let mut ids:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut issues=vec![];
+ for m in rows.into_iter().filter(|m|m.enabled){
+  if let Some(e)=m.error{issues.push(format!("{}: {e}",m.name));}
+  for id in m.ids{ids.entry(id).or_default().push(m.name.clone());}
+ }
+ for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues
+}
 #[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,8);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
 
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
@@ -42,3 +61,5 @@ pub fn hardware_summary()->String{
  cpu
 }
 #[cfg(test)]mod jvm_tests{use super::*;#[test]fn version_and_heap(){assert_eq!(jvm_flags(8,true,8),vec!["-XX:+UseG1GC"]);assert_eq!(jvm_flags(21,true,3),vec!["-XX:+UseG1GC"]);assert_eq!(jvm_flags(21,true,8),vec!["-XX:+UseZGC","-XX:+ZGenerational"]);assert_eq!(jvm_flags(25,true,8),vec!["-XX:+UseZGC"]);assert!(jvm_flags(7,false,2).is_empty());}}
+
+#[cfg(test)]mod polish_tests{use super::*;#[test]fn cap_handles_inconsistent_memory_reading(){assert_eq!(plan(8,99,300,None,false).ram,4);assert_eq!(plan(32,5,300,None,false).ram,2);}}

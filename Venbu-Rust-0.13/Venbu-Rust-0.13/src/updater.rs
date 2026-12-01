@@ -1,5 +1,5 @@
 //! Stable release checks and verified, non-executing downloads.
-use std::{fs,io::{Read,Write},path::{Path,PathBuf},time::Duration};
+use std::{fs,io::{Read,Seek,Write},path::{Path,PathBuf},time::Duration};
 use sha2::{Digest,Sha256};
 use serde_json::Value;
 type R<T>=Result<T,Box<dyn std::error::Error>>;
@@ -7,7 +7,7 @@ const API:&str="https://api.github.com/repos/MrVengance/venbu-launcher/releases/
 const DOWNLOAD_ROOT:&str="https://github.com/MrVengance/venbu-launcher/releases/download/";
 const ASSET:&str="venbu-windows-x64.zip";
 const LIMIT:u64=128*1024*1024;
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Update{pub tag:String,url:String,digest:String,size:u64}
 fn version(raw:&str)->Option<(u32,u32,u32)>{
  let s=raw.strip_prefix('v').unwrap_or(raw);
@@ -49,17 +49,17 @@ fn verify_copy(input:&mut impl Read,output:&mut impl Write,size:u64,digest:&str)
 pub fn download(update:&Update,dir:&Path)->R<PathBuf>{
  fs::create_dir_all(dir)?;
  let dest=dir.join(format!("venbu-{}-windows-x64.zip",update.tag));
- if dest.exists(){verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest)?;return Ok(dest)}
- let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
- let tmp=dir.join(format!(".venbu-update-{}-{stamp}.part",std::process::id()));
- let result=(||->R<()>{
-  let mut response=client()?.get(&update.url).send()?.error_for_status()?;
-  let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-  verify_copy(&mut response,&mut file,update.size,&update.digest)?;file.sync_all()?;drop(file);
-  if dest.exists(){return Err("Pakiet docelowy już istnieje".into())}
-  fs::rename(&tmp,&dest)?;Ok(())
- })();
- if result.is_err(){let _=fs::remove_file(&tmp);}result?;Ok(dest)
+ match fs::symlink_metadata(&dest){Ok(_)=>{if !plain_meta(&dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}if verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest).is_ok(){return Ok(dest)}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ let mut response=client()?.get(&update.url).send()?.error_for_status()?;
+ publish_download(update,dir,&dest,&mut response)?;
+ Ok(dest)
+}
+fn publish_download(update:&Update,dir:&Path,dest:&Path,input:&mut impl Read)->R<()>{
+ let mut file=tempfile::Builder::new().prefix(".venbu-update-").suffix(".part").tempfile_in(dir)?;
+ verify_copy(input,&mut file,update.size,&update.digest)?;file.as_file().sync_all()?;
+ match fs::symlink_metadata(dest){Ok(_)=>{if !plain_meta(dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ // Replace a damaged cache entry only after the new bytes pass verification.
+ file.persist(dest)?;Ok(())
 }
 #[cfg(test)]
 mod tests{
@@ -68,6 +68,12 @@ mod tests{
  #[test]fn numeric_versions(){assert!(version("v0.10.0")>version("0.9.9"));assert!(version("v0.19.0-beta").is_none());assert!(version("v../0.1").is_none());assert!(version("00.1.0").is_none());}
  #[test]fn stable_release(){assert!(parse_release(&release(),"0.18.0").unwrap().is_some());assert!(parse_release(&release(),"0.19.0").unwrap().is_none());}
  #[test]fn refuses_untrusted_asset(){let mut v=release();v["assets"][0]["browser_download_url"]=serde_json::json!("https://example.com/a.zip");assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["assets"][0]["digest"]=Value::Null;assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["prerelease"]=true.into();assert!(parse_release(&v,"0.18.0").is_err());}
+ #[test]fn verified_retry_preserves_old_cache_on_failure(){
+ let d=tempfile::tempdir().unwrap();let dest=d.path().join("cached.zip");fs::write(&dest,b"damaged").unwrap();let data=b"correct";
+ let update=Update{tag:"v1.0.6".into(),url:String::new(),digest:format!("{:x}",Sha256::digest(data)),size:data.len() as u64};
+ assert!(publish_download(&update,d.path(),&dest,&mut &b"bad"[..]).is_err());assert_eq!(fs::read(&dest).unwrap(),b"damaged");
+ publish_download(&update,d.path(),&dest,&mut &data[..]).unwrap();assert_eq!(fs::read(&dest).unwrap(),data);
+ }
  #[test]fn verifies_bytes(){let data=b"venbu";let hash=format!("{:x}",Sha256::digest(data));let mut out=Vec::new();assert!(verify_copy(&mut &data[..],&mut out,5,&hash).is_ok());assert_eq!(out,data);assert!(verify_copy(&mut &data[..],&mut std::io::sink(),4,&hash).is_err());assert!(verify_copy(&mut &data[..],&mut std::io::sink(),5,&"0".repeat(64)).is_err());}
 }
 
@@ -102,16 +108,23 @@ fn extract_package(input:impl Read+std::io::Seek,stage:&Path)->R<()>{
  if mz!=*b"MZ"{return Err("Nieprawidłowy plik EXE".into())}
  Ok(())
 }
+// Keep a private, verified snapshot; large archives spill to a temporary file
+// rather than allocating up to LIMIT bytes of RAM.
+fn verified_archive(update:&Update,path:&Path)->R<tempfile::SpooledTempFile>{
+ if !plain_meta(path)?.is_file(){return Err("Nieprawidłowy pakiet aktualizacji".into())}
+ let mut snapshot=tempfile::spooled_tempfile(8*1024*1024);
+ verify_copy(&mut fs::File::open(path)?,&mut snapshot,update.size,&update.digest)?;
+ snapshot.rewind()?;Ok(snapshot)
+}
 pub fn install_side_by_side(update:&Update,downloads:&Path,root:&Path)->R<PathBuf>{
  let archive=download(update,downloads)?;
- // Verify the exact bytes that will be extracted, without reopening the verified archive.
- let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
+ let snapshot=verified_archive(update,&archive)?;
  fs::create_dir_all(root)?;
  if !plain_meta(root)?.is_dir(){return Err("Nieprawidłowy katalog aktualizacji".into())}
  let dst=root.join(&update.tag);
- if dst.exists(){verify_prepared(std::io::Cursor::new(&bytes),&dst)?;return Ok(dst.join("venbu-launcher.exe"))}
+ if dst.exists(){verify_prepared(snapshot,&dst)?;return Ok(dst.join("venbu-launcher.exe"))}
  let stage=root.join(format!(".stage-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));fs::create_dir(&stage)?;
- let r=(||->R<()>{extract_package(std::io::Cursor::new(bytes),&stage)?;fs::rename(&stage,&dst)?;Ok(())})();
+ let r=(||->R<()>{extract_package(snapshot,&stage)?;fs::rename(&stage,&dst)?;Ok(())})();
  if r.is_err(){let _=fs::remove_dir_all(&stage);}r?;Ok(dst.join("venbu-launcher.exe"))
 }
 #[cfg(test)]mod install_tests{use super::*;#[test]fn allowlist(){assert!(allowed_entry("venbu-launcher.exe"));assert!(allowed_entry("core-versions/venbu-core-1.21.4.jar"));for name in ["../venbu-launcher.exe","core-versions/../evil.exe","core-versions/venbu-core-../../x.jar","anything.dll","C:/venbu-launcher.exe"]{assert!(!allowed_entry(name));}}}
@@ -140,6 +153,12 @@ fn verify_prepared(input:impl Read+std::io::Seek,root:&Path)->R<()>{
   let mut z=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));for(name,data)in entries{z.start_file(*name,zip::write::SimpleFileOptions::default()).unwrap();z.write_all(data).unwrap();}z.finish().unwrap().into_inner()
  }
  fn temp()->PathBuf{let p=std::env::temp_dir().join(format!("venbu-package-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&p).unwrap();p}
+ #[test]fn snapshot_remains_verified_after_source_changes(){
+ let p=temp();let file=p.join("package.zip");let original=archive(&[("venbu-launcher.exe",b"MZfake")]);fs::write(&file,&original).unwrap();
+ let update=Update{tag:"v1.0.6".into(),url:String::new(),digest:format!("{:x}",Sha256::digest(&original)),size:original.len() as u64};
+ let snapshot=verified_archive(&update,&file).unwrap();fs::write(&file,b"tampered").unwrap();
+ assert!(verified_archive(&update,&file).is_err());let stage=p.join("stage");fs::create_dir(&stage).unwrap();extract_package(snapshot,&stage).unwrap();assert_eq!(fs::read(stage.join("venbu-launcher.exe")).unwrap(),b"MZfake");fs::remove_dir_all(p).unwrap();
+ }
  #[test]fn valid_layout_and_tamper(){let p=temp();let b=archive(&[("venbu-launcher.exe",b"MZfake"),("core-versions/venbu-core-1.21.4.jar",b"fake")]);extract_package(std::io::Cursor::new(&b),&p).unwrap();verify_prepared(std::io::Cursor::new(&b),&p).unwrap();fs::write(p.join("venbu-launcher.exe"),b"MZevil").unwrap();assert!(verify_prepared(std::io::Cursor::new(&b),&p).is_err());fs::remove_dir_all(p).unwrap();}
  #[test]fn rejects_unexpected_files(){let p=temp();let b=archive(&[("../escape.dll",b"bad"),("venbu-launcher.exe",b"MZfake")]);assert!(extract_package(std::io::Cursor::new(b),&p).is_err());assert!(fs::read_dir(&p).unwrap().next().is_none());fs::remove_dir_all(p).unwrap();}
  #[test]fn rejects_added_dll(){let p=temp();let b=archive(&[("venbu-launcher.exe",b"MZfake")]);extract_package(std::io::Cursor::new(&b),&p).unwrap();fs::write(p.join("extra.dll"),b"fake").unwrap();assert!(verify_prepared(std::io::Cursor::new(&b),&p).is_err());fs::remove_dir_all(p).unwrap();}
@@ -150,7 +169,7 @@ pub fn reverify_prepared(update:&Update,downloads:&Path,root:&Path)->R<PathBuf>{
  if !plain_meta(root)?.is_dir()||!plain_meta(downloads)?.is_dir(){return Err("Nieprawidłowy katalog aktualizacji".into())}
  let archive=downloads.join(format!("venbu-{}-windows-x64.zip",update.tag));
  if !plain_meta(&archive)?.is_file(){return Err("Brak zweryfikowanego pakietu".into())}
- let mut bytes=Vec::new();verify_copy(&mut fs::File::open(archive)?,&mut bytes,update.size,&update.digest)?;
- let dst=root.join(&update.tag);verify_prepared(std::io::Cursor::new(bytes),&dst)?;
+ let snapshot=verified_archive(update,&archive)?;
+ let dst=root.join(&update.tag);verify_prepared(snapshot,&dst)?;
  Ok(dst.join("venbu-launcher.exe"))
 }
