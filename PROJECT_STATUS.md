@@ -2,7 +2,7 @@
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
-Venbu 1.0.5 jest kandydatem do wydania. Wersję potwierdza manifest Cargo. Ostatni commit zmieniający kod aplikacji to `6ef0fa3`. Lokalną weryfikację wykonano na `a4456c3`, który dodaje do tego kodu wyłącznie poprzednią wersję raportu. [Manifest launchera](Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml) · [Sprawdzony kod](https://github.com/MrVengance/venbu-launcher/tree/6ef0fa3177b09e9b74cdaee3a8b21c6e52df1480)
+Venbu 1.0.5 jest kandydatem do wydania. W tej aktualizacji poprawiono parser starszych argumentów gry, zapis i odzyskiwanie ustawień oraz sygnalizowanie błędów w interfejsie. Wersja pakietu pozostaje zgodna z [manifestem launchera](Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml).
 
 ## Zaimplementowane funkcje
 
@@ -21,24 +21,25 @@ Katalog źródeł to `Venbu-Rust-0.13/Venbu-Rust-0.13`. Najpierw należy ukończ
 
 | Środowisko | Wykonane sprawdzenie | Wynik |
 | --- | --- | --- |
-| Chmura, Linux | Czysta kompilacja Gradle dla domyślnego Core 1.21.4 | JAR zbudowany poprawnie. |
+| Chmura, Linux | Przyrostowy build Gradle offline dla Core 1.21.4 | Build zakończony pomyślnie. Gradle wykorzystał aktualny JAR z pamięci podręcznej projektu. |
 | Chmura, JDK 21 | Samodzielne programy `FrameTest` i `PolicyTest` | Oba przeszły. Są uruchamiane osobno od zadania Gradle `test`. |
-| Chmura, Rust | `cargo test --all-targets` | 47 zaliczonych, 0 błędów, 0 pominiętych. Obejmują m.in. skan podfolderów, kopie wyłączonych modów, import, aktualizacje i odzyskiwanie ustawień. |
+| Chmura, Rust | `cargo test --all-targets` | 50 zaliczonych, 0 błędów, 0 pominiętych. Trzy nowe testy regresji odtworzyły błędy przed poprawką. Obejmują m.in. skan podfolderów, kopie wyłączonych modów, import, aktualizacje i odzyskiwanie ustawień. |
 | Chmura, Linux | `cargo build --locked` i `venbu-launcher --self-test` | Build i autotest przeszły. Sprawdzono osadzony Core i domyślną konfigurację. |
-| GitHub Actions, Windows x64 | Przebieg PR dla kodu `6ef0fa3` | Wszystkie 8 zadań przeszło. CI zbudował EXE, 6 wariantów Core, paczkę przenośną, instalator i niepodpisany MSIX z tożsamością testową. Sprawdził instalację, autotest zainstalowanego launchera i odinstalowanie. [Przebieg CI](https://github.com/MrVengance/venbu-launcher/actions/runs/46608153788) |
+| Chmura, kompilacja krzyżowa Windows x64 | `cargo build --locked --release --target x86_64-pc-windows-gnullvm` | Powstał EXE x64. Potwierdzono obecność całego JAR-a Core w pliku. Kompilator Rust zakończył build lokalny i krzyżowy bez ostrzeżeń. |
+| GitHub Actions, Windows x64 | Wcześniejszy przebieg PR dla kodu `6ef0fa3` | Wszystkie 8 zadań przeszło. CI zbudował EXE, 6 wariantów Core, paczkę przenośną, instalator i niepodpisany MSIX z tożsamością testową. Sprawdził instalację, autotest zainstalowanego launchera i odinstalowanie. [Przebieg CI](https://github.com/MrVengance/venbu-launcher/actions/runs/46608153788) |
 
-## Znane błędy i rozbieżności
+## Usunięte błędy i rozbieżności
 
-- W `legacy_args` odtworzono utratę pustego argumentu w cudzysłowie. Dla `--name "" --demo` parser zwraca dwa elementy i pomija wartość między opcjami. Test `legacy_quoted` obejmuje tekst ze spacją. [Parser i test](Venbu-Rust-0.13/Venbu-Rust-0.13/src/engine.rs)
-- Build Rust zgłasza dwa ostrzeżenia dotyczące nieużywanego importu `BTreeMap` w `mod_library.rs` oraz funkcji `stat` w `ui_shell.rs`.
-- README i instrukcja użytkownika nadal wymieniają instalator 1.0.0, a instrukcja opisuje instalację pakietu FPS tylko w pustym katalogu. Kod 1.0.5 obsługuje scalanie z istniejącymi plikami. [README](README.md) · [Instrukcja użytkownika](docs/USER-GUIDE.md)
+- Parser zachowuje puste wartości, także na końcu listy. Argumenty `--name "" --demo` trafiają do gry jako trzy elementy. Test obejmuje również ścieżkę Windows ze spacją oraz kilka pustych wartości. [Parser i regresja](Venbu-Rust-0.13/Venbu-Rust-0.13/src/engine.rs)
+- Nowe ustawienia zastępują bieżący plik atomowo po zapisaniu danych i przygotowaniu kopii. Tylko poprzedni plik, który daje się odczytać jako konfiguracja launchera, może zastąpić dobrą kopię zapasową. Niepoprawny plik jest zachowywany osobno. Testy sprawdzają zapis po odzyskaniu ustawień oraz zachowanie bieżącej konfiguracji i możliwość ponowienia zapisu po błędzie kopii. [Zapis i testy](Venbu-Rust-0.13/Venbu-Rust-0.13/src/settings.rs)
+- Błąd zapisu pozostaje widoczny do udanej próby. Launcher pozwala ponowić zapis przed restartem do nowej wersji lub automatycznym zamknięciem po starcie gry. Przyciski otwierające foldery pokazują wynik operacji.
+- Usunięto nieużywany import `BTreeMap` i funkcję `stat`. Dokumentacja wskazuje instalator 1.0.5 oraz opisuje dodawanie paczki FPS do istniejącego katalogu modów. [README](README.md) · [Instrukcja użytkownika](docs/USER-GUIDE.md)
 
 ## Pozostałe zadania
 
-1. Naprawić obsługę pustych argumentów, dodać test regresji i uaktualnić instrukcję instalacji.
-2. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
-3. Zmierzyć czasy klatek w kontrolowanych warunkach, zanim zostanie podany wpływ Core na wydajność. [Procedura benchmarku](Venbu-Rust-0.13/Venbu-Rust-0.13/BENCHMARK.md)
-4. Przed publikacją przejść przegląd licencji i prywatności, podpisywanie instalatora oraz walidację MSIX z docelową tożsamością wydawcy. [Lista kontrolna wydania](docs/RELEASE-CHECKLIST.md) · [Wymagania Store](docs/STORE-SUBMISSION.md)
+1. Na rzeczywistych instalacjach Windows 10 i 11 sprawdzić logowanie, wejście do świata, import zestawów, aktualizację i odzyskiwanie danych. Zweryfikować zgodność z grą dla deklarowanych loaderów i wersji Core.
+2. Zmierzyć czasy klatek w kontrolowanych warunkach, zanim zostanie podany wpływ Core na wydajność. [Procedura benchmarku](Venbu-Rust-0.13/Venbu-Rust-0.13/BENCHMARK.md)
+3. Przed publikacją przejść przegląd licencji i prywatności, podpisywanie instalatora oraz walidację MSIX z docelową tożsamością wydawcy. [Lista kontrolna wydania](docs/RELEASE-CHECKLIST.md) · [Wymagania Store](docs/STORE-SUBMISSION.md)
 
 ## Utrzymanie raportu
 

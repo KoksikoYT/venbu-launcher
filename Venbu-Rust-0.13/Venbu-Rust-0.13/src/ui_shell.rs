@@ -22,7 +22,11 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  let summary=if app.status.is_empty(){"Gotowy".to_owned()}else{app.status.lines().next().unwrap_or("").chars().take(78).collect()};
  ui.label(&summary).on_hover_text(&app.status);
  if !app.status.is_empty()&&ui.small_button("Szczegóły").clicked(){app.status_open=true;}
- });});
+ });
+ if let Some(error) = &app.settings_error {
+     ui.colored_label(GOLD, error);
+ }
+ });
  if app.status_open{
   let mut open=app.status_open;
   egui::Window::new("Szczegóły operacji").open(&mut open).default_width(560.).resizable(true).show(ctx,|ui|{
@@ -38,7 +42,6 @@ pub fn hero(ui:&mut egui::Ui,logo:&egui::TextureHandle,mc:&str){
  ui.set_min_width(ui.available_width());ui.horizontal(|ui|{ui.image((logo.id(),egui::vec2(88.,88.)));ui.add_space(8.);ui.vertical(|ui|{ui.label(egui::RichText::new("MINECRAFT").size(26.).strong());ui.label(egui::RichText::new(format!("Java Edition  •  {mc}")).size(14.).color(GOLD));ui.label(egui::RichText::new("Wybierz wersję i zacznij grać.").size(12.).color(MUTED));});});
  });
 }
-pub fn stat(ui:&mut egui::Ui,label:&str,n:usize){panel(ui,|ui|{ui.label(egui::RichText::new(label).size(12.).color(MUTED));ui.label(egui::RichText::new(n.to_string()).size(30.).strong().color(GOLD));});}
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
  std::fs::create_dir_all(path).map_err(|e|e.to_string())?;
  std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e|e.to_string())?;

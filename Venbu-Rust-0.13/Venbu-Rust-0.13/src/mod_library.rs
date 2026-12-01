@@ -1,4 +1,4 @@
-use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,BTreeMap}};
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::BTreeSet};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 #[derive(Debug,Clone)]
 pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub error:Option<String>}

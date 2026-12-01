@@ -36,7 +36,35 @@ fn args(v:&Value)->Vec<String>{let mut out=vec![];if let Some(a)=v.as_array(){fo
 fn maven(name:&str)->R<String>{let (coord,ext)=name.split_once('@').unwrap_or((name,"jar"));let p:Vec<_>=coord.split(':').collect();if p.len()<3||p.len()>4||p.iter().any(|x|x.is_empty()||x.contains('/')||x.contains('\\')||*x=="..")||!ext.bytes().all(|b|b.is_ascii_alphanumeric()){return Err("Invalid Maven coordinate".into())}Ok(format!("{}/{}/{}/{}-{}{}.{}",p[0].replace('.',"/"),p[1],p[2],p[1],p[2],if p.len()==4{format!("-{}",p[3])}else{String::new()},ext))}
 fn library_key(v:&Value)->String{let name=v["name"].as_str().unwrap_or("");let parts:Vec<_>=name.split('@').next().unwrap_or("").split(':').collect();if parts.len()<3{return name.to_owned()}format!("{}:{}:{}",parts[0],parts[1],parts.get(3).unwrap_or(&""))}
 fn merged_libraries(base:&Value,child:&Value)->Vec<Value>{let mut out:Vec<Value>=vec![];for lib in base.as_array().into_iter().flatten().chain(child.as_array().into_iter().flatten()){let key=library_key(lib);if let Some(i)=out.iter().position(|v|library_key(v)==key){out[i]=lib.clone()}else{out.push(lib.clone())}}out}
-fn legacy_args(s:&str)->Vec<String>{let mut out=vec![];let mut buf=String::new();let mut quoted=false;for c in s.chars(){match c{'"'=>quoted=!quoted,c if c.is_whitespace()&&!quoted=>{if !buf.is_empty(){out.push(std::mem::take(&mut buf));}},_=>buf.push(c)}}if !buf.is_empty(){out.push(buf)}out}
+fn legacy_args(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut argument = String::new();
+    let mut quoted = false;
+    let mut started = false;
+
+    for ch in input.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ch if ch.is_whitespace() && !quoted => {
+                if started {
+                    args.push(std::mem::take(&mut argument));
+                    started = false;
+                }
+            }
+            _ => {
+                argument.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        args.push(argument);
+    }
+    args
+}
 const ARCHIVE_MAX:u64=1024*1024*1024;
 fn plain_meta(path:&Path)->R<fs::Metadata>{
  let m=fs::symlink_metadata(path)?;
@@ -427,6 +455,14 @@ fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
  #[test]fn reserved_devices(){for name in ["CON","nul.jar","COM1.txt","LPT9","aux.zip"]{assert!(safe_component(name).is_err());}assert!(safe_component("com10.jar").is_ok());}
  #[test]fn safe_paths(){assert!(safe_relative("org/example/1.0/example-1.0.jar").is_ok());for x in ["../bad.jar","C:/bad.jar","/bad.jar","a\\b.jar","a//b.jar","a/../b.jar","a./b.jar"]{assert!(safe_relative(x).is_err(),"{x}");}}
  #[test]fn loader_legacy_replaces(){let m=serde_json::json!({"minecraftArguments":"--username vanilla"});let l=serde_json::json!({"minecraftArguments":"--username loader","arguments":{"game":["--extra"]}});assert_eq!(merged_game_args(&m,&l),vec!["--username","loader"]);}
+ #[test]
+ fn legacy_empty_arguments_reach_the_game() {
+     let args = serde_json::json!({"minecraftArguments": r#""""#});
+     assert_eq!(merged_game_args(&args, &Value::Null), [""]);
+     let loader = serde_json::json!({"minecraftArguments": r#"--name ""  "" --dir "C:\Game Files" pre" two"post "" "#});
+     assert_eq!(merged_game_args(&args, &loader), ["--name", "", "", "--dir", r"C:\Game Files", "pre twopost", ""]);
+     assert!(legacy_args("  \t\n").is_empty());
+ }
  #[test]fn modern_appends(){let m=serde_json::json!({"arguments":{"game":["--a","1"]}});let l=serde_json::json!({"arguments":{"game":["--b","2"]}});assert_eq!(merged_game_args(&m,&l),vec!["--a","1","--b","2"]);}
 }
 

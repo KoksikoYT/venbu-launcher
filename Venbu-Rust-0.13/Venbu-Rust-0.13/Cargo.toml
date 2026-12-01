@@ -13,6 +13,7 @@ sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 toml = "0.8"
+tempfile = "3"
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(windows)'.build-dependencies]

@@ -1,32 +1,120 @@
-use serde::{Serialize,de::DeserializeOwned};
-use std::{fs,io::{Read,Write},path::Path};
-type R<T>=Result<T,Box<dyn std::error::Error>>;
-const MAX:u64=2*1024*1024;
-fn read<T:DeserializeOwned>(p:&Path)->R<T>{
- let mut data=Vec::new();fs::File::open(p)?.take(MAX+1).read_to_end(&mut data)?;
- if data.len() as u64>MAX{return Err("Settings exceed size limit".into())}
- Ok(serde_json::from_slice(&data)?)
+use serde::{de::DeserializeOwned, Serialize};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Seek, Write};
+use std::path::Path;
+use tempfile::{Builder, NamedTempFile};
+
+const MAX: u64 = 2 * 1024 * 1024;
+
+fn decode<T: DeserializeOwned>(source: impl Read) -> io::Result<T> {
+    let mut data = Vec::new();
+    source.take(MAX + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX {
+        return Err(io::Error::new(ErrorKind::InvalidData, "Settings exceed size limit"));
+    }
+    serde_json::from_slice(&data).map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
 }
-pub fn load<T:DeserializeOwned+Default>(root:&Path)->(T,Option<String>){
- let current=root.join("settings.json");let backup=root.join("settings.previous.json");
- if let Ok(value)=read(&current){return(value,None)}
- if let Ok(value)=read(&backup){return(value,Some("Przywrócono ostatnią poprawną kopię ustawień. Zapisz ustawienia, aby zatwierdzić.".into()))}
- if current.exists()||backup.exists(){return(T::default(),Some("Nie można odczytać ustawień. Użyto wartości domyślnych; poprzednie pliki nie zostały usunięte.".into()))}
- (T::default(),None)
+
+pub fn load<T: DeserializeOwned + Default>(root: &Path) -> (T, Option<String>) {
+    let current_error = match File::open(root.join("settings.json")).and_then(decode) {
+        Ok(value) => return (value, None),
+        Err(error) => error,
+    };
+    match File::open(root.join("settings.previous.json")).and_then(decode) {
+        Ok(value) => (value, Some("Przywrócono ostatnią poprawną kopię ustawień. Zapisz ustawienia, aby zatwierdzić.".into())),
+        Err(error) if error.kind() == ErrorKind::NotFound && current_error.kind() == ErrorKind::NotFound => (T::default(), None),
+        Err(_) => (T::default(), Some("Nie można odczytać ustawień. Użyto wartości domyślnych. Poprzednie pliki pozostają na dysku.".into())),
+    }
 }
-pub fn save<T:Serialize>(root:&Path,value:&T)->R<()>{
- fs::create_dir_all(root)?;
- let data=serde_json::to_vec_pretty(value)?;if data.len() as u64>MAX{return Err("Settings exceed size limit".into())}
- let current=root.join("settings.json");let backup=root.join("settings.previous.json");
- let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
- let tmp=root.join(format!(".settings-{}-{stamp}.tmp",std::process::id()));
- let previous=root.join(format!("settings-recovery-{}-{stamp}.json",std::process::id()));
- let result=(||->R<()>{let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;f.write_all(&data)?;f.sync_all()?;drop(f);
- let has_current=current.exists();
- if has_current{fs::rename(&current,&previous)?;}
- if let Err(e)=fs::rename(&tmp,&current){if has_current{let _=fs::rename(&previous,&current);}return Err(e.into())}
- if has_current&&read::<serde_json::Value>(&previous).is_ok(){
-  if backup.exists(){let old=root.join(format!("settings-older-{stamp}.json"));if fs::rename(&backup,&old).is_ok(){if fs::rename(&previous,&backup).is_ok(){let _=fs::remove_file(old);}else{let _=fs::rename(&old,&backup);}}}else{let _=fs::rename(&previous,&backup);}
- }Ok(())})();if result.is_err(){let _=fs::remove_file(tmp);}result
+
+// Stage the exact old bytes before publishing the replacement. Only a file that
+// the loader can actually deserialize may replace the known-good backup.
+fn preserve_current<T: DeserializeOwned>(root: &Path, mut current: File) -> io::Result<()> {
+    let mut copy = Builder::new().prefix("settings-recovery-").suffix(".json").tempfile_in(root)?;
+    io::copy(&mut current, &mut copy)?;
+    copy.as_file().sync_all()?;
+    copy.rewind()?;
+    match decode::<T>(&mut copy) {
+        Ok(_) => { copy.persist(root.join("settings.previous.json"))?; }
+        Err(error) if error.kind() == ErrorKind::InvalidData => { copy.keep()?; }
+        Err(error) => return Err(error),
+    }
+    Ok(())
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn recover_previous(){let d=std::env::temp_dir().join(format!("venbu-settings-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));save(&d,&vec![1]).unwrap();save(&d,&vec![2]).unwrap();assert_eq!(load::<Vec<i32>>(&d).0,vec![2]);fs::write(d.join("settings.json"),b"broken").unwrap();let(v,n)=load::<Vec<i32>>(&d);assert_eq!(v,vec![1]);assert!(n.is_some());fs::remove_dir_all(d).unwrap();}}
+
+pub fn save<T: Serialize + DeserializeOwned>(root: &Path, value: &T) -> io::Result<()> {
+    let data = serde_json::to_vec_pretty(value)?;
+    if data.len() as u64 > MAX {
+        return Err(io::Error::new(ErrorKind::InvalidData, "Settings exceed size limit"));
+    }
+
+    fs::create_dir_all(root)?;
+    let mut next = NamedTempFile::new_in(root)?;
+    next.write_all(&data)?;
+    next.as_file().sync_all()?;
+
+    let current = root.join("settings.json");
+    match File::open(&current) {
+        Ok(file) => preserve_current::<T>(root, file)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    next.persist(current)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn recover_previous() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        save(root, &vec![1]).unwrap();
+        save(root, &vec![2]).unwrap();
+        assert_eq!(load::<Vec<i32>>(root).0, [2]);
+        fs::write(root.join("settings.json"), b"broken").unwrap();
+        let (values, notice) = load::<Vec<i32>>(root);
+        assert_eq!(values, [1]);
+        assert!(notice.is_some());
+    }
+
+    #[test]
+    fn saving_recovered_config_preserves_the_typed_backup() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        save(root, &vec![1]).unwrap();
+        save(root, &vec![2]).unwrap();
+        fs::write(root.join("settings.json"), b"{}").unwrap();
+        let (recovered, notice) = load::<Vec<i32>>(root);
+        assert_eq!(recovered, [1]);
+        assert!(notice.is_some());
+
+        save(root, &recovered).unwrap();
+        fs::remove_file(root.join("settings.json")).unwrap();
+        assert_eq!(load::<Vec<i32>>(root).0, [1]);
+        assert!(fs::read_dir(root).unwrap().flatten().any(|entry|
+            entry.file_name().to_string_lossy().starts_with("settings-recovery-")
+            && fs::read(entry.path()).unwrap() == b"{}"));
+    }
+
+    #[test]
+    fn backup_failure_leaves_current_settings_intact_and_retry_works() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        save(root, &vec![1]).unwrap();
+        let backup = root.join("settings.previous.json");
+        fs::create_dir(&backup).unwrap();
+        assert!(save(root, &vec![2]).is_err());
+        assert_eq!(load::<Vec<i32>>(root).0, [1]);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+
+        fs::remove_dir(&backup).unwrap();
+        save(root, &vec![2]).unwrap();
+        assert_eq!(load::<Vec<i32>>(root).0, [2]);
+        fs::remove_file(root.join("settings.json")).unwrap();
+        assert_eq!(load::<Vec<i32>>(root).0, [1]);
+    }
+}
