@@ -230,11 +230,49 @@ impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires
 fn valid_client_id(s:&str)->bool{
  s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()})
 }
-fn auth_status(response:reqwest::blocking::Response,stage:&str)->R<reqwest::blocking::Response>{
+// Only fixed descriptions and explicitly validated correlation identifiers leave the auth layer.
+// Never log raw response bodies, request payloads, bearer tokens or user identifiers.
+fn auth_diagnostic(v:&Value)->String{
+ let mut details=Vec::new();
+ for key in ["error","errorCode","code"]{
+  if let Some(code)=v.get(key).and_then(Value::as_str){
+   let known=match code.to_ascii_lowercase().as_str(){
+    "forbidden"=>Some("Forbidden"),"unauthorized"=>Some("Unauthorized"),
+    "invalid_app_registration"|"invalidappregistration"=>Some("Invalid app registration"),
+    "invalid_grant"=>Some("invalid_grant"),"invalid_client"=>Some("invalid_client"),
+    "access_denied"=>Some("access_denied"),"invalid_token"=>Some("invalid_token"),
+    "not_found"=>Some("Not found"),"bad_request"=>Some("Bad request"),_=>None};
+   if let Some(k)=known{if !details.contains(&k.to_owned()){details.push(k.to_owned());}}
+  }
+ }
+ for key in ["errorMessage","message","error_description"]{
+  if let Some(message)=v.get(key).and_then(Value::as_str){
+   let lower=message.to_ascii_lowercase();
+   let description=if lower.contains("invalid app registration"){Some("Invalid app registration (Minecraft Services nie rozpoznaje rejestracji aplikacji)")}
+   else if lower.contains("not on the allow")||lower.contains("not allowlisted")||lower.contains("not whitelisted"){Some("Aplikacja poza allowlistą")}
+   else if lower.contains("invalid identity token"){Some("Invalid identity token")}
+   else if lower.contains("not entitled")||lower.contains("does not own"){Some("Brak uprawnienia do gry")}
+   else{None};
+   if let Some(description)=description{details.push(description.to_owned());break;}
+  }
+ }
+ if let Some(code)=v.get("XErr").and_then(Value::as_u64).filter(|n|*n<=u32::MAX as u64){details.push(format!("Xbox XErr: {code}"));}
+ if details.is_empty(){"Brak rozpoznanego kodu błędu w odpowiedzi.".into()}else{details.join(" · ")}
+}
+fn auth_status(mut response:reqwest::blocking::Response,stage:&str)->R<reqwest::blocking::Response>{
  let code=response.status();
  if !code.is_success(){
-  let help=match code.as_u16(){401=>" Uwierzytelnienie odrzucone; zaloguj się ponownie.",403=>" Brak uprawnienia; sprawdź status aplikacji i ustawienia konta.",404=>" Profil Minecraft Java może nie istnieć.",429=>" Limit zapytań; spróbuj później.",_=>""};
-  return Err(format!("{stage}: HTTP {}.{help}",code.as_u16()).into())
+  let help=match code.as_u16(){401=>"Uwierzytelnienie odrzucone; zaloguj się ponownie.",403=>"Brak uprawnienia.",404=>"Profil Minecraft Java może nie istnieć.",429=>"Limit zapytań; spróbuj później.",_=>"Żądanie nie powiodło się."};
+  let mut details=vec![format!("{stage}: HTTP {}. {help}",code.as_u16())];
+  for key in ["x-request-id","x-correlation-id","request-id","x-ms-request-id"]{
+   if let Some(id)=response.headers().get(key).and_then(|v|v.to_str().ok()).filter(|v|valid_client_id(v)){details.push(format!("{key}: {id}"));}
+  }
+  let mut bytes=Vec::new();
+  if (&mut response).take(16_385).read_to_end(&mut bytes).is_ok()&&bytes.len()<=16_384{
+   if let Ok(v)=serde_json::from_slice::<Value>(&bytes){details.push(auth_diagnostic(&v));}
+   else{details.push("Odpowiedź nie jest JSON.".into());}
+  }else{details.push("Nie udało się odczytać ograniczonej odpowiedzi.".into());}
+  return Err(details.join("\n").into())
  }
  Ok(response)
 }
@@ -257,7 +295,7 @@ pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
  let x:Value=auth_status(c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?,"Xbox Live")?.json()?;
  let t:Value=auth_status(c.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[s(&x["Token"])?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send()?,"Xbox XSTS")?.json()?;
  notify("Weryfikacja Minecraft Services…".into());
- let m:Value=auth_status(c.post("https://api.minecraftservices.com/authentication/login_with_xbox").json(&serde_json::json!({"identityToken":format!("XBL3.0 x={};{}",s(&t["DisplayClaims"]["xui"][0]["uhs"])?,s(&t["Token"])?) })).send()?,"Minecraft Services")?.json()?;
+ let m:Value=auth_status(c.post("https://api.minecraftservices.com/authentication/login_with_xbox").header(reqwest::header::ACCEPT,"application/json").json(&serde_json::json!({"identityToken":format!("XBL3.0 x={};{}",s(&t["DisplayClaims"]["xui"][0]["uhs"])?,s(&t["Token"])?) })).send()?,"Minecraft Services /authentication/login_with_xbox").map_err(|e|format!("{e}\nPubliczny Client ID: {id}"))?.json()?;
  let token=s(&m["access_token"])?.to_owned();
  let lifetime=m["expires_in"].as_u64().filter(|n|*n>60).ok_or("Brak prawidłowej ważności sesji")?.min(86400);
  let expires=std::time::Instant::now()+std::time::Duration::from_secs(lifetime-60);
@@ -645,4 +683,17 @@ fn prepare_mod_sets(dir:&Path,mc:&str)->R<()>{
  let imports=crate::base().join("imports");
  if crate::mod_sets::owned_import(dir,&imports){if let Some(chosen)=crate::mod_sets::auto_choice(dir,mc)?{crate::mod_sets::activate(dir,&chosen,&imports)?;return Ok(())}}
  Err("Znaleziono zestawy modów w podfolderach. Otwórz MODY i wybierz właściwy zestaw przed uruchomieniem gry lub instalacją paczki FPS.".into())
+}
+
+#[cfg(test)]mod auth_diagnostic_tests{
+ use super::*;
+ #[test]fn recognizes_registration_denial_without_leaking_body(){
+  let v=serde_json::json!({"error":"Forbidden","errorMessage":"Invalid app registration, see https://aka.ms/AppRegInfo","access_token":"SECRET_TOKEN","path":"PRIVATE_PATH"});
+  let d=auth_diagnostic(&v);assert!(d.contains("Invalid app registration"));assert!(!d.contains("SECRET_TOKEN"));assert!(!d.contains("PRIVATE_PATH"));
+ }
+ #[test]fn ignores_unknown_messages_and_identifiers(){
+  let v=serde_json::json!({"error":"TOKEN_SECRET","message":"Bearer TOKEN_SECRET","username":"PRIVATE_NAME"});
+  let d=auth_diagnostic(&v);assert!(!d.contains("TOKEN_SECRET"));assert!(!d.contains("PRIVATE_NAME"));assert!(d.contains("Brak rozpoznanego"));
+ }
+ #[test]fn recognizes_xbox_numeric_error(){assert!(auth_diagnostic(&serde_json::json!({"XErr":2148916238u64})).contains("2148916238"));}
 }

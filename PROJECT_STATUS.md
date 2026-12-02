@@ -133,3 +133,6 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Core stays 1.0.0. Existing launch/auth/repair/backup/update operations retained. Headless UI layout regression test at 1000x700. CI and real Windows visual verification pending.
 
 - UI fix: first CI caught 26-point overflow on Performance settings. RAM/graphics, instance controls, charts and update/license panels now share horizontal columns. Minimum-window regression remains unchanged and reports all overflowing pages. No reintroduction of page scrolling.
+
+## 2.1.1 authentication diagnostics
+Mojang Enforcement confirmed allowlist approval; Minecraft Services still returns HTTP 403. Added bounded JSON error classification, validated UUID correlation headers and public app ID to the existing status detail. Raw bodies, access tokens and account identifiers are not logged. No change to account authorization or service restrictions. Cause still requires a real login attempt.
