@@ -26,3 +26,14 @@ pub fn inspect(dir:&Path)->Result<String,String>{
  Ok(if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{findings.join("\n")})
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn known_errors(){assert_eq!(classify("java.lang.OutOfMemoryError: Java heap space").len(),1);assert_eq!(classify("MixinApplyError and UnsupportedClassVersionError").len(),2);}#[test]fn no_raw_data(){assert!(classify("access_token=secret test name").is_empty());}}
+
+pub fn dependency_failure(dir:&Path)->bool{
+ let Ok(mut f)=fs::File::open(dir.join("venbu-game.log"))else{return false};
+ let Ok(meta)=f.metadata()else{return false};
+ if f.seek(SeekFrom::Start(meta.len().saturating_sub(1024*1024))).is_err(){return false}
+ let mut bytes=Vec::new();if f.take(1024*1024).read_to_end(&mut bytes).is_err(){return false}
+ let log=String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+ ["modresolutionexception","incompatible mod set","incompatible mods found","incompatible mods","some of your mods are incompatible"].iter().any(|p|log.contains(p))
+}
+
+#[cfg(test)]mod dependency_failure_tests{use super::*;#[test]fn fabric_error_is_not_a_core_retry(){let dir=tempfile::tempdir().unwrap();fs::write(dir.path().join("venbu-game.log"),"Incompatible mods found!").unwrap();assert!(dependency_failure(dir.path()));fs::write(dir.path().join("venbu-game.log"),"MixinApplyError").unwrap();assert!(!dependency_failure(dir.path()));}}

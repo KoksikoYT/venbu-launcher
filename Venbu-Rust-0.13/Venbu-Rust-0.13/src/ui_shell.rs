@@ -36,10 +36,11 @@ pub fn subnav(ui:&mut egui::Ui,page:&mut usize,names:&[&str]){
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(20,8))).show(ctx,|ui|{ui.horizontal(|ui|{
- let busy=app.work.is_some()||app.rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{"W TOKU"}else{"STATUS"}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
+ let busy=app.work.is_some()||app.rx.is_some();if busy&&!app.game_running{ui.spinner();}ui.label(egui::RichText::new(if app.game_running{"GRA"}else if busy{"W TOKU"}else{"STATUS"}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
  let summary=if app.status.is_empty(){"Gotowy".to_owned()}else{app.status.lines().next().unwrap_or("").chars().take(78).collect()};
  ui.label(&summary).on_hover_text(&app.status);
  if !app.status.is_empty()&&ui.small_button("Szczegóły").clicked(){app.status_open=true;}
+ if app.repair_target.is_some()&&!busy&&ui.small_button("Napraw zależności").clicked(){app.status_open=true;}
  });
  if let Some(error) = &app.settings_error {
      ui.colored_label(GOLD, error);
@@ -49,6 +50,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
   let mut open=app.status_open;
   egui::Window::new("Szczegóły operacji").open(&mut open).default_width(560.).resizable(true).show(ctx,|ui|{
    let short=app.status.chars().take(900).collect::<String>();ui.label(short);if app.status.chars().count()>900{ui.label("Pełny tekst dostępny po skopiowaniu.");}
+   if let Some((dir,mc))=&app.repair_target{ui.add_space(8.);ui.label(format!("Naprawa zależności Fabric · {mc}"));ui.add(egui::Label::new(dir.display().to_string()).truncate());ui.label("Pobiera znane biblioteki z Modrinth, weryfikuje sumy i zachowuje stare JAR-y w kopii. Może wysłać sumy SHA-1 aktywnych modów.");if ui.add_enabled(app.work.is_none()&&app.rx.is_none()&&app.mod_scan.is_none(),egui::Button::new("Napraw zależności").fill(GOLD).min_size(egui::vec2(210.,36.))).clicked(){app.repair_from_status();}}
    if ui.button("Kopiuj tekst").clicked(){ctx.copy_text(app.status.clone());}
   });
   app.status_open=open;

@@ -442,15 +442,96 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  install_projects(dir,mc,loader,&["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"])
 }
 pub fn preflight_dependencies(dir:&Path,mc:&str,auto_install:bool)->R<String>{
- let missing=crate::dependency_preflight::inspect(dir,mc)?;
- if missing.is_empty(){return Ok("Zależności Fabric: brak brakujących znanych bibliotek.".into())}
- let summary=crate::dependency_preflight::summary(&missing);
- if !auto_install{return Err(format!("Brakuje bibliotek Fabric: {summary}.\nMody → Napraw zależności. Nie zmieniono plików.").into())}
- let projects=missing.keys().copied().collect::<Vec<_>>();
- let installation=install_projects(dir,mc,"fabric",&projects)?;
- let remaining=crate::dependency_preflight::inspect(dir,mc)?;
- if !remaining.is_empty(){return Err(format!("{installation}\nNadal brakuje: {}. Sprawdź wyłączone lub niezgodne biblioteki.",crate::dependency_preflight::summary(&remaining)).into())}
- Ok(installation)
+ use crate::dependency_preflight as deps;
+ let missing=deps::inspect(dir,mc)?;
+ let conflicts=deps::version_conflicts(dir,mc)?;
+ if missing.is_empty()&&conflicts.is_empty(){return Ok("Zależności Fabric: brak rozpoznanych braków i konfliktów wersji.".into())}
+ let summary=format!("Brakujące biblioteki: {}. Konflikty wersji: {}.",if missing.is_empty(){"brak".into()}else{deps::summary(&missing)},if conflicts.is_empty(){"brak".into()}else{deps::conflict_summary(&conflicts)});
+ if !auto_install{return Err(format!("{summary}\nMody → Napraw zależności. Nie zmieniono plików.").into())}
+ let mut notes=Vec::new();
+ if !missing.is_empty(){
+  let projects=missing.keys().copied().collect::<Vec<_>>();
+  notes.push(install_projects(dir,mc,"fabric",&projects)?);
+ }
+ // Re-scan after each update: another library can change the requirements.
+ for _ in 0..8{
+  let conflicts=deps::version_conflicts(dir,mc)?;
+  let Some(conflict)=conflicts.first()else{break};
+  notes.push(upgrade_library(dir,mc,conflict.project)?);
+ }
+ let remaining=deps::inspect(dir,mc)?;let conflicts=deps::version_conflicts(dir,mc)?;
+ if !remaining.is_empty()||!conflicts.is_empty(){return Err(format!("{}\nNadal brakuje: {}. Konflikty: {}.",notes.join("\n"),deps::summary(&remaining),deps::conflict_summary(&conflicts)).into())}
+ Ok(notes.join("\n"))
+}
+fn upgrade_library(dir:&Path,mc:&str,project:&str)->R<String>{
+ use crate::{dependency_preflight as deps,mod_library as lib,mod_sets};
+ let c=client()?;
+ let all=lib::scan_all(dir)?;
+ let scope=mod_sets::scoped_rows(dir,&all,mc,"fabric")?;
+ let old=scope.iter().filter(|r|r.enabled&&r.loaders.contains("fabric")&&deps::is_project(r,project)).cloned().collect::<Vec<_>>();
+ if old.is_empty(){return Err(format!("Nie można bezpiecznie zastąpić {project}: dostawca jest zagnieżdżony w innym modzie.").into())}
+ let effective=mod_sets::effective(dir,mc,"fabric")?;
+ let current=effective.iter().filter(|r|r.enabled&&deps::is_project(r,project)).collect::<Vec<_>>();
+ if current.len()!=1{return Err(format!("Nie można jednoznacznie ustalić pliku biblioteki {project}.").into())}
+ let original=current[0];
+ let original_hash=mod_sets::digest(&original.path)?;
+ for row in &old{if row.ids!=original.ids||mod_sets::digest(&row.path)?!=original_hash{return Err(format!("Kilka różnych dostawców {project}; wybierz właściwy ręcznie.").into())}}
+ let remove=old.iter().map(|r|r.path.clone()).collect::<Vec<_>>();
+ let dest_parent=original.path.parent().ok_or("Brak folderu biblioteki")?.to_owned();
+ let stage=tempfile::Builder::new().prefix("venbu-library-stage-").tempdir_in(dir)?;
+ let mut reason=String::from("Brak zgodnej wersji");
+ let mut chosen=None;
+ for v in project_versions(&c,project,mc,"fabric")?.into_iter().take(12){
+  let attempt=(||->R<PathBuf>{
+   let f=v["files"].as_array().and_then(|a|a.iter().find(|f|f["primary"]==true).or_else(||a.first())).ok_or("Brak pliku biblioteki")?;
+   let name=s(&f["filename"])?;let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
+   if !lib::active_name(name)||hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowy plik biblioteki".into())}
+   let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com"){return Err("Nieprawidłowy adres Modrinth".into())}
+   let target=stage.path().join(name);download(&c,url.as_str(),&target,hash)?;
+   let row=lib::describe(&target)?;
+   if row.error.is_some()||!deps::is_project(&row,project)||!row.loaders.contains("fabric"){return Err("Nieprawidłowe metadane pobranej biblioteki".into())}
+   if effective.iter().any(|r|r.enabled&&!remove.contains(&r.path)&&!r.ids.is_disjoint(&row.ids)){return Err("Nowa biblioteka koliduje z innym modem".into())}
+   let candidate_hash=mod_sets::digest(&target)?;
+   for inactive in scope.iter().filter(|r|!r.enabled&&!r.ids.is_disjoint(&row.ids)){
+    if mod_sets::digest(&inactive.path)?==candidate_hash{return Err("Ta wersja biblioteki jest celowo wyłączona".into())}
+   }
+   deps::validate_replacement(dir,mc,project,&remove,&target)?;
+   let dest=dest_parent.join(name);
+   if dest.exists()&&!remove.contains(&dest){return Err("Plik docelowy jest już zajęty".into())}
+   Ok(target)
+  })();
+  match attempt{Ok(path)=>{chosen=Some(path);break},Err(err)=>reason=err.to_string()}
+ }
+ let candidate=chosen.ok_or_else(||format!("Nie znaleziono bezpiecznej aktualizacji {project}: {reason}"))?;
+ // Confirm that all source files are still the ones that were checked.
+ let now=mod_sets::scoped_rows(dir,&lib::scan_all(dir)?,mc,"fabric")?;
+ let now_old=now.iter().filter(|r|r.enabled&&r.loaders.contains("fabric")&&deps::is_project(r,project)).map(|r|r.path.clone()).collect::<Vec<_>>();
+ if now_old!=remove{return Err("Zestaw bibliotek zmienił się podczas aktualizacji".into())}
+ for path in &remove{if mod_sets::digest(path)?!=original_hash{return Err("Biblioteka zmieniła się podczas aktualizacji".into())}}
+ deps::validate_replacement(dir,mc,project,&remove,&candidate)?;
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+ let backup=dir.join(format!("venbu-library-backup-{stamp}"));fs::create_dir(&backup)?;
+ let mut moved=Vec::new();let mut installed=false;
+ let dest=dest_parent.join(candidate.file_name().ok_or("Brak nazwy nowej biblioteki")?);
+ let result=(||->R<()>{
+  for src in &remove{
+   let rel=src.strip_prefix(dir)?;let target=backup.join(rel);
+   fs::create_dir_all(target.parent().ok_or("Brak katalogu kopii")?)?;
+   fs::rename(src,&target)?;moved.push((src.clone(),target));
+  }
+  lib::install_new(stage.path(),&dest_parent,&[candidate.clone()])?;installed=true;
+  let active=mod_sets::effective(dir,mc,"fabric")?;
+  if !active.iter().any(|r|r.enabled&&r.path==dest)||deps::inspect(dir,mc)?.contains_key(project)||deps::version_conflicts(dir,mc)?.iter().any(|c|c.project==project){return Err("Aktualizacja nie rozwiązała konfliktu wersji".into())}
+  Ok(())
+ })();
+ if let Err(err)=result{
+  if installed{let _=fs::remove_file(&dest);}
+  let mut recovered=true;
+  for(src,bak)in moved.into_iter().rev(){if src.exists()||fs::rename(bak,&src).is_err(){recovered=false;}}
+  if recovered{let _=fs::remove_dir_all(&backup);return Err(err)}
+  return Err(format!("{err}; nie wszystkie pliki udało się przywrócić. Kopia: {}",backup.display()).into())
+ }
+ Ok(format!("Zaktualizowano {project} → {}. Kopia poprzednich JAR-ów: {}",dest.file_name().unwrap_or_default().to_string_lossy(),backup.display()))
 }
 fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  use crate::mod_library as lib;
@@ -500,7 +581,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  })();let _=fs::remove_dir_all(&stage);result
 }
 #[cfg(test)] mod resolver_tests{use super::*;#[test]fn dependency_cache_reuses_metadata(){let c=client().unwrap();let mut cache=DependencyCache::default();let v=serde_json::json!({"id":"v1","project_id":"p1"});cache.exact.insert("v1".into(),v.clone());cache.latest.insert("p1".into(),v.clone());assert_eq!(cache.get(&c,Some("v1"),Some("p1"),"1.21.4","fabric").unwrap(),v);assert_eq!(cache.get(&c,None,Some("p1"),"1.21.4","fabric").unwrap(),v);assert!(cache.get(&c,None,None,"1.21.4","fabric").is_err());}#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
-pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;fs::create_dir_all(root)?;fs::create_dir_all(dir)?;let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];let libraries=merged_libraries(&meta["libraries"],&fabric["libraries"]);let verified=prefetch_libraries(&c,&libs,&libraries)?;for lib in &libraries{if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){if artifact["sha1"].as_str().is_none_or(str::is_empty)||!verified.contains(&p){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);if s(&d["sha1"])?.is_empty()||!verified.contains(&p){download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;}unpack(&p,&natives)?;}}
+pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str),mut ready:impl FnMut())->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;fs::create_dir_all(root)?;fs::create_dir_all(dir)?;let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let base_major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);let major=if use_fabric{crate::dependency_preflight::select_java(dir,mc,base_major)?}else{base_major};let java_note=format!("Sprawdzanie Java {major} (wymagania gry i modów)");progress(&java_note);let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];let libraries=merged_libraries(&meta["libraries"],&fabric["libraries"]);let verified=prefetch_libraries(&c,&libs,&libraries)?;for lib in &libraries{if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){if artifact["sha1"].as_str().is_none_or(str::is_empty)||!verified.contains(&p){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);if s(&d["sha1"])?.is_empty()||!verified.contains(&p){download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;}unpack(&p,&natives)?;}}
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_hashes(objects)?;let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
  let workers=crate::performance::asset_workers(crate::performance::logical_cpus(),jobs.len());
@@ -526,8 +607,8 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
  let recovery=use_fabric&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0));
  let mut child=cmd.spawn()?;progress("Oczekiwanie na okno Minecrafta i sprawdzanie stabilności startu");
- if let Some(exit)=early_exit(&mut child)?{
-  if exit.success()||!recovery{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}
+ if let Some(exit)=early_exit(&mut child,&mut progress)?{
+  if exit.success()||!recovery||crate::diagnostics::dependency_failure(dir){return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}
   let mut safe=core;safe.safe_mode=true;
   let mut retry=Command::new(cmd.get_program());hide_game_console(&mut retry);retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
   retry.args(cmd.get_args().skip(core.flags(profile).len()+1));drop(cmd);
@@ -536,15 +617,20 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
   let mut log=fs::File::create(&log_path)?;writeln!(log,"VENBU_SAFE_RETRY early_exit={exit}")?;
   retry.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
   progress("Ponowny start z wyłączonymi optymalizacjami Core (jedna próba)");
-  let mut child=retry.spawn()?;
-  if let Some(exit)=early_exit(&mut child)?{return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). Logi zachowane.").into())}
+  child=retry.spawn()?;drop(retry);
+  if let Some(exit)=early_exit(&mut child,&mut progress)?{return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). Logi zachowane.").into())}
  }
+ ready();progress("Minecraft działa — Venbu monitoruje proces gry");
+ let exit=child.wait()?;
+ if !exit.success(){return Err(format!("Minecraft zakończył się błędem ({exit}). Log gry został zachowany.").into())}
  Ok(())
 }
 fn hide_game_console(cmd:&mut Command){
  #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
  #[cfg(not(windows))]let _=cmd;
 }
+#[cfg(any(windows,test))]
+fn is_game_window_class(name:&str)->bool{name=="GLFW30"}
 #[cfg(windows)]
 fn game_window(pid:u32)->bool{
  use std::ffi::c_void;
@@ -552,19 +638,27 @@ fn game_window(pid:u32)->bool{
   fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,data:isize)->i32;
   fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
   fn IsWindowVisible(window:*mut c_void)->i32;
+  fn GetClassNameW(window:*mut c_void,name:*mut u16,len:i32)->i32;
   fn GetClientRect(window:*mut c_void,rect:*mut Rect)->i32;
  }
  #[repr(C)]struct Rect{left:i32,top:i32,right:i32,bottom:i32}
  struct Probe{pid:u32,found:bool}
  extern "system" fn visit(window:*mut c_void,data:isize)->i32{
   let probe=unsafe{&mut *(data as *mut Probe)};let mut pid=0;let mut rect=Rect{left:0,top:0,right:0,bottom:0};
-  unsafe{GetWindowThreadProcessId(window,&mut pid);if pid==probe.pid&&IsWindowVisible(window)!=0&&GetClientRect(window,&mut rect)!=0&&rect.right-rect.left>=320&&rect.bottom-rect.top>=200{probe.found=true;return 0}}
+  unsafe{
+   GetWindowThreadProcessId(window,&mut pid);
+   if pid==probe.pid&&IsWindowVisible(window)!=0{
+    let mut name=[0u16;128];let n=GetClassNameW(window,name.as_mut_ptr(),name.len() as i32);
+    // Fabric error dialogs are AWT/Swing windows, not the GLFW game window.
+    if n>0&&is_game_window_class(&String::from_utf16_lossy(&name[..n as usize]))&&GetClientRect(window,&mut rect)!=0&&rect.right-rect.left>=320&&rect.bottom-rect.top>=200{probe.found=true;return 0}
+   }
+  }
   1
  }
  let mut probe=Probe{pid,found:false};unsafe{EnumWindows(visit,(&mut probe as *mut Probe) as isize);}probe.found
 }
-fn early_exit(child:&mut std::process::Child)->R<Option<std::process::ExitStatus>>{
- let start=std::time::Instant::now();
+fn early_exit(child:&mut std::process::Child,progress:&mut impl FnMut(&str))->R<Option<std::process::ExitStatus>>{
+ let start=std::time::Instant::now();let mut warned=false;
  #[cfg(windows)]let mut visible=0u32;
  loop{
   if let Some(exit)=child.try_wait()?{return Ok(Some(exit))}
@@ -572,7 +666,7 @@ fn early_exit(child:&mut std::process::Child)->R<Option<std::process::ExitStatus
    // A console window does not qualify: Java is launched with CREATE_NO_WINDOW.
    visible=if game_window(child.id()){visible.saturating_add(1)}else{0};
    if start.elapsed().as_secs()>=20&&visible>=20{return Ok(None)}
-   if start.elapsed().as_secs()>=120{return Err("Proces Minecraft nadal działa, ale nie potwierdzono widocznego okna. Venbu pozostaje otwarty. Sprawdź log przed ponownym uruchomieniem.".into())}
+   if !warned&&start.elapsed().as_secs()>=120{warned=true;progress("Nie potwierdzono okna gry. Zamknij ewentualny komunikat Fabric; Venbu pozostaje otwarty i czeka na zakończenie procesu.")}
   }
   #[cfg(not(windows))]if start.elapsed().as_secs()>=30{return Ok(None)}
   std::thread::sleep(std::time::Duration::from_millis(250));
@@ -760,3 +854,5 @@ fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
  }
  #[test]fn recognizes_xbox_numeric_error(){assert!(auth_diagnostic(&serde_json::json!({"XErr":2148916238u64})).contains("2148916238"));}
 }
+
+#[cfg(test)]mod startup_window_tests{use super::*;#[test]fn fabric_error_dialog_is_not_game_window(){assert!(is_game_window_class("GLFW30"));for name in ["SunAwtFrame","SunAwtDialog","#32770","ConsoleWindowClass",""]{assert!(!is_game_window_class(name));}}}
