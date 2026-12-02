@@ -13,6 +13,10 @@ on:
           - quick
         default: full
         required: true
+      rebuild_core:
+        description: 'Force fresh Core builds instead of using verified JAR cache'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,7 +40,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Fingerprint Core inputs
+        id: core-key
+        run: |
+          $tree = git rev-parse 'HEAD:Venbu-Rust-0.13/Venbu-Rust-0.13/core'
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40,64}$') { throw 'Cannot fingerprint Core source' }
+          $workflow = (Get-FileHash ../../.github/workflows/venbu-ci.yml -Algorithm SHA256).Hash.ToLowerInvariant()
+          $verifier = (Get-FileHash ../../packaging/Verify-Core.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+          "key=venbu-core-v1-${{ runner.os }}-${{ runner.arch }}-1.21.4-1.21.4+build.8-java21-gradle812-$tree-$workflow-$verifier" >> $env:GITHUB_OUTPUT
+      - name: Restore exact verified Core JAR
+        id: core-cache
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/next') && inputs.rebuild_core != true }}
+        uses: actions/cache/restore@v4
+        with:
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core-cache
+          key: ${{ steps.core-key.outputs.key }}
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.core-cache.outputs.cache-hit != 'true'
         with:
           gradle-version: '8.12'
           cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop/next') }}
@@ -56,15 +76,37 @@ jobs:
           java -cp .ci-java-tests ChunkBudgetTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
+        if: steps.core-cache.outputs.cache-hit != 'true'
         run: |
-          gradle -p core clean build --build-cache --no-daemon --stacktrace
+          gradle -p core clean build --build-cache --no-daemon --stacktrace "-Pmc=1.21.4" "-Pyarn=1.21.4+build.8" "-PjavaMajor=21"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.0.0.jar)) { throw 'Required Core JAR missing' }
+      - name: Verify and stage version-specific JAR
+        run: ../../packaging/Verify-Core.ps1 -Minecraft '1.21.4' -CacheHit:('${{ steps.core-cache.outputs.cache-hit }}' -eq 'true')
+      - name: Save verified Core JAR
+        if: ${{ success() && steps.core-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/next') && inputs.rebuild_core != true }}
+        uses: actions/cache/save@v4
+        with:
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core-cache
+          key: ${{ steps.core-key.outputs.key }}
+      - name: Summarize Core cache
+        run: |
+          "- Core 1.21.4 exact JAR cache: ${{ steps.core-cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload default Core for full package
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode != 'quick' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-version-1.21.4
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core/venbu-core-1.21.4.jar
+          if-no-files-found: error
       - name: Set up Rust
         run: |
-          rustup toolchain install stable --profile minimal
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup run stable rustc --version
+          if ($LASTEXITCODE -ne 0) {
+            rustup toolchain install stable --profile minimal
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Resolve Cargo lockfile
         run: |
           if (!(Test-Path Cargo.lock)) {
@@ -160,39 +202,49 @@ jobs:
             yarn: '1.21.1+build.3'
           - mc: '1.21.3'
             yarn: '1.21.3+build.2'
-          - mc: '1.21.4'
-            yarn: '1.21.4+build.8'
     steps:
       - uses: actions/checkout@v4
+      - name: Fingerprint Core inputs
+        id: core-key
+        run: |
+          $tree = git rev-parse 'HEAD:Venbu-Rust-0.13/Venbu-Rust-0.13/core'
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40,64}$') { throw 'Cannot fingerprint Core source' }
+          $workflow = (Get-FileHash ../../.github/workflows/venbu-ci.yml -Algorithm SHA256).Hash.ToLowerInvariant()
+          $verifier = (Get-FileHash ../../packaging/Verify-Core.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+          "key=venbu-core-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.mc }}-${{ matrix.yarn }}-java21-gradle812-$tree-$workflow-$verifier" >> $env:GITHUB_OUTPUT
+      - name: Restore exact verified Core JAR
+        id: core-cache
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/next') && inputs.rebuild_core != true }}
+        uses: actions/cache/restore@v4
+        with:
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core-cache
+          key: ${{ steps.core-key.outputs.key }}
       - uses: actions/setup-java@v4
+        if: steps.core-cache.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.core-cache.outputs.cache-hit != 'true'
         with:
           gradle-version: '8.12'
           cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop/next') }}
       - name: Compile mapped Core
+        if: steps.core-cache.outputs.cache-hit != 'true'
         run: |
           gradle -p core clean build --build-cache --no-daemon --stacktrace "-Pmc=${{ matrix.mc }}" "-Pyarn=${{ matrix.yarn }}" "-PjavaMajor=21"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
+        run: ../../packaging/Verify-Core.ps1 -Minecraft '${{ matrix.mc }}' -CacheHit:('${{ steps.core-cache.outputs.cache-hit }}' -eq 'true')
+      - name: Save verified Core JAR
+        if: ${{ success() && steps.core-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/next') && inputs.rebuild_core != true }}
+        uses: actions/cache/save@v4
+        with:
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/ci-core-cache
+          key: ${{ steps.core-key.outputs.key }}
+      - name: Summarize Core cache
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.0.0.jar).Path
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [IO.Compression.ZipFile]::OpenRead($jar)
-          try {
-            $entry = $zip.GetEntry('fabric.mod.json')
-            if (!$entry) { throw 'Missing Fabric metadata' }
-            $reader = [IO.StreamReader]::new($entry.Open())
-            try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','RenderProfiler')) {
-              if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
-            }
-          } finally { $zip.Dispose() }
-          New-Item -ItemType Directory -Force ci-core | Out-Null
-          Copy-Item $jar 'ci-core/venbu-core-${{ matrix.mc }}.jar'
+          "- Core ${{ matrix.mc }} exact JAR cache: ${{ steps.core-cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: core-version-${{ matrix.mc }}
