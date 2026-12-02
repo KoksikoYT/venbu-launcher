@@ -3,7 +3,7 @@ param(
   [switch]$CacheHit
 )
 $ErrorActionPreference = 'Stop'
-$builtJar = Join-Path (Get-Location).Path 'core/build/libs/venbu-core-1.0.0.jar'
+$builtJar = Join-Path (Get-Location).Path 'core/build/libs/venbu-core-1.0.1.jar'
 $cacheDir = Join-Path (Get-Location).Path 'ci-core-cache'
 $cacheJar = Join-Path $cacheDir 'venbu-core.jar'
 $checksum = Join-Path $cacheDir 'venbu-core.sha256'
@@ -23,11 +23,23 @@ try {
   if (!$entry) { throw 'Missing Fabric metadata' }
   $reader = [IO.StreamReader]::new($entry.Open())
   try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-  if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.0.0' -or $meta.depends.minecraft -ne $Minecraft) { throw 'Incorrect Core version metadata' }
-  foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','RenderProfiler')) {
-    if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
+  if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.0.1' -or $meta.depends.minecraft -ne $Minecraft) { throw 'Incorrect Core version metadata' }
+  $configEntry = $zip.GetEntry('venbu.mixins.json')
+  if (!$configEntry) { throw 'Missing Core mixin config' }
+  $reader = [IO.StreamReader]::new($configEntry.Open())
+  try { $config = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+  if ($config.package -ne 'pl.venbu.core.mixin' -or $config.plugin -ne 'pl.venbu.core.CoreMixinPlugin') { throw 'Mixin package must not include runtime helpers or plugin' }
+  $allowed = @('RenderMixin','DebugHudMixin','ChunkUploadMixin','WorldRenderScopeMixin')
+  if (@($config.client).Count -ne $allowed.Count -or @($config.client | Where-Object { $_ -notin $allowed }).Count -ne 0) { throw 'Unexpected mixin list' }
+  foreach ($class in $allowed) {
+    if (!$zip.GetEntry("pl/venbu/core/mixin/$class.class") -or $zip.GetEntry("pl/venbu/core/$class.class")) { throw "Incorrect mixin location: $class" }
   }
-  if (!$zip.GetEntry('venbu.mixins.json')) { throw 'Missing Core mixin config' }
+  foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','RenderProfiler','MemoryMonitor','OptionOverride')) {
+    if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing helper $class" }
+  }
+  foreach ($entry in $zip.Entries) {
+    if ($entry.FullName -match '^pl/venbu/core/mixin/(.+)\.class$' -and $Matches[1] -notin $allowed) { throw "Non-mixin class in reserved package: $($entry.FullName)" }
+  }
 } finally { $zip.Dispose() }
 if ($CacheHit) {
   New-Item -ItemType Directory -Force (Split-Path -Parent $builtJar) | Out-Null

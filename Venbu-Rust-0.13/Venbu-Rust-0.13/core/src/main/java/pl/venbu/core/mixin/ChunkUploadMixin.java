@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import java.util.Queue;
 import net.minecraft.client.render.chunk.ChunkBuilder;
 import org.spongepowered.asm.mixin.Mixin;

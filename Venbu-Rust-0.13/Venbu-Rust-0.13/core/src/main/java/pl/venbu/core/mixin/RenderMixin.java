@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import net.minecraft.client.MinecraftClient;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.particle.ParticlesMode;

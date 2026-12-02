@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import net.minecraft.client.render.WorldRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

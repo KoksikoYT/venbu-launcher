@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.MinecraftClient;

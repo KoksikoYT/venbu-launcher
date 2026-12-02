@@ -523,15 +523,15 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
  progress("Przygotowanie instancji i ustawień");prepare_mod_sets(dir,mc)?;let java=runtime;if use_fabric {install_core(dir,mc)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
  let preferred=if core.learn_modules&&!core.safe_mode&&use_fabric{crate::performance::preferred_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
- let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(&log_path)?;
+ let mut cmd=Command::new(java);hide_game_console(&mut cmd);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
  let recovery=use_fabric&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0));
- let mut child=cmd.spawn()?;progress("Sprawdzanie startu procesu gry");
+ let mut child=cmd.spawn()?;progress("Oczekiwanie na okno Minecrafta i sprawdzanie stabilności startu");
  if let Some(exit)=early_exit(&mut child)?{
   if exit.success()||!recovery{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}
   let mut safe=core;safe.safe_mode=true;
-  let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
+  let mut retry=Command::new(cmd.get_program());hide_game_console(&mut retry);retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
   retry.args(cmd.get_args().skip(core.flags(profile).len()+1));drop(cmd);
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
@@ -543,9 +543,42 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  }
  Ok(())
 }
+fn hide_game_console(cmd:&mut Command){
+ #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+ #[cfg(not(windows))]let _=cmd;
+}
+#[cfg(windows)]
+fn game_window(pid:u32)->bool{
+ use std::ffi::c_void;
+ #[link(name="user32")]extern "system"{
+  fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,data:isize)->i32;
+  fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
+  fn IsWindowVisible(window:*mut c_void)->i32;
+  fn GetClientRect(window:*mut c_void,rect:*mut Rect)->i32;
+ }
+ #[repr(C)]struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+ struct Probe{pid:u32,found:bool}
+ extern "system" fn visit(window:*mut c_void,data:isize)->i32{
+  let probe=unsafe{&mut *(data as *mut Probe)};let mut pid=0;let mut rect=Rect{left:0,top:0,right:0,bottom:0};
+  unsafe{GetWindowThreadProcessId(window,&mut pid);if pid==probe.pid&&IsWindowVisible(window)!=0&&GetClientRect(window,&mut rect)!=0&&rect.right-rect.left>=320&&rect.bottom-rect.top>=200{probe.found=true;return 0}}
+  1
+ }
+ let mut probe=Probe{pid,found:false};unsafe{EnumWindows(visit,(&mut probe as *mut Probe) as isize);}probe.found
+}
 fn early_exit(child:&mut std::process::Child)->R<Option<std::process::ExitStatus>>{
- for _ in 0..20{std::thread::sleep(std::time::Duration::from_millis(250));if let Some(exit)=child.try_wait()?{return Ok(Some(exit))}}
- Ok(None)
+ let start=std::time::Instant::now();
+ #[cfg(windows)]let mut visible=0u32;
+ loop{
+  if let Some(exit)=child.try_wait()?{return Ok(Some(exit))}
+  #[cfg(windows)]{
+   // A console window does not qualify: Java is launched with CREATE_NO_WINDOW.
+   visible=if game_window(child.id()){visible.saturating_add(1)}else{0};
+   if start.elapsed().as_secs()>=20&&visible>=20{return Ok(None)}
+   if start.elapsed().as_secs()>=120{return Err("Proces Minecraft nadal działa, ale nie potwierdzono widocznego okna. Venbu pozostaje otwarty. Sprawdź log przed ponownym uruchomieniem.".into())}
+  }
+  #[cfg(not(windows))]if start.elapsed().as_secs()>=30{return Ok(None)}
+  std::thread::sleep(std::time::Duration::from_millis(250));
+ }
 }
 fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
  let mut h=Sha1::new();
@@ -560,7 +593,7 @@ fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.0.0.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.0.1.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let Some(parent)=exe.parent()else{return Ok(())};
  let name=format!("venbu-core-{mc}.jar");

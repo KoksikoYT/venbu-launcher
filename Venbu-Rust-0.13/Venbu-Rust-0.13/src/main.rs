@@ -184,7 +184,9 @@ impl App {
  if self.tab!=0{ui_shell::page_header(ui,self.tab);}
  match self.tab {0=>{
   ui_shell::hero(ui,&self.logo,&self.cfg.mc);
-  ui.add_space(14.);
+  ui.add_space(18.);
+  ui.label(egui::RichText::new("Konfiguracja gry").size(17.).strong());
+  ui.add_space(3.);
   let before=self.cfg.key();let before_profile=self.cfg.profile;
   let idle=self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none();
   ui_shell::panel(ui,|ui|{
@@ -211,11 +213,14 @@ impl App {
   if before!=self.cfg.key()||before_profile!=self.cfg.profile{self.reset_mods();self.save();}
   ui.add_space(12.);
   ui.horizontal(|ui|{
-   ui.label(egui::RichText::new(self.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano")).strong());
+   let logged=self.account.as_ref().is_some_and(|a|!a.expired());
+   ui.colored_label(if logged{ui_shell::GREEN}else{ui_shell::MUTED},"●");
+   ui.vertical(|ui|{ui.label(egui::RichText::new(self.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano")).size(15.).strong());ui.label(egui::RichText::new("Konto Microsoft").size(11.).color(ui_shell::MUTED));});
+   ui.add_space(10.);
    if self.account.is_some()||self.restore_session{if ui.add_enabled(self.work.is_none(),egui::Button::new("Wyloguj").min_size(egui::vec2(100.,30.))).clicked(){self.logout();}}if self.account.as_ref().is_none_or(|a|a.expired())&&!self.restore_session{if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&!self.cfg.client_id.trim().is_empty(),egui::Button::new("Zaloguj Microsoft").min_size(egui::vec2(240.,36.))).clicked(){let id=self.cfg.client_id.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);std::thread::spawn(move||{match engine::login(&id,|s|{let _=tx.send(Event::Status(s));}){Ok(a)=>{let _=tx.send(Event::Login(a));},Err(e)=>{let _=tx.send(Event::Done(Err(e.to_string()),false));}}});}}
   });
   ui.add_space(8.);
-  if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.as_ref().is_some_and(|a|!a.expired()&&a.matches_client(&self.cfg.client_id)),egui::Button::new(egui::RichText::new("GRAJ").size(20.).strong().color(if self.account.is_some(){egui::Color32::from_rgb(12,12,10)}else{egui::Color32::from_rgb(172,172,166)})).min_size(egui::vec2(ui.available_width(),58.)).fill(if self.account.is_some(){ui_shell::GOLD}else{egui::Color32::from_rgb(46,46,43)})).clicked(){self.save();let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let mut stage=String::from("Przygotowanie");let r=(||->Result<String,String>{
+  if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.as_ref().is_some_and(|a|!a.expired()&&a.matches_client(&self.cfg.client_id)),egui::Button::new(egui::RichText::new("Uruchom Minecraft").size(18.).strong().color(if self.account.is_some(){egui::Color32::from_rgb(12,12,10)}else{egui::Color32::from_rgb(172,172,166)})).min_size(egui::vec2(ui.available_width(),48.)).fill(if self.account.is_some(){ui_shell::GOLD}else{egui::Color32::from_rgb(46,46,43)})).clicked(){self.save();let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let mut stage=String::from("Przygotowanie");let r=(||->Result<String,String>{
  if cfg.fabric{stage="Sprawdzanie zależności Fabric".into();let _=tx.send(Event::Status(stage.clone()));let note=engine::preflight_dependencies(&cfg.instance,&cfg.mc,cfg.auto_dependencies).map_err(|e|e.to_string())?;let _=tx.send(Event::Status(note));}
  engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));}).map(|_|"Uruchomiono proces gry".into()).map_err(|e|format!("{stage}: {e}"))})();let _=tx.send(Event::Done(r,true));});}
   if self.account.as_ref().is_none_or(|a|a.expired()){ui.label(egui::RichText::new(if self.restore_session{"Odnawianie zapisanej sesji…"}else{"Zaloguj się do Microsoft, aby zagrać."}).size(12.).color(ui_shell::MUTED));}
@@ -433,23 +438,23 @@ fn main()->eframe::Result {if std::env::args_os().any(|a|a=="--self-test"){std::
 
 fn configure_theme(ctx:&egui::Context){
  let mut style=(*ctx.style()).clone();
- style.spacing.item_spacing=egui::vec2(10.,6.);
+ style.spacing.item_spacing=egui::vec2(10.,5.);
  style.spacing.window_margin=egui::Margin::same(16);
  style.spacing.button_padding=egui::vec2(12.,6.);
  style.spacing.interact_size.y=30.;
  let mut v=egui::Visuals::dark();
- v.override_text_color=Some(egui::Color32::from_rgb(230,229,219));
+ v.override_text_color=Some(egui::Color32::from_rgb(230,231,235));
  v.panel_fill=ui_shell::BG;
- v.window_fill=egui::Color32::from_rgb(25,25,30);
+ v.window_fill=egui::Color32::from_rgb(24,25,28);
  v.extreme_bg_color=egui::Color32::from_rgb(15,15,19);
  v.selection.bg_fill=egui::Color32::from_rgb(100,77,0);
- v.widgets.inactive.bg_fill=egui::Color32::from_rgb(38,38,44);
+ v.widgets.inactive.bg_fill=egui::Color32::from_rgb(34,36,40);
  v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(38,38,44);
- v.widgets.hovered.bg_fill=egui::Color32::from_rgb(69,59,39);
+ v.widgets.hovered.bg_fill=egui::Color32::from_rgb(45,47,51);
  v.widgets.hovered.weak_bg_fill=egui::Color32::from_rgb(69,59,39);
- v.widgets.active.bg_fill=egui::Color32::from_rgb(99,80,43);
+ v.widgets.active.bg_fill=egui::Color32::from_rgb(61,56,40);
  v.widgets.active.weak_bg_fill=egui::Color32::from_rgb(99,80,43);
- for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active] {w.corner_radius=egui::CornerRadius::same(8);}
+ for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active] {w.corner_radius=egui::CornerRadius::same(5);}
  style.visuals=v;
  ctx.set_style(style);
 }

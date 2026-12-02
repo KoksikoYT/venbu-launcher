@@ -174,7 +174,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.0.0.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.0.1.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: ${{ success() && (github.event_name != 'workflow_dispatch' || inputs.mode != 'quick') }}
