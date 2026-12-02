@@ -17,3 +17,6 @@ Performance Center shows chunk upload counts and sampled render-thread CPU time 
 
 ### Interfejs 2.1
 Start zawiera wybór gry, modloadera, profilu, instancji, konto i przycisk Graj. Mody są odrębnym widokiem z powrotem do Start; zmiana instancji została przeniesiona do Ustawienia → Instancje. Ekrany ustawień i narzędzi mają podzakładki. Lista importów jest stronicowana. Core pozostaje w wersji 1.0.0.
+
+### 2.1.2: sesja i biblioteki
+Zaloguj się raz po aktualizacji. Token odświeżania jest szyfrowany przez Windows DPAPI dla aktualnego użytkownika. Przy uruchomieniu Venbu i przed wygaśnięciem sesji aplikacja próbuje uzyskać nowe tokeny. Wyloguj usuwa zapis lokalny. Microsoft nadal może wymagać ponownego logowania. Mody → Napraw zależności sprawdza typowe wymagane biblioteki Fabric i pobiera brakujące z Modrinth; podczas pobierania wysyła sumy SHA-1 aktywnych modów. W Ustawienia → Wydajność można włączyć automatyczne doinstalowanie przed startem. Nie zastępuje aktywnych modów i nie włącza wyłączonych. Nie rozwiązuje wszystkich przedziałów wersji ani nieznanych zależności.

@@ -136,3 +136,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 
 ## 2.1.1 authentication diagnostics
 Mojang Enforcement confirmed allowlist approval; Minecraft Services still returns HTTP 403. Added bounded JSON error classification, validated UUID correlation headers and public app ID to the existing status detail. Raw bodies, access tokens and account identifiers are not logged. No change to account authorization or service restrictions. Cause still requires a real login attempt.
+
+## 2.1.2 persistent sessions and dependency preflight
+- Windows current-user DPAPI encrypts Microsoft refresh credentials, client-ID bound; requests offline_access on next interactive login, refreshes before expiry and at startup, retries temporary failures, explicit logout clears local credential. Microsoft can still revoke refresh tokens and demand login.
+- Fabric preflight locally detects absent known common libraries (including nested jar metadata); one-click repair or opt-in automatic install via existing Modrinth SHA-1/metadata/duplicate checks. No forced activation of disabled mods, no version replacement. Fabric remains final version solver. Unknown dependencies and version-range incompatibilities are not automatically solved. Live OAuth and actual modpack test still needed.

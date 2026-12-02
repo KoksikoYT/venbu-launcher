@@ -225,8 +225,8 @@ fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
  let _=fs::remove_file(archive);let _=fs::remove_dir_all(stage);result
 }
 #[derive(Clone)]
-pub struct Account{pub name:String,pub uuid:String,pub token:String,expires:std::time::Instant}
-impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires}}
+pub struct Account{pub name:String,pub uuid:String,pub token:String,expires:std::time::Instant,client_id:String,refresh:Option<String>}
+impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires} pub fn renewal_due(&self)->bool{self.expires.saturating_duration_since(std::time::Instant::now()).as_secs()<=300} pub fn matches_client(&self,id:&str)->bool{self.client_id.eq_ignore_ascii_case(id.trim())} pub fn remember(&self,root:&Path)->Result<(),String>{if let Some(token)=&self.refresh{crate::session::save(root,&self.client_id,token)}else{Err("Microsoft nie zwrócił tokenu odświeżania; sesja tylko do zamknięcia".into())}}}
 fn valid_client_id(s:&str)->bool{
  s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()})
 }
@@ -276,21 +276,43 @@ fn auth_status(mut response:reqwest::blocking::Response,stage:&str)->R<reqwest::
  }
  Ok(response)
 }
+fn auth_client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?)}
 pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
  let id=id.trim();if !valid_client_id(id){return Err("Nieprawidłowy Microsoft OAuth Client ID".into())}
- let c=reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?;
- let d:Value=auth_status(c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin")]).send()?,"Microsoft device code")?.json()?;
+ let c=auth_client()?;
+ let d:Value=auth_status(c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin offline_access")]).send()?,"Microsoft device code")?.json()?;
  notify(s(&d["message"])?.into());
  let mut interval=d["interval"].as_u64().unwrap_or(5).clamp(5,60);let start=std::time::Instant::now();
  let ttl=d["expires_in"].as_u64().unwrap_or(900).min(1800);
- let ms=loop{
+ let (ms,refresh)=loop{
   let remaining=ttl.saturating_sub(start.elapsed().as_secs());if remaining<=interval{return Err("Kod logowania wygasł".into())}
   std::thread::sleep(std::time::Duration::from_secs(interval));
   let response=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","urn:ietf:params:oauth:grant-type:device_code"),("device_code",s(&d["device_code"])?)]).send()?;
   let status=response.status();let t:Value=response.json()?;
-  if status.is_success(){break s(&t["access_token"])?.to_owned()}
+  if status.is_success(){break (s(&t["access_token"])?.to_owned(),t["refresh_token"].as_str().map(str::to_owned))}
   match t["error"].as_str(){Some("authorization_pending")=>{},Some("slow_down")=>interval=(interval+5).min(120),Some("authorization_declined"|"access_denied")=>return Err("Logowanie anulowane".into()),Some("expired_token")=>return Err("Kod logowania wygasł".into()),_=>return Err(format!("Microsoft token: HTTP {}",status.as_u16()).into())}
  };
+ exchange_minecraft(&c,id,&ms,refresh,notify)
+}
+pub enum RenewError{Reauth(String),Temporary(String)}
+pub fn renew(root:&Path,id:&str,notify:impl Fn(String))->Result<Account,RenewError>{
+ let id=id.trim();
+ if !valid_client_id(id){return Err(RenewError::Reauth("Nieprawidłowy Client ID".into()))}
+ let token=crate::session::load(root,id).map_err(RenewError::Reauth)?.ok_or_else(||RenewError::Reauth("Zaloguj się ponownie, aby zapamiętać konto.".into()))?;
+ let c=auth_client().map_err(|_|RenewError::Temporary("Nie można połączyć z Microsoft".into()))?;
+ let response=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","refresh_token"),("refresh_token",token.as_str()),("scope","XboxLive.signin offline_access")]).send().map_err(|_|RenewError::Temporary("Microsoft: błąd połączenia podczas odnawiania sesji".into()))?;
+ let status=response.status();let t:Value=response.json().map_err(|_|RenewError::Temporary("Microsoft: nieprawidłowa odpowiedź odświeżania".into()))?;
+ if !status.is_success(){
+  if matches!(t["error"].as_str(),Some("invalid_grant"|"interaction_required"|"consent_required"|"invalid_client"|"access_denied")){return Err(RenewError::Reauth("Microsoft wymaga ponownego logowania.".into()))}
+  return Err(RenewError::Temporary(format!("Microsoft: HTTP {} podczas odświeżania",status.as_u16())))
+ }
+ let ms=t["access_token"].as_str().ok_or_else(||RenewError::Temporary("Brak nowego tokenu Microsoft".into()))?;
+ let refresh=t["refresh_token"].as_str().filter(|v|!v.is_empty()).unwrap_or(&token).to_owned();
+ // Persist the rotated credential before exchanging it for a Minecraft session.
+ crate::session::save(root,id,&refresh).map_err(RenewError::Temporary)?;
+ exchange_minecraft(&c,id,ms,Some(refresh),notify).map_err(|e|RenewError::Temporary(e.to_string()))
+}
+fn exchange_minecraft(c:&reqwest::blocking::Client,id:&str,ms:&str,refresh:Option<String>,notify:impl Fn(String))->R<Account>{
  notify("Weryfikacja Xbox Live…".into());
  let x:Value=auth_status(c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?,"Xbox Live")?.json()?;
  let t:Value=auth_status(c.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[s(&x["Token"])?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send()?,"Xbox XSTS")?.json()?;
@@ -302,7 +324,7 @@ pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
  let p:Value=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&token).send()?,"Minecraft Java profile")?.json()?;
  let name=s(&p["name"])?;let uuid=s(&p["id"])?;
  if name.is_empty()||name.len()>16||!name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||uuid.len()!=32||!uuid.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowy profil Minecraft".into())}
- Ok(Account{name:name.into(),uuid:uuid.into(),token,expires})
+ Ok(Account{name:name.into(),uuid:uuid.into(),token,expires,client_id:id.into(),refresh})
 }
 #[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
 fn write_options(dir:&Path,bytes:&[u8])->R<()>{
@@ -418,6 +440,21 @@ fn safe_mod_filename(name:&str)->R<()>{
 }
 pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  prepare_mod_sets(dir,mc)?;
+ install_projects(dir,mc,loader,&["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"])
+}
+pub fn preflight_dependencies(dir:&Path,mc:&str,auto_install:bool)->R<String>{
+ prepare_mod_sets(dir,mc)?;
+ let missing=crate::dependency_preflight::inspect(dir)?;
+ if missing.is_empty(){return Ok("Zależności Fabric: brak brakujących znanych bibliotek.".into())}
+ let summary=crate::dependency_preflight::summary(&missing);
+ if !auto_install{return Err(format!("Brakuje bibliotek Fabric: {summary}.\nMody → Napraw zależności. Nie zmieniono plików.").into())}
+ let projects=missing.keys().copied().collect::<Vec<_>>();
+ let installation=install_projects(dir,mc,"fabric",&projects)?;
+ let remaining=crate::dependency_preflight::inspect(dir)?;
+ if !remaining.is_empty(){return Err(format!("{installation}\nNadal brakuje: {}. Sprawdź wyłączone lub niezgodne biblioteki.",crate::dependency_preflight::summary(&remaining)).into())}
+ Ok(installation)
+}
+fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  use crate::mod_library as lib;
  let c=client()?;let dst=dir.join("mods");fs::create_dir_all(&dst)?;
  let rows=lib::scan(dir)?;
@@ -428,7 +465,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let stage=dir.join(format!(".venbu-mods-{stamp}"));fs::create_dir(&stage)?;
  let result=(||->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
-  for slug in ["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"]{
+  for &slug in projects{
    let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{skipped.push(format!("{slug}: {e}"));continue}};
    if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));}continue}
    let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
@@ -460,7 +497,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
   let snapshot=|list:&[lib::ModFile]|list.iter().map(|m|(m.name.clone(),m.ids.clone(),m.enabled)).collect::<Vec<_>>();
   if snapshot(&rows)!=snapshot(&now){return Err("Folder modów zmienił się podczas instalacji; spróbuj ponownie".into())}
   let n=lib::install_new(&stage,&dst,&files)?;
-  if n==0&&existing==0{return Err(format!("Nie zainstalowano paczki FPS. {}",skipped.join("; ")).into())}
+  if n==0&&existing==0{return Err(format!("Nie zainstalowano wymaganych projektów. {}",skipped.join("; ")).into())}
   Ok(format!("Dodano {n} modów (w tym zależności); {existing} projektów już obecnych. Pominięto: {}. Nie usunięto żadnego istniejącego moda.",if skipped.is_empty(){"brak".into()}else{skipped.join(", ")}))
  })();let _=fs::remove_dir_all(&stage);result
 }
