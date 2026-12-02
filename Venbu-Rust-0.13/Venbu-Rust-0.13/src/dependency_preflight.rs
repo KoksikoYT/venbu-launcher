@@ -40,9 +40,9 @@ fn missing(scan:&Scan)->BTreeMap<&'static str,BTreeSet<String>>{
  for id in scan.required.difference(&scan.provided){if let Some(p)=project(id){out.entry(p).or_default().insert(id.clone());}}
  out
 }
-pub fn inspect(dir:&Path)->R<BTreeMap<&'static str,BTreeSet<String>>>{
+pub fn inspect(dir:&Path,mc:&str)->R<BTreeMap<&'static str,BTreeSet<String>>>{
  let mut scan=Scan::default();
- for row in crate::mod_library::scan(dir)?.into_iter().filter(|r|r.enabled&&r.loaders.contains("fabric")){
+ for row in crate::mod_sets::effective(dir,mc,"fabric")?.into_iter().filter(|r|r.enabled&&r.loaders.contains("fabric")){
   read_jar(std::fs::File::open(&row.path)?,0,&mut scan).map_err(|e|format!("Nie można sprawdzić zależności {}: {e}",row.name))?;
  }
  Ok(missing(&scan))

@@ -67,22 +67,28 @@ pub struct LibraryView{
  query:String,
  filter:usize,
  pub visible:Vec<usize>,
+ pub scope:BTreeSet<PathBuf>,
+ pub issue:Option<String>,
  pub on:usize,
  pub off:usize,
  pub loader:Option<&'static str>,
 }
 impl LibraryView{
  pub fn new(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->Self{
+  let scope=rows.iter().filter(|m|is_root_mod(dir,m)).map(|m|m.path.clone()).collect();
+  Self::new_scoped(rows,dir,query,filter,scope,None)
+ }
+ pub fn new_scoped(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:BTreeSet<PathBuf>,issue:Option<String>)->Self{
   let root=dir.join("mods");
   let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
   for (index,m) in rows.iter().enumerate(){
-   let direct=m.path.parent()==Some(root.as_path());
+   let direct=scope.contains(&m.path);
    if direct{if m.enabled{on+=1}else{off+=1}}
    let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
    if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(index);}
   }
-  let loader=detected_loader(rows.iter().filter(|m|m.path.parent()==Some(root.as_path())));
-  Self{rows,root,query:query.to_owned(),filter,visible,on,off,loader}
+  let loader=detected_loader(rows.iter().filter(|m|scope.contains(&m.path)));
+  Self{rows,root,query:query.to_owned(),filter,visible,scope,issue,on,off,loader}
  }
  pub fn matches(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->bool{
   std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter
@@ -99,8 +105,9 @@ pub fn detected_loader<'a,I>(rows:I)->Option<&'static str> where I:IntoIterator<
  if possibilities.len()==2&&possibilities.contains("fabric")&&possibilities.contains("quilt"){return Some("fabric")}
  None
 }
-pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{
- let rows=scan(dir)?;let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
+pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{enable_rows(dir,scan(dir)?,loader)}
+pub fn enable_scoped(dir:&Path,mc:&str,loader:&str)->R<String>{enable_rows(dir,crate::mod_sets::effective(dir,mc,loader)?,loader)}
+fn enable_rows(dir:&Path,rows:Vec<ModFile>,loader:&str)->R<String>{let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
  for m in rows.iter().filter(|m|!m.enabled){if m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
   match crate::instances::toggle_mod(dir,&m.path){Ok(_)=>{occupied.extend(m.ids.iter().cloned());done+=1},Err(_)=>skipped+=1}
  }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))

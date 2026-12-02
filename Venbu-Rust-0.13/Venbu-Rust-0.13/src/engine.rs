@@ -439,25 +439,23 @@ fn safe_mod_filename(name:&str)->R<()>{
  if reserved||name.len()>240||name.is_empty()||name.ends_with('.')||name.ends_with(' ')||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'))||Path::new(name).file_name().and_then(|s|s.to_str())!=Some(name){return Err("Nieprawidłowa nazwa pliku moda".into())}Ok(())
 }
 pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
- prepare_mod_sets(dir,mc)?;
  install_projects(dir,mc,loader,&["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"])
 }
 pub fn preflight_dependencies(dir:&Path,mc:&str,auto_install:bool)->R<String>{
- prepare_mod_sets(dir,mc)?;
- let missing=crate::dependency_preflight::inspect(dir)?;
+ let missing=crate::dependency_preflight::inspect(dir,mc)?;
  if missing.is_empty(){return Ok("Zależności Fabric: brak brakujących znanych bibliotek.".into())}
  let summary=crate::dependency_preflight::summary(&missing);
  if !auto_install{return Err(format!("Brakuje bibliotek Fabric: {summary}.\nMody → Napraw zależności. Nie zmieniono plików.").into())}
  let projects=missing.keys().copied().collect::<Vec<_>>();
  let installation=install_projects(dir,mc,"fabric",&projects)?;
- let remaining=crate::dependency_preflight::inspect(dir)?;
+ let remaining=crate::dependency_preflight::inspect(dir,mc)?;
  if !remaining.is_empty(){return Err(format!("{installation}\nNadal brakuje: {}. Sprawdź wyłączone lub niezgodne biblioteki.",crate::dependency_preflight::summary(&remaining)).into())}
  Ok(installation)
 }
 fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  use crate::mod_library as lib;
- let c=client()?;let dst=dir.join("mods");fs::create_dir_all(&dst)?;
- let rows=lib::scan(dir)?;
+ let c=client()?;let dst=crate::mod_sets::install_directory(dir,mc,loader)?;fs::create_dir_all(&dst)?;
+ let rows=crate::mod_sets::effective(dir,mc,loader)?;
  let known=installed_versions(&c,&rows)?;
  let mut selected=known.clone();let mut dependencies=DependencyCache::default();
  let mut occupied=std::collections::BTreeSet::new();let mut names=std::collections::BTreeSet::new();
@@ -493,7 +491,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
    if !installed{skipped.push(format!("{slug}: {reason}"));}
   }
   // Reject changes to the mods directory while resolving and downloading.
-  let now=lib::scan(dir)?;
+  let now=crate::mod_sets::effective(dir,mc,loader)?;
   let snapshot=|list:&[lib::ModFile]|list.iter().map(|m|(m.name.clone(),m.ids.clone(),m.enabled)).collect::<Vec<_>>();
   if snapshot(&rows)!=snapshot(&now){return Err("Folder modów zmienił się podczas instalacji; spróbuj ponownie".into())}
   let n=lib::install_new(&stage,&dst,&files)?;
@@ -521,9 +519,9 @@ std::thread::scope(|scope|->R<()>{
 if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in objects {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(())};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
- progress("Przygotowanie instancji i ustawień");prepare_mod_sets(dir,mc)?;let java=runtime;if use_fabric {install_core(dir,mc)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
+ progress("Przygotowanie instancji i ustawień");let java=runtime;if use_fabric {install_core(dir,mc)?;}let runtime_mods=if use_fabric{Some(crate::mod_sets::runtime_list(dir,mc)?)}else{None};if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,runtime_mods.as_ref().map(|m|m.count).unwrap_or_else(||crate::performance::mod_count(dir)),if smart_ram{None}else{Some(ram)},zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core,runtime_mods.as_ref().map(|m|m.rows.as_slice()));
  let preferred=if core.learn_modules&&!core.safe_mode&&use_fabric{crate::performance::preferred_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
- let mut cmd=Command::new(java);hide_game_console(&mut cmd);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(&log_path)?;
+ let mut cmd=Command::new(java);hide_game_console(&mut cmd);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");if let Some(list)=&runtime_mods{cmd.args(&list.args);}cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){let _=fs::copy(&log_path,dir.join("venbu-game.previous.log"));}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
  let recovery=use_fabric&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0));
@@ -580,13 +578,14 @@ fn early_exit(child:&mut std::process::Child)->R<Option<std::process::ExitStatus
   std::thread::sleep(std::time::Duration::from_millis(250));
  }
 }
-fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
+fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings,selected:Option<&[crate::mod_library::ModFile]>)->String{
  let mut h=Sha1::new();
  let cpu=std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
  let total=crate::performance::memory().0;
  h.update(format!("{}|{mc}|{}|{profile}|{ram}|{major}|{cpu}|{total}|{}|{}|{}|{}",env!("CARGO_PKG_VERSION"),loader["id"],crate::performance::logical_cpus(),core.modules&15,core.smart_chunks,core.profile_render));
  let mut mods=Vec::new();
- if let Ok(entries)=fs::read_dir(dir.join("mods")){for e in entries.flatten(){if crate::mod_library::active_name(&e.file_name().to_string_lossy()){if let Ok(m)=plain_meta(&e.path()){if m.is_file(){mods.push(format!("{}:{}:{:?}",e.file_name().to_string_lossy(),m.len(),m.modified().ok()));}}}}}
+ let fallback=if selected.is_none(){crate::mod_library::scan(dir).unwrap_or_default()}else{Vec::new()};
+ for row in selected.unwrap_or(&fallback).iter().filter(|r|r.enabled){if let Ok(m)=plain_meta(&row.path){mods.push(format!("{}:{}:{:?}",row.path.strip_prefix(dir).unwrap_or(&row.path).display(),m.len(),m.modified().ok()));}}
  mods.sort_unstable();for m in mods{h.update(m.as_bytes());h.update([0]);}format!("{:x}",h.finalize())
 }
 
@@ -748,12 +747,6 @@ fn merged_game_args(meta:&Value,loader:&Value)->Vec<String>{
  #[test]fn modern_appends(){let m=serde_json::json!({"arguments":{"game":["--a","1"]}});let l=serde_json::json!({"arguments":{"game":["--b","2"]}});assert_eq!(merged_game_args(&m,&l),vec!["--a","1","--b","2"]);}
 }
 
-fn prepare_mod_sets(dir:&Path,mc:&str)->R<()>{
- let sets=crate::mod_sets::folders(dir)?;if sets.is_empty(){return Ok(())}
- let imports=crate::base().join("imports");
- if crate::mod_sets::owned_import(dir,&imports){if let Some(chosen)=crate::mod_sets::auto_choice(dir,mc)?{crate::mod_sets::activate(dir,&chosen,&imports)?;return Ok(())}}
- Err("Znaleziono zestawy modów w podfolderach. Otwórz MODY i wybierz właściwy zestaw przed uruchomieniem gry lub instalacją paczki FPS.".into())
-}
 
 #[cfg(test)]mod auth_diagnostic_tests{
  use super::*;

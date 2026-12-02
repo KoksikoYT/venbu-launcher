@@ -27,8 +27,10 @@ fn parse_meminfo(raw:&str)->Option<(u32,u32)>{
 }
 #[cfg(test)]mod memory_read_tests{use super::*;#[test]fn parse_linux_memory(){assert_eq!(parse_meminfo("MemTotal: 33554432 kB\nMemAvailable: 18874368 kB\n"),Some((32,18)));assert_eq!(parse_meminfo("MemTotal: 8388608 kB\nMemAvailable: 10000000 kB"),Some((8,8)));assert!(parse_meminfo("MemTotal: 8 kB").is_none());}}
 pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatten().filter(|e|crate::mod_library::active_name(&e.file_name().to_string_lossy())&&crate::mod_library::plain(&e.path()).is_ok_and(|m|m.is_file())).count()).unwrap_or(0)}
-pub fn audit(dir:&Path)->Vec<String>{
- let rows=match crate::mod_library::scan(dir){Ok(rows)=>rows,Err(e)=>return vec![format!("Nie można odczytać folderu mods: {e}")]};
+pub fn audit(dir:&Path)->Vec<String>{audit_rows(crate::mod_library::scan(dir))}
+pub fn audit_scoped(dir:&Path,mc:&str,loader:&str)->Vec<String>{audit_rows(crate::mod_sets::effective(dir,mc,loader))}
+fn audit_rows(result:Result<Vec<crate::mod_library::ModFile>,Box<dyn std::error::Error>>)->Vec<String>{
+ let rows=match result{Ok(rows)=>rows,Err(e)=>return vec![format!("Nie można odczytać folderu mods: {e}")]};
  let mut ids:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut issues=vec![];
  for m in rows.into_iter().filter(|m|m.enabled){
   if let Some(e)=m.error{issues.push(format!("{}: {e}",m.name));}

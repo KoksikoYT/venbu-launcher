@@ -28,9 +28,10 @@ pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{
  let root=dir.join("mods");safe(&root)?;
  if !safe(path)?.is_file(){return Err(invalid("To nie jest plik"))}
  let root=root.canonicalize()?;let src=path.canonicalize()?;
- if src.parent()!=Some(root.as_path()){return Err(invalid("Plik nie należy do aktywnego folderu mods"))}
+ if !src.starts_with(&root)||src==root{return Err(invalid("Plik nie należy do folderu mods"))}
+ let parent=src.parent().ok_or_else(||invalid("Brak folderu nadrzędnego"))?;for ancestor in path.ancestors(){safe(ancestor)?;if ancestor==dir.join("mods"){break;}}
  let name=src.file_name().and_then(|s|s.to_str()).ok_or_else(||invalid("Nieprawidłowa nazwa"))?;
- let dest=root.join(toggle_name(name)?);
+ let dest=parent.join(toggle_name(name)?);
  #[cfg(windows)]
  {move_without_replace(&src,&dest)?;Ok(dest)}
  #[cfg(not(windows))]
@@ -96,3 +97,14 @@ pub fn snapshot(dir:&Path,root:&Path)->R<PathBuf>{
 #[cfg(test)]mod snapshot_tests{use super::*;#[test]fn saves_and_settings(){let root=std::env::temp_dir().join(format!("venbu-snapshot-test-{}",stamp()));let game=root.join("game");fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(game.join("saves/world/level.dat"),b"world").unwrap();fs::write(game.join("saves/world/session.lock"),b"lock").unwrap();fs::write(game.join("accounts.json"),b"private").unwrap();let p=snapshot(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("saves/world/level.dat")).unwrap(),b"world");assert!(!p.join("accounts.json").exists());assert!(!p.join("saves/world/session.lock").exists());fs::remove_dir_all(root).unwrap();}}
 
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn backup_preserves_nested_and_disabled_mods(){let root=std::env::temp_dir().join(format!("venbu-polish-backup-{}",stamp()));let game=root.join("game");let mods=game.join("mods/1.21.4");fs::create_dir_all(&mods).unwrap();fs::write(mods.join("a.JAR.OFF"),b"mod").unwrap();fs::write(mods.join("readme.txt"),b"note").unwrap();let p=backup(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("mods/1.21.4/a.JAR.OFF")).unwrap(),b"mod");assert!(!p.join("mods/1.21.4/readme.txt").exists());fs::remove_dir_all(root).unwrap();}}
+
+#[cfg(test)]mod nested_toggle_tests{
+ use super::*;
+ #[test]fn toggle_never_flattens_subfolder(){
+  let d=tempfile::tempdir().unwrap();let dir=d.path().join("mods/1.21.4/extra");
+  fs::create_dir_all(&dir).unwrap();let p=dir.join("p.jar");fs::write(&p,b"mod").unwrap();
+  let disabled=toggle_mod(d.path(),&p).unwrap();assert_eq!(disabled.file_name().unwrap(),"p.jar.disabled");
+  assert!(dir.join("p.jar.disabled").exists());assert!(!d.path().join("mods/p.jar.disabled").exists());
+  let restored=toggle_mod(d.path(),&disabled).unwrap();assert_eq!(fs::read(restored).unwrap(),b"mod");
+ }
+}
