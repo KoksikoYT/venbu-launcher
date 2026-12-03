@@ -10,6 +10,11 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Zachowanie launchera"=>["Launcher behavior","Launcher-Verhalten","Comportement du lanceur","Comportamiento del lanzador","Comportamento del launcher","Comportamento do launcher","Başlatıcı davranışı"],
+ "Otwórz launcher po zamknięciu gry"=>["Reopen launcher when game exits","Launcher nach Spielende öffnen","Rouvrir le lanceur à la fermeture du jeu","Reabrir el lanzador al cerrar el juego","Riapri il launcher alla chiusura del gioco","Reabrir o launcher ao fechar o jogo","Oyun kapanınca başlatıcıyı aç"],
+ "Gdy obie opcje są włączone, Venbu minimalizuje się i wraca po zakończeniu Minecrafta."=>["When both options are enabled, Venbu minimizes and returns when Minecraft exits.","Sind beide Optionen aktiv, wird Venbu minimiert und nach Spielende wiederhergestellt.","Si les deux options sont actives, Venbu est réduit puis restauré à la fermeture du jeu.","Con ambas opciones activas, Venbu se minimiza y vuelve al cerrar Minecraft.","Con entrambe le opzioni attive, Venbu si riduce a icona e torna alla chiusura del gioco.","Com ambas as opções ativas, Venbu minimiza e volta quando o jogo fecha.","İki seçenek de açıkken Venbu küçülür ve oyun kapanınca geri gelir."],
+ "Minecraft zakończył grę."=>["Minecraft exited.","Minecraft wurde beendet.","Minecraft est fermé.","Minecraft se ha cerrado.","Minecraft è terminato.","Minecraft foi encerrado.","Minecraft kapandı."],
+ "Minecraft zakończył się błędem. Sprawdź logi."=>["Minecraft exited with an error. Check logs.","Minecraft wurde mit einem Fehler beendet. Protokolle prüfen.","Minecraft a rencontré une erreur. Consultez les journaux.","Minecraft terminó con un error. Revisa los registros.","Minecraft è terminato con un errore. Controlla i log.","Minecraft terminou com erro. Verifique os logs.","Minecraft hatayla kapandı. Günlükleri kontrol edin."],
  "Graj"=>["Play","Spielen","Jouer","Jugar","Gioca","Jogar","Oyna"],
  "Mody"=>["Mods","Mods","Mods","Mods","Mod","Mods","Modlar"],
  "Ustawienia"=>["Settings","Einstellungen","Paramètres","Ajustes","Impostazioni","Configurações","Ayarlar"],
