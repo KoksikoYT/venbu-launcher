@@ -24,6 +24,12 @@ fn session_fps(data:&[Sample])->f64{
   let frames=data.iter().filter_map(|s|s.frames).sum::<f64>();let time=data.iter().filter_map(|s|s.nanos).sum::<f64>();if time>0.{return frames*1e9/time;}
  }mean(data,|s|s.fps)
 }
+fn context(path:&Path)->Option<String>{
+ use std::io::BufRead;
+ let f=fs::File::open(path).ok()?;let mut s=String::new();std::io::BufReader::new(f.take(256)).read_line(&mut s).ok()?;
+ let key=s.trim_end().strip_prefix("VENBU_CONTEXT ")?;
+ (key.len()==40&&key.bytes().all(|b|b.is_ascii_hexdigit())).then(||key.to_owned())
+}
 pub fn report(dir:&Path)->Result<Report,String>{
  let data=load(&dir.join("venbu-game.log")).map_err(|e|e.to_string())?;
  let previous=load(&dir.join("venbu-game.previous.log")).unwrap_or_default();
@@ -31,7 +37,7 @@ pub fn report(dir:&Path)->Result<Report,String>{
  let mut summary=format!("Bieżąca sesja: {}",summarize(&data));
  if let Some(max)=data.iter().filter_map(|s|s.max_frame).reduce(f64::max){let stutters:u64=data.iter().filter_map(|s|s.stutters).sum();summary.push_str(&format!("\nSkoki > 2× budżet: {stutters} · najdłuższa klatka: {max:.2} ms (z zachowanych okien)"));}
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}
- if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));if old>0.{summary.push_str(&format!("\nRóżnica FPS z zachowanych okien: {:+.1}%",100.*(new/old-1.)));}}
+ if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));let current_context=context(&dir.join("venbu-game.log"));let comparable=current_context.is_some()&&current_context==context(&dir.join("venbu-game.previous.log"));if old>0.&&comparable{summary.push_str(&format!("\nRóżnica FPS (ten sam kontekst; nie kontrolowany benchmark): {:+.1}%",100.*(new/old-1.)));}else{summary.push_str("\nInny lub nieznany kontekst sesji — pominięto procentową ocenę przyrostu FPS.");}}
  if let Some(cpu)=data.iter().rev().find_map(|s|s.client_cpu){summary.push_str(&format!("\nClient thread CPU time: {cpu:.1}% of wall time (not GPU load)."));}
  if let Some(gpu)=data.iter().rev().find_map(|s|s.gpu_ms){summary.push_str(&format!("\nSampled GPU command interval: {gpu:.3} ms (not GPU utilization)."));}
  if let Some((total,free))=data.iter().rev().find_map(|s|s.vram_total.zip(s.vram_free).filter(|(t,f)|*t>0.&&*f<=*t)){summary.push_str(&format!("\nVRAM (NVX, szacunek sterownika): {:.0}/{:.0} MiB dostępne.",free,total));}
@@ -64,11 +70,11 @@ pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bo
  let Ok(mut f)=fs::File::open(path)else{return false};let mut first=String::new();
  if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return false}
  let mut second=String::new();let Ok(file)=fs::File::open(path)else{return false};let mut reader=std::io::BufReader::new(file.take(512));let mut ignored=String::new();if reader.read_line(&mut ignored).is_err()||reader.read_line(&mut second).is_err(){return false}
- if second.trim_end()=="VENBU_GC ZGC"&&major>=21&&ram>=6&&crate::performance::logical_cpus()>=8{return true}
  let Ok(data)=load(path)else{return false};
  let frames=data.iter().filter_map(|s|s.frames).sum::<f64>() as u64;
  let elapsed=(data.iter().filter_map(|s|s.nanos).sum::<f64>()/1e6) as u64;
  let gc=data.iter().map(|s|s.gc).sum::<f64>() as u64;
+ if second.trim_end()=="VENBU_GC ZGC"&&major>=21&&ram>=6&&crate::performance::logical_cpus()>=8&&frames>=1000&&elapsed>=30000&&gc<=elapsed{return true}
  crate::performance::recommend_zgc(major,ram,crate::performance::logical_cpus(),enabled,true,frames,elapsed,gc,mean(&data,|s|s.p95))
 }
 
@@ -77,3 +83,5 @@ pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bo
 #[cfg(test)]mod vram_tests{use super::*;#[test]fn optional_counters(){let l="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";assert_eq!(sample(&format!("{l} vram_total_mib=-1 vram_free_mib=-1")).unwrap().vram_total,None);assert_eq!(sample(&format!("{l} vram_total_mib=12288 vram_free_mib=2048")).unwrap().vram_free,Some(2048.));}}
 
 #[cfg(test)]mod occlusion_tests{use super::*;#[test]fn optional_owner_mask(){let l="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";assert_eq!(sample(l).unwrap().occlusion_owners,None);assert_eq!(sample(&format!("{l} occlusion_owners=31")).unwrap().occlusion_owners,Some(31));assert!(sample(&format!("{l} occlusion_owners=32")).is_none());}}
+
+#[cfg(test)]mod context_tests{use super::*;#[test]fn bounded_context(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT 0123456789012345678901234567890123456789\n").unwrap();assert!(context(&p).is_some());fs::write(&p,"VENBU_SAFE_RETRY early_exit=1\n").unwrap();assert!(context(&p).is_none());}}
