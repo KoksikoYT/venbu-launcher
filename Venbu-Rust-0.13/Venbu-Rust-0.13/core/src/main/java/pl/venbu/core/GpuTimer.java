@@ -7,7 +7,8 @@ import org.lwjgl.opengl.GL33;
  * GL timestamps bracket submitted render commands; this is not GPU utilization.
  * The tiny pair of query objects lives with the Minecraft GL context. */
 public final class GpuTimer {
- private int start,end,frame;
+ private int start,end;
+ private long nextSample;
  private boolean disabled,pending,recording;
  private double latest=-1;
  public void begin(boolean active){
@@ -19,7 +20,7 @@ public final class GpuTimer {
     start=GL15.glGenQueries();end=GL15.glGenQueries();
     if(start==0||end==0){disabled=true;return;}
    }
-   if(pending&&GL15.glGetQueryObjecti(end,GL15.GL_QUERY_RESULT_AVAILABLE)!=0){
+   if(pending&&GL15.glGetQueryObjecti(end,GL15.GL_QUERY_RESULT_AVAILABLE)!=0&&GL15.glGetQueryObjecti(start,GL15.GL_QUERY_RESULT_AVAILABLE)!=0){
     long a=GL33.glGetQueryObjectui64(start,GL15.GL_QUERY_RESULT);
     long b=GL33.glGetQueryObjectui64(end,GL15.GL_QUERY_RESULT);
     double ms=(b-a)/1e6;
@@ -27,7 +28,8 @@ public final class GpuTimer {
     pending=false;
    }
    if(!active){latest=-1;return;}
-   if(++frame>=60&&!pending){frame=0;GL33.glQueryCounter(start,GL33.GL_TIMESTAMP);recording=true;}
+   long now=System.nanoTime();
+   if(!pending&&(nextSample==0||now-nextSample>=0)){nextSample=now+500_000_000L;GL33.glQueryCounter(start,GL33.GL_TIMESTAMP);recording=true;}
   }catch(RuntimeException|LinkageError e){disabled=true;recording=false;pending=false;latest=-1;}
  }
  public void end(){
