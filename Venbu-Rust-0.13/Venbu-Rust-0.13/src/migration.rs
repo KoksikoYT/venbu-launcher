@@ -38,6 +38,55 @@ fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64,skipped:&mu
  *files+=1;*bytes+=n;
  }else{return Err(invalid("Nieobsługiwany typ pliku"))}Ok(())
 }
+// Minecraft recognizes only top-level ZIP packs or folders containing pack.mcmeta.
+// Import an explicitly selected version's nested packs without overwriting existing
+// names, activating incompatible versions, or following junctions.
+fn pack_entry(p:&Path)->bool{
+ let Ok(meta)=safe_meta(p)else{return false};
+ if meta.is_dir(){return safe_meta(&p.join("pack.mcmeta")).is_ok_and(|m|m.is_file())}
+ if !meta.is_file()||!p.extension().is_some_and(|x|x.to_string_lossy().eq_ignore_ascii_case("zip")){return false}
+ let Ok(file)=fs::File::open(p)else{return false};let Ok(mut zip)=zip::ZipArchive::new(file)else{return false};
+ let valid=zip.by_name("pack.mcmeta").is_ok_and(|e|e.is_file()&&e.size()<=1024*1024);valid
+}
+fn add_packs(source:&Path,dest:&Path,files:&mut usize,bytes:&mut u64,skipped:&mut Vec<String>)->io::Result<usize>{
+ if !safe_meta(source)?.is_dir(){return Err(invalid("Wybierz folder paczek zasobów"))}
+ fs::create_dir_all(dest)?;if !safe_meta(dest)?.is_dir(){return Err(invalid("Nieprawidłowy folder resourcepacks"))}
+ let mut count=0;
+ for entry in fs::read_dir(source)?{let entry=entry?;let path=entry.path();if !pack_entry(&path){continue}
+  let name=entry.file_name();if excluded(&name.to_string_lossy()){continue}
+  let target=dest.join(&name);
+  match fs::symlink_metadata(&target){Ok(_)=>continue,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
+  // A temporary sibling prevents a failed copy from leaving half a pack visible.
+  let stage=tempfile::Builder::new().prefix(".venbu-pack-").tempdir_in(dest)?;
+  let candidate=stage.path().join(&name);copy(&path,&candidate,0,files,bytes,skipped)?;
+  if !pack_entry(&candidate){return Err(invalid("Niepełna paczka zasobów"))}
+  if fs::symlink_metadata(&target).is_ok(){continue}
+  fs::rename(candidate,target)?;count+=1;
+ }Ok(count)
+}
+fn selected_pack_sources(game:&Path,selected:&Path)->Vec<PathBuf>{
+ let Ok(relative)=selected.strip_prefix(game.join("mods"))else{return vec![]};
+ let Some(std::path::Component::Normal(folder))=relative.components().next()else{return vec![]};
+ let name=folder.to_string_lossy();let mc=name.split_whitespace().next().unwrap_or("");
+ let mut names=vec![folder.to_os_string()];
+ if mc!=name&&mc.split('.').count()>=2&&mc.bytes().all(|b|b.is_ascii_digit()||b==b'.'){names.push(mc.into());}
+ let mut out=Vec::new();
+ for name in names{for path in [game.join("resourcepacks").join(&name),game.join("versions").join(&name).join("resourcepacks")]{
+  if path.ancestors().take_while(|p|*p!=game).all(|p|safe_meta(p).is_ok_and(|m|m.is_dir()))&&!out.contains(&path){out.push(path);}
+ }}
+ out
+}
+pub fn repair_packs(source:&Path,game:&Path)->Result<String,String>{
+ let run=||->io::Result<String>{
+  if !safe_meta(source)?.is_dir()||!safe_meta(game)?.is_dir(){return Err(invalid("Wybierz folder źródłowy i prawidłową instancję"))}
+  let source=source.canonicalize()?;let game=game.canonicalize()?;
+  let nested=source.join("resourcepacks");let source=if safe_meta(&nested).is_ok_and(|m|m.is_dir()){nested}else{source};
+  let dest=game.join("resourcepacks");
+  if dest.exists()&&source==dest.canonicalize()?{return Err(invalid("Wybierz paczki z poprzedniego launchera, nie z obecnej instancji"))}
+  let(mut files,mut bytes,mut skipped)=(0,0,Vec::new());let count=add_packs(&source,&dest,&mut files,&mut bytes,&mut skipped)?;
+  Ok(format!("Zaimportowano {count} nowych paczek zasobów. Istniejące pliki i ustawienia pozostawiono bez zmian. Wybierz paczki w Minecraft."))
+ };run().map_err(|e|e.to_string())
+}
 pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{
  let run=||->io::Result<(usize,PathBuf)>{
  // A selected version-specific subfolder under mods is also a valid import source.
@@ -67,8 +116,11 @@ pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{
  if chosen.is_some(){
   copy(&src.join("mods"),&stage.join("venbu-imported-mod-sets"),0,&mut n,&mut bytes,&mut skipped)?;
  }
+ // Merge only the selected version's nested packs into the directory Minecraft reads.
+ let mut extra_packs=0;
+ if let Some((game,selected))=&chosen{for source in selected_pack_sources(game,selected){extra_packs+=add_packs(&source,&stage.join("resourcepacks"),&mut n,&mut bytes,&mut skipped)?;}}
  // Keep the report out of the game config, and preserve the original source.
- let report=format!("Imported files: {n}\\nBytes: {bytes}\\nExcluded entries (first 1000, filenames): {}\\nNested exclusions: credentials, executable files, logs and session locks.\\nRuntime libraries/assets are recreated by Venbu.\\n",skipped.join(", "));
+ let report=format!("Imported files: {n}\\nVersion-specific resource packs: {extra_packs}\\nBytes: {bytes}\\nExcluded entries (first 1000, filenames): {}\\nNested exclusions: credentials, executable files, logs and session locks.\\nRuntime libraries/assets are recreated by Venbu.\\n",skipped.join(", "));
  fs::write(stage.join("venbu-import-report.txt"),report.replace("\\n","\n"))?;
  if dst.exists(){return Err(invalid("Folder importu już istnieje"))}fs::rename(&stage,&dst)?;Ok((n,dst.clone()))})();
  if result.is_err(){let _=fs::remove_dir_all(&stage);}result
@@ -92,5 +144,25 @@ pub fn previous_imports(root:&Path)->Vec<PathBuf>{let mut out=Vec::new();if let 
   let (_,dst)=import(&game,&d.path().join("imports")).unwrap();
   for (p,s) in values{assert_eq!(fs::read(dst.join(p)).unwrap(),s.as_bytes(),"{p}");}
   assert!(!dst.join("launcher_accounts.json").exists());assert!(!dst.join("libraries").exists());assert!(!dst.join("saves/world/session.lock").exists());assert!(dst.join("venbu-import-report.txt").exists());
+ }
+}
+
+#[cfg(test)]mod resource_pack_tests{
+ use super::*;
+ fn pack(p:&Path,content:&str){fs::create_dir_all(p).unwrap();fs::write(p.join("pack.mcmeta"),content).unwrap();}
+ #[test]fn selected_version_packs_become_visible_without_copying_other_versions(){
+  let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let selected=game.join("mods/1.21.4 sodium");
+  fs::create_dir_all(&selected).unwrap();fs::write(selected.join("test.jar"),b"mod").unwrap();
+  pack(&game.join("resourcepacks/1.21.4/PackA"),"a");
+  pack(&game.join("versions/1.21.4/resourcepacks/PackB"),"b");
+  pack(&game.join("resourcepacks/1.21.3/Wrong"),"wrong");
+  fs::write(game.join("options.txt"),b"resourcePacks:[\"file/PackA\"]\n").unwrap();
+  let(_,dst)=import(&selected,&d.path().join("imports")).unwrap();
+  assert!(dst.join("resourcepacks/PackA/pack.mcmeta").is_file());assert!(dst.join("resourcepacks/PackB/pack.mcmeta").is_file());assert!(!dst.join("resourcepacks/Wrong").exists());assert_eq!(fs::read(dst.join("options.txt")).unwrap(),b"resourcePacks:[\"file/PackA\"]\n");
+ }
+ #[test]fn repair_does_not_replace_packs_or_options(){
+  let d=tempfile::tempdir().unwrap();let source=d.path().join("source");let game=d.path().join("game");
+  pack(&source.join("resourcepacks/Existing"),"new");pack(&source.join("resourcepacks/Missing"),"missing");pack(&game.join("resourcepacks/Existing"),"old");
+  fs::write(game.join("options.txt"),b"keep").unwrap();assert!(repair_packs(&source,&game).unwrap().contains("1 nowych"));assert_eq!(fs::read(game.join("resourcepacks/Existing/pack.mcmeta")).unwrap(),b"old");assert_eq!(fs::read(game.join("options.txt")).unwrap(),b"keep");assert!(game.join("resourcepacks/Missing/pack.mcmeta").is_file());
  }
 }
