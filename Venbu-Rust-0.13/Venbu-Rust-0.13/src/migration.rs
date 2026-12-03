@@ -564,6 +564,21 @@ fn merge_tree(src:&Path,dst:&Path,archive:&Path,game:&Path,depth:u8,files:&mut u
   assert!(a.join("mods/one.jar").is_file()&&b.join("mods/duplicate.jar").is_file());
   assert_eq!(fs::read_dir(d.path().join("imports")).unwrap().count(),1);
  }
+ #[test]fn merges_texture_only_profile_with_two_hundred_mods(){
+  let d=tempfile::tempdir().unwrap();let textures=d.path().join("textures");let modded=d.path().join("modded");
+  let mut names=Vec::new();
+  for i in 0..4{let name=format!("pack-{i}");let path=textures.join("resourcepacks").join(&name);fs::create_dir_all(&path).unwrap();fs::write(path.join("pack.mcmeta"),b"{}").unwrap();names.push(format!("file/{name}"));}
+  fs::write(textures.join("options.txt"),format!("resourcePacks:{}\n",serde_json::to_string(&names).unwrap())).unwrap();
+  fs::create_dir_all(modded.join("mods")).unwrap();
+  for i in 0..200{jar(&modded.join("mods").join(format!("mod-{i}.jar")),&format!("testmod_{i}"));}
+  let out=merge_ready(&[textures.clone(),modded.clone()],&d.path().join("imports"),"1.21.4","vanilla").unwrap();
+  assert_eq!(out.loader,Some("fabric"));
+  assert_eq!(crate::mod_library::scan(&out.path).unwrap().iter().filter(|m|m.enabled).count(),200);
+  assert_eq!(fs::read_dir(out.path.join("resourcepacks")).unwrap().count(),4);
+  let options=fs::read_to_string(out.path.join("options.txt")).unwrap();
+  let selected:Vec<String>=serde_json::from_str(option_value(&options,"resourcePacks").unwrap()).unwrap();assert_eq!(selected,names);
+  assert_eq!(fs::read_dir(modded.join("mods")).unwrap().count(),200);
+ }
  #[test]fn duplicate_sources_and_failed_source_do_not_publish_partial_merge(){
   let d=tempfile::tempdir().unwrap();let a=d.path().join("a");fs::create_dir_all(a.join("mods")).unwrap();jar(&a.join("mods/a.jar"),"a");
   let root=d.path().join("imports");assert!(merge_ready(&[a.clone(),a.clone()],&root,"1.21.4","fabric").is_err());assert!(merge_ready(&[a,d.path().join("missing")],&root,"1.21.4","fabric").is_err());assert_eq!(fs::read_dir(root).unwrap().count(),0);
