@@ -4,8 +4,8 @@ const TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  let mut z=zip::ZipArchive::new(input)?;
  let meta:serde_json::Value={let f=z.by_name("fabric.mod.json")?;serde_json::from_reader(f.take(1024*1024))?};
- if meta["id"]!="venbu_core"||meta["version"]!="1.5.0"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
- for class in ["RenderMixin","DebugHudMixin","AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","ChunkUploadMixin","WorldRenderScopeMixin","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","SpriteLookupMixin","ParticleSpriteMixin"]{
+ if meta["id"]!="venbu_core"||meta["version"]!="1.5.1"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
+ for class in ["RenderMixin","DebugHudMixin","AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","ChunkUploadMixin","WorldRenderScopeMixin","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","SpriteLookupMixin","ParticleSpriteMixin","OcclusionManager"]{
   let name=format!("pl/venbu/core/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;
   if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core class".into())}
  }
@@ -13,7 +13,7 @@ fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
 }
 pub fn run()->R<()>{
  let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Missing launcher parent")?;
- check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.0.jar")),"1.21.4")?;
+ check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.1.jar")),"1.21.4")?;
  let core=parent.join("core-versions");
  if core.exists(){for v in TARGETS{check_jar(fs::File::open(core.join(format!("venbu-core-{v}.jar")))?,v)?;}}
  let data=serde_json::to_vec(&crate::Config::default())?;let _:crate::Config=serde_json::from_slice(&data)?;
