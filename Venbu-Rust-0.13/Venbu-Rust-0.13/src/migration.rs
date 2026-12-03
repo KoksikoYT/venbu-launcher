@@ -216,7 +216,14 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
    skipped.push(name.to_string_lossy().into_owned());continue;
   }
   let p=if lower=="mods"{chosen.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||entry.path())}else{entry.path()};
-  copy(&p,&stage.join(&name),0,&mut n,&mut bytes,&mut skipped)?;
+  let target=stage.join(&name);let before=(n,bytes);
+  if let Err(e)=copy(&p,&target,0,&mut n,&mut bytes,&mut skipped){
+   // A locked optional launcher file must not discard the copied game data.
+   // Core game directories and settings remain strict: report rather than silently lose them.
+   if ROOTS.iter().any(|key|key.eq_ignore_ascii_case(&lower)){return Err(e)}
+   if let Ok(meta)=fs::symlink_metadata(&target){if meta.is_dir(){fs::remove_dir_all(&target)?;}else{fs::remove_file(&target)?;}}
+   (n,bytes)=before;skipped.push(format!("Pominięto opcjonalny wpis {}: {e}",name.to_string_lossy()));
+  }
  }
  // Preserve original version-set tree when importing a selected nested mod folder,
  // without making other incompatible sets active.
@@ -226,7 +233,7 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
  // Merge only the selected version's nested packs into the directory Minecraft reads.
  let selected=chosen.as_ref().map(|(_,p)|p.as_path());let version=selected_version(&src,selected,mc);
  let mut extra_packs=0;
- for source in pack_sources(&src,selected,&version){extra_packs+=merge_pack_tree(&source,&stage.join("resourcepacks"),&version,&mut n,&mut bytes,&mut skipped)?;}
+ for source in pack_sources(&src,selected,&version){match merge_pack_tree(&source,&stage.join("resourcepacks"),&version,&mut n,&mut bytes,&mut skipped){Ok(count)=>extra_packs+=count,Err(e)=>skipped.push(format!("Nie udało się odzyskać wszystkich zagnieżdżonych paczek z {}: {e}",source.display()))}}
  // Only normalize options when a valid pack was recovered or the source uses
  // a version-specific options file. Root-level ordinary imports stay byte exact.
  if extra_packs>0||selected.is_some(){match version_options(&src,selected,&version).and_then(|options|match options{Some(text)=>write_pack_options(&stage,&text,false),None=>Ok(false)}){Ok(_)=>{},Err(e)=>skipped.push(format!("Nie udało się odtworzyć aktywacji paczek: {e}"))}}
@@ -315,5 +322,51 @@ pub fn previous_imports(root:&Path)->Vec<PathBuf>{let mut out=Vec::new();if let 
  }
  #[test]fn invalid_source_creates_import_root_and_reports_reason(){
   let d=tempfile::tempdir().unwrap();let src=d.path().join("empty");fs::create_dir(&src).unwrap();let root=d.path().join("fresh/imports");let err=import_version(&src,&root,"1.21.4").unwrap_err();assert!(err.contains("Nie znaleziono danych gry"));assert!(root.is_dir());assert_eq!(fs::read_dir(root).unwrap().count(),0);
+ }
+}
+
+#[derive(Debug)]
+pub struct ImportOutcome{
+ pub files:usize,
+ pub path:PathBuf,
+ pub loader:Option<&'static str>,
+ pub notes:Vec<String>,
+}
+pub fn import_ready(source:&Path,root:&Path,mc:&str)->Result<ImportOutcome,String>{
+ let(files,path)=import_version(source,root,mc)?;
+ let mut notes=Vec::new();
+ // Use only an unambiguous version group in the new Venbu-owned copy.
+ match crate::mod_sets::folders(&path){
+  Ok(sets) if !sets.is_empty()=>match crate::mod_sets::auto_choice(&path,mc){
+   Ok(Some(group))=>match crate::mod_sets::activate(&path,&group,root){Ok(_)=>notes.push("Aktywowano zestaw modów wybranej wersji.".to_owned()),Err(e)=>notes.push(format!("Pliki skopiowano, ale nie udało się aktywować zestawu: {e}"))},
+   Ok(None)=>notes.push("Wykryto kilka zestawów lub brak zgodnej wersji. Wybierz zestaw w zakładce Mody.".to_owned()),
+   Err(e)=>notes.push(format!("Weryfikacja zestawu: {e}")),
+  },
+  Ok(_)=>{},
+  Err(e)=>notes.push(format!("Weryfikacja folderów modów: {e}")),
+ }
+ let loader=match crate::mod_library::scan(&path){
+  Ok(rows)=>crate::mod_library::detected_loader(rows.iter().filter(|m|m.enabled)),
+  Err(e)=>{notes.push(format!("Odczyt metadanych modów: {e}"));None}
+ };
+ // Report partial pack/optional-file recovery instead of claiming all files moved.
+ if let Ok(meta)=safe_meta(&path.join("venbu-import-report.txt")){
+  if meta.len()<=1024*1024{
+   if let Ok(report)=fs::read_to_string(path.join("venbu-import-report.txt")){
+    if report.contains("Pominięto opcjonalny wpis")||report.contains("Nie udało się odzyskać")||report.contains("Nie udało się odtworzyć"){notes.push("Część dodatkowych danych nie została odzyskana. Sprawdź venbu-import-report.txt.".to_owned());}
+   }
+  }
+ }
+ Ok(ImportOutcome{files,path,loader,notes})
+}
+#[cfg(test)]mod ready_import_tests{use super::*;use std::io::Write;
+ #[test]fn complete_import_from_auto_discovered_launcher_activates_version(){
+  let d=tempfile::tempdir().unwrap();let game=d.path().join(".ogulniega");let mods=game.join("mods/1.21.4 sodium");
+  fs::create_dir_all(&mods).unwrap();fs::create_dir_all(game.join("resourcepacks/1.21.4/PvP")).unwrap();fs::create_dir_all(game.join("saves/world")).unwrap();
+  let original=mods.join("example.jar");let mut jar=zip::ZipWriter::new(fs::File::create(&original).unwrap());jar.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();jar.write_all(br#"{"id":"example","version":"1"}"#).unwrap();jar.finish().unwrap();
+  fs::write(game.join("resourcepacks/1.21.4/PvP/pack.mcmeta"),b"{}").unwrap();fs::write(game.join("saves/world/level.dat"),b"world").unwrap();fs::write(game.join("options.txt"),b"resourcePacks:[\"file/PvP\"]\n").unwrap();
+  let discovered=crate::import_discovery::manual(game.clone()).unwrap();assert_eq!(discovered.candidates.len(),1);
+  let result=import_ready(&discovered.candidates[0].source,&d.path().join("fresh/Venbu/imports"),"1.21.4").unwrap();
+  assert_eq!(result.loader,Some("fabric"));assert!(result.path.join("mods/example.jar").is_file());assert!(result.path.join("resourcepacks/PvP/pack.mcmeta").is_file());assert!(result.path.join("saves/world/level.dat").is_file());assert!(original.is_file());assert!(result.notes.iter().any(|n|n.contains("Aktywowano")));
  }
 }
