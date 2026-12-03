@@ -60,18 +60,55 @@ pub fn draw_icon(p:&egui::Painter,c:egui::Pos2,kind:usize,color:egui::Color32,si
   _=>{line(&[(-8.,7.),(-8.,2.),(-4.,2.),(-4.,7.)]);line(&[(-2.,7.),(-2.,-3.),(2.,-3.),(2.,7.)]);line(&[(4.,7.),(4.,-8.),(8.,-8.),(8.,7.)]);}
  }
 }
+// Window controls share the existing Venbu header; no secondary title bar.
+// Drag hit testing is restricted to unused header space, never to buttons.
+fn window_control(ui:&mut egui::Ui,kind:usize,maximized:bool)->egui::Response{
+ let (rect,response)=ui.allocate_exact_size(egui::vec2(34.,36.),egui::Sense::click());
+ let p=ui.painter_at(rect);
+ let hovered=response.hovered();let pressed=response.is_pointer_button_down_on();
+ let fill=if kind==2&&hovered{if pressed{egui::Color32::from_rgb(151,37,43)}else{egui::Color32::from_rgb(190,44,53)}}else if pressed{egui::Color32::from_rgb(53,54,59)}else if hovered{egui::Color32::from_rgb(39,40,44)}else{egui::Color32::TRANSPARENT};
+ p.rect_filled(rect.shrink(1.),7.,fill);
+ let center=rect.center();let color=if hovered{egui::Color32::WHITE}else{egui::Color32::from_rgb(166,169,177)};
+ let stroke=egui::Stroke::new(1.55,color);
+ match kind{
+  0=>{p.line_segment([center+egui::vec2(-5.5,2.),center+egui::vec2(5.5,2.)],stroke);},
+  1 if maximized=>{
+   let back=egui::Rect::from_center_size(center+egui::vec2(2.,-2.),egui::vec2(9.,9.));
+   p.line_segment([back.left_top(),back.right_top()],stroke);
+   p.line_segment([back.right_top(),back.right_bottom()],stroke);
+   let front=egui::Rect::from_center_size(center+egui::vec2(-2.,2.),egui::vec2(9.,9.));
+   p.rect_stroke(front,1.,stroke,egui::StrokeKind::Inside);
+  },
+  1=>{p.rect_stroke(egui::Rect::from_center_size(center,egui::vec2(11.,11.)),1.,stroke,egui::StrokeKind::Inside);},
+  _=>{p.line_segment([center+egui::vec2(-4.5,-4.5),center+egui::vec2(4.5,4.5)],stroke);p.line_segment([center+egui::vec2(-4.5,4.5),center+egui::vec2(4.5,-4.5)],stroke);}
+ }
+ let tip=match kind{0=>"Minimalizuj",1 if maximized=>"Przywróć",1=>"Maksymalizuj",_=>"Zamknij"};
+ response.on_hover_text(tr(tip))
+}
 pub fn navigation(app:&mut App,ctx:&egui::Context){
+ let maximized=ctx.input(|i|i.viewport().maximized.unwrap_or(false));
  egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(egui::Color32::from_rgb(17,18,20)).inner_margin(14).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
   ui.horizontal(|ui|{
    ui.image((app.logo.id(),egui::vec2(46.,46.)));
    ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
    ui.add_space(8.);ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(13.).color(MUTED));
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+    ui.spacing_mut().item_spacing.x=4.;
+    if window_control(ui,2,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+    if window_control(ui,1,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));}
+    if window_control(ui,0,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));}
+    ui.add_space(7.);ui.separator();ui.add_space(7.);
     let ready=app.can_play();
     if button(ui,tr("GRAJ"),0,164.,48.,true,ready).on_hover_text(if ready{tr("GRAJ")}else{tr("Zaloguj się do Microsoft, aby zagrać.")}).clicked(){app.play();}
     let nick=app.account.as_ref().map(|a|a.name.as_str()).unwrap_or(tr("Nie zalogowano")).to_owned();
     let nick_short=nick.chars().take(24).collect::<String>();
     if button(ui,&nick_short,8,194.,44.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}
+    let width=ui.available_width().max(0.);
+    if width>0.{
+     let (_,drag)=ui.allocate_exact_size(egui::vec2(width,48.),egui::Sense::click_and_drag());
+     if drag.double_clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));}
+     else if drag.drag_started(){ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);}
+    }
    });
   });
  });
