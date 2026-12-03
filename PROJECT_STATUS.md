@@ -219,3 +219,7 @@ Project owner reports successful hands-on tests of GPU timing, debug HUD caching
 - Added stable updater regression case for 2.7.1 to 2.7.2; production endpoint still requires a public stable release with the verified Windows ZIP asset. No public release authorized or published in this change. Live upgrade and Windows UI remain to be tested.
 
 - Fixed premature successful launch detection: Java game subprocess uses CREATE_NO_WINDOW and redirected logs, launch completion requires a visible responsive GLFW/LWJGL window owned by the game PID for three consecutive observations. A 120-second window timeout keeps the launcher open and preserves the still-running child; no automatic forced termination. Actual game hang cause requires local game logs and Windows smoke test.
+
+## 2.7.3 candidate
+- MODY now scans only live mods, excludes archived import and activation backups, and deduplicates visible identities with direct enabled copies preferred. Original files untouched. Regression fixture includes 421 archived files and duplicate live copies.
+- Optional diagnostic safe start disables Core hooks, JVM agent and ZGC; preserves imported mods and settings. Added shortcut to local logs. The reported failure to open Minecraft within 120 seconds is not yet root-caused; obtain the local game log and test on Windows before claiming resolution or publishing this candidate.
