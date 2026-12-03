@@ -51,12 +51,12 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
   match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),stamp:None})}
  }Ok(())
 }
-fn scan_impl(dir:&Path,recursive:bool,previous:&[ModFile])->R<Vec<ModFile>>{
+fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])->R<Vec<ModFile>>{
  let root=dir.join("mods");
  let previous:HashMap<&Path,&ModFile>=previous.iter().map(|m|(m.path.as_path(),m)).collect();
  let mut rows=Vec::new();let mut budget=500000;
  match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,0,&mut budget,&mut rows,&previous)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
- if recursive&&dir.is_dir(){
+ if recursive&&include_archives&&dir.is_dir(){
   // Retain visibility of archived version sets after activation; these are not runtime mods.
   for e in fs::read_dir(dir)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();let p=e.path();
    if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,0,&mut budget,&mut rows,&previous)?;}
@@ -64,11 +64,13 @@ fn scan_impl(dir:&Path,recursive:bool,previous:&[ModFile])->R<Vec<ModFile>>{
  }
  rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
 }
-pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false,&[])}
-pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,&[])}
+pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false,false,&[])}
+pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,true,&[])}
 // Reuse only successful metadata reads for unchanged paths on passive refresh.
 // Explicit refresh and operations that modify files always perform fresh reads.
-pub fn scan_all_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{if previous.is_empty(){scan_all(dir)}else{scan_impl(dir,true,previous)}}
+pub fn scan_all_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{if previous.is_empty(){scan_all(dir)}else{scan_impl(dir,true,true,previous)}}
+// The interactive mod manager must not traverse backup/archived sets.
+pub fn scan_live_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{scan_impl(dir,true,false,previous)}
 // Cached presentation data: rebuilding is necessary only when the scan
 // snapshot or the user's filter changes, never on every GUI frame.
 pub struct LibraryView{
@@ -93,9 +95,28 @@ impl LibraryView{
   Self::scoped_cached(rows,dir,query,filter,scope,current,groups)
  }
  // The live launcher always uses the game version; do not generate other folder tabs.
- pub fn current_only(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,current:&str,groups:Option<std::sync::Arc<Vec<(String,usize)>>>) -> Self{
-  let groups=groups.filter(|g|g.len()==1&&g[0].0==current).unwrap_or_else(||std::sync::Arc::new(vec![(current.to_owned(),rows.iter().filter(|m|!managed_component(m)&&version_matches(dir,m,current)).count())]));
-  Self::scoped_cached(rows,dir,query,filter,Some(current),current,groups)
+ pub fn current_only(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,current:&str,_groups:Option<std::sync::Arc<Vec<(String,usize)>>>) -> Self{
+  let root=dir.join("mods");
+  let mut candidates=rows.iter().enumerate().filter(|(_,m)|m.path.starts_with(&root)&&!managed_component(m)&&version_matches(dir,m,current)).map(|(i,_)|i).collect::<Vec<_>>();
+  // Runtime copies take priority; archived sets never appear. Stable ordering
+  // ensures searching or changing filters cannot select another copy of a mod.
+  candidates.sort_by_key(|&i|{let m=&rows[i];(if is_root_mod(dir,m){if m.enabled{0}else{1}}else if m.enabled{2}else{3},i)});
+  let mut seen=BTreeSet::new();let mut names=BTreeSet::new();let mut chosen=Vec::new();
+  for i in candidates{let m=&rows[i];
+   if m.ids.is_empty(){let name=disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase();if !names.insert(name){continue}}
+   else{if m.ids.iter().any(|id|seen.contains(&id.to_ascii_lowercase())){continue}seen.extend(m.ids.iter().map(|id|id.to_ascii_lowercase()));}
+   chosen.push(i);
+  }
+  chosen.sort_unstable();
+  let groups=std::sync::Arc::new(vec![(current.to_owned(),chosen.len())]);
+  let mut on=0;let mut off=0;let mut visible=Vec::new();
+  for &i in &chosen{let m=&rows[i];let direct=is_root_mod(dir,m);
+   if direct{if m.enabled{on+=1}else{off+=1}}
+   let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
+   if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(i);}
+  }
+  let loader=detected_loader(chosen.iter().map(|&i|&rows[i]).filter(|m|is_root_mod(dir,m)));
+  Self{rows,root,query:query.to_owned(),filter,scope:Some(current.to_owned()),current:current.to_owned(),groups,visible,on,off,loader}
  }
  pub fn scoped_cached(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str,groups:std::sync::Arc<Vec<(String,usize)>>)->Self{
   let root=dir.join("mods");
@@ -330,5 +351,31 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
   assert_eq!(ids(&disabled),["e"].into_iter().map(str::to_owned).collect());
   let empty=LibraryView::current_only(rows.clone(),game,"",0,"1.20.6",None);assert!(empty.visible.is_empty());assert_eq!(empty.groups.as_ref(),&vec![("1.20.6".into(),0)]);
   assert_eq!(scan_all(game).unwrap().len(),8);
+ }
+}
+
+#[cfg(test)]mod live_library_regression_tests{
+ use super::*;
+ fn jar(p:&Path,id:&str,rule:&str){fs::create_dir_all(p.parent().unwrap()).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"depends":{"minecraft":rule}})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn hundreds_of_archived_copies_never_inflate_pages(){
+  let d=tempfile::tempdir().unwrap();let p=d.path();
+  jar(&p.join("mods/a.jar"),"a","1.21.4");
+  jar(&p.join("mods/a-copy.jar.disabled"),"a","1.21.4");
+  jar(&p.join("mods/1.21.4/a-copy.jar"),"a","*");
+  jar(&p.join("mods/1.21.4/b.jar"),"b","*");
+  jar(&p.join("mods/1.21.3/wrong.jar"),"wrong","*");
+  jar(&p.join("mods/off.jar.disabled"),"off","1.21.4");
+  for n in 0..420{jar(&p.join(format!("venbu-mod-sets-{n}/1.21.4/copy.jar")), &format!("archive_{n}"),"*");}
+  jar(&p.join("venbu-imported-mod-sets/1.21.4/imported-copy.jar"),"archive_import","*");
+  let all=std::sync::Arc::new(scan_all(p).unwrap());assert_eq!(all.len(),427);
+  let live=std::sync::Arc::new(scan_live_cached(p,&all).unwrap());assert_eq!(live.len(),6);
+  for rows in [all.clone(),live.clone()]{
+   let v=LibraryView::current_only(rows.clone(),p,"",0,"1.21.4",None);
+   assert_eq!(v.visible.len(),3);assert_eq!((v.on,v.off),(1,1));assert_eq!(v.groups[0].1,3);
+   let v=LibraryView::current_only(rows.clone(),p,"",3,"1.21.4",None);assert_eq!(v.visible.len(),1);assert!(rows[v.visible[0]].ids.contains("b"));
+   let v=LibraryView::current_only(rows.clone(),p,"",2,"1.21.4",None);assert_eq!(v.visible.len(),1);assert!(rows[v.visible[0]].ids.contains("off"));
+   let v=LibraryView::current_only(rows.clone(),p,"",0,"1.21.3",None);assert_eq!(v.visible.len(),1);assert!(rows[v.visible[0]].ids.contains("wrong"));
+  }
+  assert_eq!(scan_all(p).unwrap().len(),427);
  }
 }
