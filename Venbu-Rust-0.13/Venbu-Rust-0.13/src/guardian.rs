@@ -56,6 +56,32 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn same_directory_rejected(){let d=tempfile::tempdir().unwrap();assert!(preflight(d.path(),d.path(),false).is_err());}#[test]fn status_is_local_and_bounded(){let d=tempfile::tempdir().unwrap();write_status(d.path(),"Game exited normally").unwrap();assert!(report(d.path(),d.path()).unwrap().contains("Game exited normally"));}}
 
+// A Java process alone is not proof of game startup. Require its visible,
+ // responsive LWJGL/GLFW window (not a Windows Terminal or console window).
+#[cfg(windows)]pub fn game_window_ready(pid:u32)->bool{
+ use std::ffi::c_void;
+ #[link(name="user32")]extern "system"{
+  fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,param:isize)->i32;
+  fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
+  fn IsWindowVisible(window:*mut c_void)->i32;
+  fn IsHungAppWindow(window:*mut c_void)->i32;
+  fn GetClassNameW(window:*mut c_void,name:*mut u16,max:i32)->i32;
+ }
+ struct Query{pid:u32,found:bool}
+ extern "system" fn check(window:*mut c_void,param:isize)->i32{
+  let q=unsafe{&mut *(param as *mut Query)};let mut owner=0;
+  unsafe{
+   GetWindowThreadProcessId(window,&mut owner);
+   if owner!=q.pid||IsWindowVisible(window)==0||IsHungAppWindow(window)!=0{return 1}
+   let mut name=[0u16;128];let n=GetClassNameW(window,name.as_mut_ptr(),name.len() as i32);
+   if n>0&&game_window_class(&String::from_utf16_lossy(&name[..n as usize])){q.found=true;return 0}
+  }1
+ }
+ let mut q=Query{pid,found:false};unsafe{EnumWindows(check,&mut q as *mut Query as isize);}q.found
+}
+#[cfg(not(windows))]pub fn game_window_ready(_:u32)->bool{false}
+fn game_window_class(class:&str)->bool{matches!(class,"GLFW30"|"LWJGL")}
+#[cfg(test)]mod startup_window_tests{use super::*;#[test]fn console_never_counts_as_game(){for c in ["ConsoleWindowClass","CASCADIA_HOSTING_WINDOW_CLASS","WindowsTerminal","SunAwtFrame",""]{assert!(!game_window_class(c))}assert!(game_window_class("GLFW30"));assert!(game_window_class("LWJGL"));}}
 #[cfg(windows)]fn window_hung(pid:u32)->bool{
  use std::ffi::c_void;
  #[link(name="user32")]extern "system"{
