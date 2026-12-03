@@ -1,0 +1,48 @@
+name: Publish verified Venbu 2.7.2 update
+on:
+  push:
+    branches: ['publish/2.7.2']
+    paths: ['.github/workflows/publish-272.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'MrVengance/venbu-launcher' && github.ref == 'refs/heads/publish/2.7.2'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: '47143690287'
+      EXPECTED_SHA: 'a34cdf2c8ec9510f47c7dce291e8ea2e7ac38e8b'
+      TAG: v2.7.2
+    steps:
+      - name: Confirm exact successful build and packaging jobs
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .status == "completed"'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" | jq -se '[.[].jobs[] | select(.name == "build" or .name == "package" or (.name | startswith("core-matrix (")))] | length == 8 and all(.[]; .conclusion == "success")'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47143690287
+          name: venbu-release-ready
+          path: release-ready
+      - name: Verify and publish existing matching draft by numeric release ID
+        run: |
+          set -euo pipefail
+          cd release-ready
+          sha256sum --check venbu-windows-x64.zip.sha256
+          unzip -t venbu-windows-x64.zip
+          expected="sha256:$(sha256sum venbu-windows-x64.zip | cut -d' ' -f1)"
+          size="$(stat -c %s venbu-windows-x64.zip)"
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add')"
+          match="$(jq -ce --arg tag "$TAG" --arg sha "$EXPECTED_SHA" '[.[] | select(.tag_name == $tag and .target_commitish == $sha)] | if length == 1 then .[0] else error("Expected exactly one matching release") end' <<< "$releases")"
+          id="$(jq -er '.id' <<< "$match")"
+          jq -e --arg digest "$expected" --argjson size "$size" '[.assets[] | select(.name == "venbu-windows-x64.zip" and .state == "uploaded" and .digest == $digest and .size == $size)] | length == 1' <<< "$match"
+          if jq -e '.draft == true' <<< "$match" >/dev/null; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$TAG" --arg digest "$expected" '.tag_name == $tag and .draft == false and .prerelease == false and any(.assets[]; .name == "venbu-windows-x64.zip" and .digest == $digest)'
