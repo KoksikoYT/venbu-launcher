@@ -34,3 +34,21 @@ if (mc in ['1.20.6', '1.21', '1.21.1']) {
  sourceSets.main.java.setSrcDirs([adapted])
  tasks.named('compileJava') { dependsOn tasks.named('adaptVenbuSources') }
 }
+
+// Universal JVM diagnostics are intentionally separate from Minecraft mixins.
+tasks.register('compileUniversalAgent', JavaCompile) {
+ source = fileTree('src/universal/java') { include '**/*.java' }
+ classpath = files()
+ destinationDirectory = layout.buildDirectory.dir('classes/universal')
+ javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(21) }
+ options.release = 8
+ options.encoding = 'UTF-8'
+}
+tasks.register('universalAgent', Jar) {
+ dependsOn tasks.named('compileUniversalAgent')
+ from(tasks.named('compileUniversalAgent').flatMap { it.destinationDirectory })
+ archiveFileName = 'venbu-universal-agent.jar'
+ destinationDirectory = layout.buildDirectory.dir('libs')
+ manifest { attributes('Premain-Class': 'pl.venbu.universal.UniversalAgent') }
+}
+tasks.named('build') { dependsOn tasks.named('universalAgent') }
