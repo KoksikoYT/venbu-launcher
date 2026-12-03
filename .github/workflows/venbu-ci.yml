@@ -58,6 +58,11 @@ jobs:
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path core/build/libs/venbu-core-1.5.1.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
+      - name: Smoke test universal JVM diagnostics
+        run: |
+          $output = java '-javaagent:core/build/libs/venbu-universal-agent.jar' -version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch 'VENBU_UNIVERSAL heap_mib=') { throw 'Universal Core smoke test failed' }
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
