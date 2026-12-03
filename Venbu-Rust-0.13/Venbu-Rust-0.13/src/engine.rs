@@ -7,6 +7,29 @@ type R<T> = Result<T,Box<dyn std::error::Error>>;
 pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;Ok(m["versions"].as_array().ok_or("Missing versions")?.iter().filter_map(|v|Some((v["id"].as_str()?.to_owned(),v["type"].as_str()?.to_owned()))).collect())}
 fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(180)).build()?)}
 fn json(c:&reqwest::blocking::Client,url:&str)->R<Value>{Ok(c.get(url).send()?.error_for_status()?.json()?)}
+const MANIFEST_LIMIT:u64=8*1024*1024;
+fn manifest_has_version(v:&Value,mc:&str)->bool{
+ v["versions"].as_array().is_some_and(|a|a.iter().any(|e|e["id"].as_str()==Some(mc)&&e["sha1"].as_str().is_some_and(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit()))))
+}
+fn launch_manifest(c:&reqwest::blocking::Client,root:&Path,mc:&str)->R<Value>{
+ let dir=root.join("metadata");fs::create_dir_all(&dir)?;
+ if !plain_meta(&dir)?.is_dir(){return Err("Invalid metadata directory".into())}
+ let path=dir.join("version-manifest-v2.json");
+ if let Ok(meta)=plain_meta(&path){
+  if meta.is_file()&&meta.len()<=MANIFEST_LIMIT&&meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|age|age<std::time::Duration::from_secs(900)){
+   if let Ok(file)=fs::File::open(&path){if let Ok(v)=serde_json::from_reader::<_,Value>(file.take(MANIFEST_LIMIT+1)){if manifest_has_version(&v,mc){return Ok(v)}}}
+  }
+ }
+ let mut bytes=Vec::new();c.get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json").send()?.error_for_status()?.take(MANIFEST_LIMIT+1).read_to_end(&mut bytes)?;
+ if bytes.len() as u64>MANIFEST_LIMIT{return Err("Version manifest exceeds size limit".into())}
+ let v:Value=serde_json::from_slice(&bytes)?;
+ if !manifest_has_version(&v,mc){return Err("Version missing from official manifest".into())}
+ use std::io::Write;
+ let mut tmp=tempfile::NamedTempFile::new_in(&dir)?;tmp.write_all(&bytes)?;tmp.as_file().sync_all()?;
+ if fs::symlink_metadata(&path).is_ok()&&!plain_meta(&path)?.is_file(){return Err("Invalid manifest cache".into())}
+ tmp.persist(&path)?;
+ Ok(v)
+}
 fn s(v:&Value)->R<&str>{v.as_str().ok_or_else(||"Missing metadata field".into())}
 fn replace_verified(tmp:&Path,dest:&Path)->R<()>{
  let meta=match fs::symlink_metadata(dest){Ok(_)=>plain_meta(dest)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{fs::rename(tmp,dest)?;return Ok(())},Err(e)=>return Err(e.into())};
@@ -388,6 +411,18 @@ fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{
  }
  Ok(format!("{:x}",h.finalize()))
 }
+// Query candidate metadata concurrently, while preserving deterministic installation order.
+fn pack_catalog(c:&reqwest::blocking::Client,projects:&[&str],mc:&str,loader:&str)->R<HashMap<String,Result<Vec<Value>,String>>>{
+ let mut results=HashMap::new();
+ for batch in projects.chunks(4){
+  std::thread::scope(|scope|->R<()>{
+   let handles=batch.iter().map(|&slug|scope.spawn(move||(slug.to_owned(),project_versions(c,slug,mc,loader).map_err(|e|e.to_string())))).collect::<Vec<_>>();
+   for h in handles{let (slug,result)=h.join().map_err(|_|"FPS catalog worker panic")?;results.insert(slug,result);}
+   Ok(())
+  })?;
+ }
+ Ok(results)
+}
 fn fps_cache_matches(path:&Path,key:&str)->bool{
  if !plain_meta(path).is_ok_and(|m|m.is_file()&&m.len()<=256){return false}
  let Ok(meta)=fs::metadata(path)else{return false};
@@ -413,6 +448,8 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  if fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
  restore_fps_mods(dir,mc,loader)?;
  let result=install_projects(dir,mc,loader,FPS_PROJECTS,true)?;
+ let updates=auto_update_pack(dir,mc,loader)?;
+ let result=format!("{result}\n{updates}");
  let key=fps_fingerprint(dir,mc,loader)?;
  if fs::symlink_metadata(&cache).is_ok()&&!plain_meta(&cache)?.is_file(){return Err("Nieprawidłowy cache paczki FPS".into())}
  use std::io::Write;
@@ -436,9 +473,12 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let stage=dir.join(format!(".venbu-mods-{stamp}"));fs::create_dir(&stage)?;
  let result=(||->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
+  let candidates=projects.iter().copied().filter(|p|!(*p=="embeddium"&&matches!(loader,"fabric"|"quilt"))).collect::<Vec<_>>();
+  let mut catalog=if managed_pack{pack_catalog(&c,&candidates,mc,loader)?}else{HashMap::new()};
   for &slug in projects{
    if managed_pack&&((slug=="sodium"&&occupied.contains("embeddium"))||(slug=="embeddium"&&(occupied.contains("sodium")||matches!(loader,"fabric"|"quilt")))){continue}
-   let mut versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{if managed_pack{return Err(format!("Nie można zweryfikować projektu FPS {slug}: {e}").into())}skipped.push(format!("{slug}: {e}"));continue}};
+   let lookup=if managed_pack{catalog.remove(slug).unwrap_or_else(||Err("Brak metadanych projektu".into()))}else{project_versions(&c,slug,mc,loader).map_err(|e|e.to_string())};
+   let mut versions=match lookup{Ok(v)=>v,Err(e)=>{if managed_pack{return Err(format!("Nie można zweryfikować projektu FPS {slug}: {e}").into())}skipped.push(format!("{slug}: {e}"));continue}};
    let mut reconcile_existing=None;
    if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){
     if !compatible(old,mc,loader){skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));continue}
@@ -483,7 +523,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:
 #[cfg(test)] mod resolver_tests{use super::*;#[test]fn dependency_cache_reuses_metadata(){let c=client().unwrap();let mut cache=DependencyCache::default();let v=serde_json::json!({"id":"v1","project_id":"p1"});cache.exact.insert("v1".into(),v.clone());cache.latest.insert("p1".into(),v.clone());assert_eq!(cache.get(&c,Some("v1"),Some("p1"),"1.21.4","fabric").unwrap(),v);assert_eq!(cache.get(&c,None,Some("p1"),"1.21.4","fabric").unwrap(),v);assert!(cache.get(&c,None,None,"1.21.4","fabric").is_err());}#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
 pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
  crate::guardian::preflight(root,dir,a.is_some())?;
- let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};// Fail before expensive downloads on a known mod mismatch; repair mode remains read-only.
+ let manifest=launch_manifest(&c,root,mc)?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};// Fail before expensive downloads on a known mod mismatch; repair mode remains read-only.
  if a.is_some(){
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
@@ -493,7 +533,10 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
   if loader!="vanilla"{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods(dir,mc,loader)?;progress(&report);let issues=crate::mod_library::preflight(dir,mc,loader)?;if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}
  }
  progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
-progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
+progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;
+ let required=jobs.iter().filter_map(|(h,size)|size.map(|n|(h,n))).filter(|(h,n)|!plain_meta(&assets.join("objects").join(&h[..2]).join(h)).is_ok_and(|m|m.is_file()&&m.len()==*n)).fold(0u64,|sum,(_,n)|sum.saturating_add(n));
+ crate::guardian::require_download_space(&assets,required)?;
+ let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
  let workers=crate::performance::asset_workers(crate::performance::logical_cpus(),jobs.len());
  let mut handles=vec![];
@@ -820,7 +863,38 @@ pub fn check_mod_updates(dir:&Path,mc:&str,loader:&str)->R<String>{
  else{Ok(format!("Updates available ({}). Existing files unchanged.\n{}",found.len(),found.join("\n")))}
 }
 
-pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
+fn reverse_update_compatible(known:&std::collections::BTreeMap<String,Value>,project:&str,old:&Value,new:&Value)->bool{
+ for (other,v) in known{if other==project{continue}
+  for dep in v["dependencies"].as_array().into_iter().flatten(){
+   if dep["dependency_type"]!="required"{continue}
+   if let Some(exact)=dep["version_id"].as_str(){
+    if (dep["project_id"].as_str()==Some(project)||old["id"].as_str()==Some(exact))&&new["id"].as_str()!=Some(exact){return false}
+   }
+  }
+ }
+ true
+}
+fn auto_update_pack(dir:&Path,mc:&str,loader:&str)->R<String>{
+ use crate::mod_library as lib;
+ let c=client()?;let rows=lib::scan(dir)?;
+ let known=installed_versions(&c,&rows)?;
+ let mut updated=0;let mut deferred=0;
+ for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&m.name.starts_with("venbu-fps-")&&lib::managed_fps(m)){
+  if updated>=4{break}
+  let hash=file_hash(&row.path)?;
+  let Some((project,old))=known.iter().find(|(_,v)|v["files"].as_array().is_some_and(|fs|fs.iter().any(|f|f["hashes"]["sha1"].as_str()==Some(hash.as_str()))))else{continue};
+  let versions=match project_versions(&c,project,mc,loader){Ok(v)=>v,Err(_)=>{deferred+=1;continue}};
+  let Some(new)=versions.first()else{continue};
+  if new["id"]==old["id"]||!new["date_published"].as_str().zip(old["date_published"].as_str()).is_some_and(|(a,b)|a>b){continue}
+  match update_project_impl(dir,mc,loader,project,true){
+   Ok(_)=>updated+=1,
+   Err(e)=>{if !plain_meta(&row.path).is_ok_and(|m|m.is_file())||file_hash(&row.path)?!=hash{return Err(format!("Aktualizacja paczki wymaga naprawy: {e}").into())}deferred+=1;}
+  }
+ }
+ Ok(format!("FPS Pack: {updated} bezpiecznych aktualizacji, {deferred} odłożonych; limit 4 na cykl."))
+}
+pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{update_project_impl(dir,mc,loader,project,false)}
+fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)->R<String>{
  use crate::mod_library as lib;
  let c=client()?;let rows=lib::scan(dir)?;
  let known=installed_versions(&c,&rows)?;
@@ -833,12 +907,14 @@ pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  let mut matches=Vec::new();
  for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!m.ids.contains("venbu_core")){let hash=file_hash(&row.path)?;if old_hashes.contains(hash.as_str()){matches.push((row,hash));}}
  let [(previous,previous_hash)]=matches.as_slice()else{return Err("Expected exactly one installed project JAR".into())};
- if lib::managed_component(previous){return Err("Ten komponent aktualizuje Venbu FPS Pack".into())}
+ if managed{if !previous.name.starts_with("venbu-fps-")||!lib::managed_fps(previous)||previous.ids.contains("venbu_core"){return Err("Not a launcher-managed FPS JAR".into())}}
+ else if lib::managed_component(previous){return Err("Ten komponent aktualizuje Venbu FPS Pack".into())}
+ if !reverse_update_compatible(&known,project,old,&new){return Err("Existing mod requires the installed version".into())}
  let mut trial=known.clone();trial.remove(project);
  let mut cache=DependencyCache::default();resolve_version(&c,new.clone(),mc,loader,&mut trial,&mut cache)?;validate_conflicts(&trial)?;
  if trial.keys().any(|key|!known.contains_key(key)){return Err("Update requires additional mods. Install the required dependencies first.".into())}
  let f=new["files"].as_array().and_then(|a|a.iter().find(|f|f["primary"]==true).or_else(||a.first())).ok_or("No mod file")?;
- let name=s(&f["filename"])?;let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
+ let original=s(&f["filename"])?;safe_mod_filename(original)?;let owned=if managed{format!("venbu-fps-{original}")}else{original.to_owned()};let name=owned.as_str();let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
  if !lib::active_name(name)||hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid mod file metadata".into())}
  let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com"){return Err("Invalid Modrinth file URL".into())}
  let stage=tempfile::Builder::new().prefix(".venbu-update-mod-").tempdir_in(dir)?;
@@ -888,3 +964,5 @@ fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
 #[cfg(test)]mod interrupted_download_tests{use super::*;#[test]fn corrupt_transfer_preserves_existing_file(){let d=tempfile::tempdir().unwrap();let target=d.path().join("game.jar");fs::write(&target,b"old").unwrap();let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{use std::io::{BufRead,Write};let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);let mut served=0;while served<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}}let _=socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");served+=1;},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}served});let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let expected=format!("{:x}",Sha1::digest(b"good"));let result=download(&client,&format!("http://{addr}/game.jar"),&target,&expected);assert_eq!(server.join().unwrap(),3);assert!(result.is_err());assert_eq!(fs::read(&target).unwrap(),b"old");assert_eq!(fs::read_dir(d.path()).unwrap().count(),1);}}
 
 #[cfg(test)]mod fps_pack_tests{use super::*;#[test]fn mandatory_pack_cache_changes_when_managed_file_changes(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let empty=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();let p=mods.join("venbu-fps-test.jar");fs::write(&p,b"first").unwrap();let added=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();assert_ne!(empty,added);fs::write(&p,b"other").unwrap();assert_ne!(added,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());fs::remove_file(p).unwrap();assert_eq!(empty,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());assert_ne!(empty,fps_fingerprint(d.path(),"1.21.3","fabric").unwrap());}}
+
+#[cfg(test)]mod smart_pack_v2_tests{use super::*;#[test]fn reverse_exact_requirements_are_protected(){let old=serde_json::json!({"id":"old"});let new=serde_json::json!({"id":"new"});let mut known=std::collections::BTreeMap::new();known.insert("other".to_owned(),serde_json::json!({"dependencies":[{"dependency_type":"required","project_id":"pack","version_id":"old"}]}));assert!(!reverse_update_compatible(&known,"pack",&old,&new));assert!(reverse_update_compatible(&known,"pack",&old,&old));known.insert("other".to_owned(),serde_json::json!({"dependencies":[{"dependency_type":"required","project_id":"pack"}]}));assert!(reverse_update_compatible(&known,"pack",&old,&new));}#[test]fn manifest_has_valid_checksum(){let good=serde_json::json!({"versions":[{"id":"1.21.4","sha1":"0123456789012345678901234567890123456789"}]});assert!(manifest_has_version(&good,"1.21.4"));assert!(!manifest_has_version(&good,"1.21.3"));assert!(!manifest_has_version(&serde_json::json!({"versions":[{"id":"1.21.4","sha1":"bad"}]}),"1.21.4"));}}
