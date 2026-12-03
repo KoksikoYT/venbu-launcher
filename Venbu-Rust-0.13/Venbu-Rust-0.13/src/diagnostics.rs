@@ -2,6 +2,8 @@ use std::{fs,io::{Read,Seek,SeekFrom},path::Path};
 fn classify(log:&str)->Vec<&'static str>{
  let l=log.to_ascii_lowercase();let mut findings=Vec::new();
  for (patterns,msg) in [
+  (&["stacktraceelement.getfilename()\" is null"][..],"Wtórna awaria raportu Minecraft; pierwotny wyjątek może być ukryty."),
+  (&["redirect conflict. skipping vanillafix.crashui.mixins.json"][..],"Konflikt VanillaFix i NotEnoughCrashes; przetestuj bez obu modów obsługi awarii."),
   (&["outofmemoryerror","could not reserve enough space"][..],"Problem z pamięcią JVM; sprawdź plan RAM."),
   (&["unsupportedclassversionerror"][..],"Niezgodna wersja Javy lub moda."),
   (&["mixinapplyerror","invalidmixinexception","mixin transformation"][..],"Możliwy konflikt Mixin; sprawdź zgodność modów."),
@@ -59,3 +61,5 @@ pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
 #[cfg(test)]mod support_tests{use super::*;#[test]fn never_exports_raw_log(){let d=tempfile::tempdir().unwrap();let g=d.path().join("game");let r=d.path().join("report");fs::create_dir(&g).unwrap();fs::write(g.join("venbu-game.log"),b"OutOfMemoryError access_token=PRIVATE server=example.com").unwrap();support_report(&g,&r).unwrap();let p=fs::read_dir(r).unwrap().next().unwrap().unwrap().path();let text=fs::read_to_string(p).unwrap();assert!(text.contains("JVM"));assert!(!text.contains("PRIVATE"));assert!(!text.contains("example.com"));}}
 
 #[cfg(test)]mod universal_tests{use super::*;#[test]fn bounded_numeric_only(){assert!(universal_summary("VENBU_UNIVERSAL heap_mib=300 max_mib=1024 gc_ms=2 window_ms=20000").unwrap().contains("300/1024"));assert!(universal_summary("VENBU_UNIVERSAL heap_mib=900 max_mib=100 gc_ms=2 window_ms=20000").is_none());assert!(universal_summary("VENBU_UNIVERSAL access_token=PRIVATE").is_none());}}
+
+#[cfg(test)]mod crash_diagnostics_tests{use super::*;#[test]fn secondary_crash_is_not_original_cause(){let report=classify("Cannot invoke String.equals because the return value of \"java.lang.StackTraceElement.getFileName()\" is null");assert!(report.iter().any(|r|r.contains("Wtórna awaria")));assert!(classify("@Redirect conflict. Skipping vanillafix.crashui.mixins.json").iter().any(|r|r.contains("NotEnoughCrashes")));}}
