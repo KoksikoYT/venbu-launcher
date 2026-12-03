@@ -179,3 +179,5 @@ Project owner reports successful hands-on tests of GPU timing, debug HUD caching
 
 ## 2.5.1 — mandatory FPS Pack candidate
 - Expanded stable optimization candidates to 15 projects, with renderer exclusivity and per-version/loader resolution. Managed pack files and Core are excluded from the normal mod list and toggles. Existing personal mods are preserved; conflicting candidates are skipped and reported. Pack verification runs before launching modded Minecraft; explicit Vanilla retains its semantics. Local one-day cache is invalidated by game/loader/version and mod file metadata changes. Downloads retain hash verification; dependency files installed for the pack receive a reserved prefix. Core 1.3.0 source and runtime policy unchanged. No public release authorized.
+
+- Follow-up: FPS Pack is indicated outside the MODY tab; managed JAR content hashes participate in cache invalidation. Existing identified pack projects are reconciled for required direct dependencies, rather than blindly re-downloaded. Regression coverage added for cache invalidation.
