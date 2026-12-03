@@ -167,7 +167,7 @@ pub fn repair_packs(source:&Path,game:&Path,mc:&str)->Result<String,String>{
   Ok(format!("Zaimportowano {count} nowych paczek zasobów. {}. Istniejące pliki paczek zachowano.",if restored{"Przywrócono kolejność i aktywację paczek (kopia options.txt zachowana)"}else{"Nie zmieniono aktywacji; sprawdź listę paczek w Minecraft"}))
  };run().map_err(|e|e.to_string())
 }
-#[cfg(test)]fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{import_version(src,root,"1.21.4")}
+#[cfg(test)]pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{import_version(src,root,"1.21.4")}
 pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),String>{
  let run=||->io::Result<(usize,PathBuf)>{
  // A selected version-specific subfolder under mods is also a valid import source.
