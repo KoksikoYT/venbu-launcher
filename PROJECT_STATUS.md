@@ -168,3 +168,8 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Rollback handles a child exiting naturally between the final process check and termination attempt.
 - Disabled Discord IPC blocks on configuration changes instead of waking every ten seconds.
 - Development candidate only; public release remains on hold pending hands-on Windows tests and benchmark evidence.
+
+## 2.5.0 — mandatory Venbu Core 1.3.0 candidate
+- Core is mandatory for the six packaged Fabric targets; old per-module settings are normalized and ignored at launch. Missing version-specific Core is an actionable error, not a silent fallback.
+- Read-only Core status replaces module switches. Mod-library toggle protects Core by mod ID. Automatic safe retry is retained internally; experimental GPU profiling, HUD cache and chunk-upload interception remain off pending validation. Visual adaptation follows the FPS profile; all supported profiles retain local metrics and automatic GC selection.
+- Only receipt-owned incompatible Core copies are archived when changing versions or modloaders. Independent copies are left untouched with an actionable diagnostic. Core hashes are excluded from Modrinth lookup/update. Idle render callbacks bypass sampling after transition cleanup where GPU profiling is disabled; redundant equal-rank frame selection is skipped. Development only, no release authorization.
