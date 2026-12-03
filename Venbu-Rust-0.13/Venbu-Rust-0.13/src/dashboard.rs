@@ -61,7 +61,21 @@ impl App{
  pub(crate) fn dashboard(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let loader=if self.cfg.neo{"NeoForge"}else if self.cfg.forge{"Forge"}else if self.cfg.quilt{"Quilt"}else if self.cfg.fabric{"Fabric"}else{"Vanilla"};
   let mapped=super::performance::core_supported(&self.cfg.mc,self.cfg.fabric);
-  ui_shell::hero(ui,self,loader,mapped);
+  if self.dashboard.page==0{
+   ui_shell::hero(ui,self,loader,mapped);
+  }else{
+   // Keep the full artwork on the overview; reserve vertical space for working pages.
+   ui_shell::panel(ui,|ui|{
+    ui.horizontal(|ui|{
+     ui.image((self.grass_art.id(),egui::vec2(48.,48.)));
+     ui.vertical(|ui|{
+      let title=format!("Minecraft {} · {loader}",self.cfg.mc);
+      ui.add(egui::Label::new(RichText::new(&title).size(23.).strong()).truncate()).on_hover_text(title);
+      let active=self.cfg.active();ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).size(13.).color(MUTED)).truncate()).on_hover_text(active.display().to_string());
+     });
+    });
+   });
+  }
   ui.add_space(8.);
   ui_shell::subnav(ui,&mut self.dashboard.page,&[tr("Przegląd"),tr("Instancje"),tr("Wersje i konto"),tr("Import")]);
   ui.add_space(6.);
