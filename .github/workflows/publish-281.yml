@@ -1,0 +1,95 @@
+name: Publish verified Venbu 2.8.1
+on:
+  push:
+    branches: ['publish/2.8.1']
+    paths: ['.github/workflows/publish-281.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publish-venbu-281
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MrVengance/venbu-launcher' && github.ref == 'refs/heads/publish/2.8.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: '47226625834'
+      EXPECTED_SHA: '513fe4f54ec3c4a3517e61bbe07af240da1f6d78'
+      TAG: v2.8.1
+    steps:
+      - name: Gate publication on the exact CI run and all eight successful jobs
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 90); do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+            jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .head_branch == "develop/2.8.1" and .event == "push"' <<< "$run" >/dev/null
+            if jq -e '.status == "completed"' <<< "$run" >/dev/null; then
+              jq -e '.conclusion == "success"' <<< "$run" >/dev/null
+              break
+            fi
+            sleep 20
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .status == "completed" and .conclusion == "success"'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" | jq -se '[.[].jobs[] | select(.name == "build" or .name == "package" or (.name | startswith("core-matrix (")))] | length == 8 and all(.[]; .conclusion == "success")'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47226625834
+          name: venbu-release-ready
+          path: release-ready
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47226625834
+          name: venbu-windows-installer
+          path: installer
+      - name: Validate release assets and publish matching draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release-ready && sha256sum --check venbu-windows-x64.zip.sha256 && unzip -t venbu-windows-x64.zip)
+          mkdir -p publish
+          cp release-ready/venbu-windows-x64.zip release-ready/venbu-windows-x64.zip.sha256 publish/
+          mapfile -d '' installers < <(find installer -type f -iname '*.exe' -print0)
+          test "${#installers[@]}" -eq 1
+          test "$(head -c 2 "${installers[0]}")" = MZ
+          cp "${installers[0]}" publish/Venbu-Setup-2.8.1-x64.exe
+          (cd publish && sha256sum Venbu-Setup-2.8.1-x64.exe > Venbu-Setup-2.8.1-x64.exe.sha256)
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -er '.tag_name')"
+          case "$latest" in v2.8.0|v2.8.1) ;; *) echo "Unexpected latest release: $latest"; exit 1;; esac
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add')"
+          count="$(jq -er --arg tag "$TAG" '[.[] | select(.tag_name == $tag or (.draft == true and (.tag_name | startswith("untagged-")) and .name == "Venbu Launcher 2.8.1"))] | length' <<< "$releases")"
+          if [ "$count" = 0 ]; then
+            cat > notes.md <<'NOTES'
+          ## Venbu 2.8.1
+          - Integrated frameless Venbu window header with custom minimize, maximize, restore and close controls.
+          - Drag the unused header space to move the window; double-click to maximize or restore.
+          - Actionable diagnostics for detected foreign launcher integration mods with exact filenames and folder.
+          - Explicit repair action preserves the JAR files by disabling them.
+          - Native Windows window behavior and real-world modpack compatibility still require practical testing.
+          
+          Download **Venbu-Setup-2.8.1-x64.exe** for Windows x64. Existing Venbu installations can use Auto Update.
+          The installer is unsigned. Automated Windows CI passed; real-world GUI and modpack compatibility may vary.
+          NOTES
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$EXPECTED_SHA" --draft --title "Venbu Launcher 2.8.1" --notes-file notes.md publish/*
+          fi
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add')"
+          match="$(jq -ce --arg tag "$TAG" --arg sha "$EXPECTED_SHA" '[.[] | select((.tag_name == $tag or (.draft == true and (.tag_name | startswith("untagged-")) and .name == "Venbu Launcher 2.8.1")) and .target_commitish == $sha)] | if length == 1 then .[0] else error("Expected one matching release") end' <<< "$releases")"
+          id="$(jq -er '.id' <<< "$match")"
+          for file in publish/*; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            size="$(stat -c %s "$file")"
+            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" '[.assets[] | select(.name == $name and .state == "uploaded" and .digest == $digest and .size == $size)] | length == 1' <<< "$match"
+          done
+          if jq -e '.draft == true' <<< "$match" >/dev/null; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f tag_name="$TAG" -f target_commitish="$EXPECTED_SHA" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
+          fi
+          digest="sha256:$(sha256sum publish/venbu-windows-x64.zip | cut -d' ' -f1)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$TAG" --arg digest "$digest" '.tag_name == $tag and .draft == false and .prerelease == false and any(.assets[]; .name == "venbu-windows-x64.zip" and .digest == $digest) and any(.assets[]; .name == "Venbu-Setup-2.8.1-x64.exe" and .state == "uploaded")'
