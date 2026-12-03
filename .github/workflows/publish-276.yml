@@ -64,7 +64,7 @@ jobs:
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -er '.tag_name')"
           case "$latest" in v2.7.5|v2.7.6) ;; *) echo "Unexpected latest release: $latest"; exit 1;; esac
           releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add')"
-          count="$(jq -er --arg tag "$TAG" '[.[] | select(.tag_name == $tag)] | length' <<< "$releases")"
+          count="$(jq -er --arg tag "$TAG" '[.[] | select(.tag_name == $tag or (.draft == true and (.tag_name | startswith("untagged-")) and .name == "Venbu Launcher 2.7.6"))] | length' <<< "$releases")"
           if [ "$count" = 0 ]; then
             cat > notes.md <<'NOTES'
           ## Venbu 2.7.6
@@ -79,7 +79,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$EXPECTED_SHA" --draft --title "Venbu Launcher 2.7.6" --notes-file notes.md publish/*
           fi
           releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add')"
-          match="$(jq -ce --arg tag "$TAG" --arg sha "$EXPECTED_SHA" '[.[] | select(.tag_name == $tag and .target_commitish == $sha)] | if length == 1 then .[0] else error("Expected one matching release") end' <<< "$releases")"
+          match="$(jq -ce --arg tag "$TAG" --arg sha "$EXPECTED_SHA" '[.[] | select((.tag_name == $tag or (.draft == true and (.tag_name | startswith("untagged-")) and .name == "Venbu Launcher 2.7.6")) and .target_commitish == $sha)] | if length == 1 then .[0] else error("Expected one matching release") end' <<< "$releases")"
           id="$(jq -er '.id' <<< "$match")"
           for file in publish/*; do
             name="$(basename "$file")"
@@ -88,7 +88,7 @@ jobs:
             jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" '[.assets[] | select(.name == $name and .state == "uploaded" and .digest == $digest and .size == $size)] | length == 1' <<< "$match"
           done
           if jq -e '.draft == true' <<< "$match" >/dev/null; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f tag_name="$TAG" -f target_commitish="$EXPECTED_SHA" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
           fi
           digest="sha256:$(sha256sum publish/venbu-windows-x64.zip | cut -d' ' -f1)"
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$TAG" --arg digest "$digest" '.tag_name == $tag and .draft == false and .prerelease == false and any(.assets[]; .name == "venbu-windows-x64.zip" and .digest == $digest) and any(.assets[]; .name == "Venbu-Setup-2.7.6-x64.exe" and .state == "uploaded")'
