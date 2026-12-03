@@ -167,9 +167,9 @@ impl App{
   if width<980.{self.import_page(ui,ctx);return}
   let gap=ui.spacing().item_spacing.x;let left=(width-gap)*0.66;let right=width-left-gap;
   ui.horizontal_top(|ui|{
-   ui.allocate_ui_with_layout(egui::vec2(left,0.),egui::Layout::top_down(egui::Align::Min),|ui|{ui.set_max_width(left);self.import_page(ui,ctx);});
+   ui.allocate_ui_with_layout(egui::vec2(left,0.),egui::Layout::top_down(egui::Align::Min),|ui|{ui.set_max_width(left);ui.spacing_mut().item_spacing.y=5.;self.import_page(ui,ctx);});
    ui.allocate_ui_with_layout(egui::vec2(right,0.),egui::Layout::top_down(egui::Align::Min),|ui|{
-    ui.set_max_width(right);
+    ui.set_max_width(right);ui.spacing_mut().item_spacing.y=5.;
     ui_shell::panel(ui,|ui|{
      ui.heading(tr("Instancje"));let paths=self.instance_paths();let active=self.cfg.active();
      for p in paths.into_iter().take(3){let selected=Config::same_folder(&p,&active);egui::Frame::new().fill(if selected{Color32::from_rgb(46,39,23)}else{Color32::from_rgb(31,32,35)}).stroke(egui::Stroke::new(1.,if selected{GOLD}else{Color32::from_rgb(54,56,60)})).corner_radius(8).inner_margin(7).show(ui,|ui|{ui.horizontal(|ui|{ui.image((self.grass_art.id(),egui::vec2(36.,36.)));ui.vertical(|ui|{ui.add(egui::Label::new(RichText::new(self.cfg.label(&p)).strong().color(if selected{GOLD}else{Color32::WHITE})).truncate()).on_hover_text(p.display().to_string());ui.label(RichText::new(if selected{"Aktywna"}else if p.is_dir(){"Gotowa"}else{"Brak folderu"}).size(12.).color(if selected{GOLD}else{MUTED}));});});});}
@@ -177,7 +177,7 @@ impl App{
     });
     ui.add_space(6.);
     ui_shell::panel(ui,|ui|{
-     ui.heading(tr("Ostatnia aktywność"));if self.dashboard.activity.is_empty(){short_status(ui,"Brak zakończonych operacji");}else{for event in self.dashboard.activity.iter().take(3){short_status(ui,event);}}
+     ui.heading(tr("Ostatnia aktywność"));if self.dashboard.activity.is_empty(){short_status(ui,"Brak zakończonych operacji");}else{for event in self.dashboard.activity.iter().take(2){short_status(ui,event);}}
      if ui.button("Szczegóły").clicked(){self.status_open=true;}
     });
     ui.add_space(6.);
@@ -191,12 +191,12 @@ impl App{
  }
  fn import_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   ui_shell::panel(ui,|ui|{
-   heading(ui,"Import z launchera","Przenieś swoje mody, paczki zasobów, światy i ustawienia.");
+   ui.heading(tr("Import z launchera"));ui.label(RichText::new("Przenieś mody, paczki, światy i ustawienia.").size(13.).color(MUTED));
    let idle=self.import_idle()&&self.dashboard.scan.is_none();
    let step=if self.rx.is_some(){3}else if self.dashboard.scan.is_some(){2}else if self.dashboard.result.is_some(){3}else{1};
    let gap=ui.spacing().item_spacing.x;let w=(ui.available_width()-gap*2.)/3.;ui.horizontal(|ui|{for (i,label) in ["Wybierz launcher","Skanowanie","Wynik"].iter().enumerate(){let (rect,_)=ui.allocate_exact_size(egui::vec2(w,32.),egui::Sense::hover());let p=ui.painter_at(rect);p.circle_filled(egui::pos2(rect.left()+15.,rect.center().y),12.,if step==i+1{GOLD}else{Color32::from_rgb(50,52,55)});p.text(egui::pos2(rect.left()+15.,rect.center().y),egui::Align2::CENTER_CENTER,(i+1).to_string(),egui::FontId::proportional(13.),if step==i+1{Color32::BLACK}else{MUTED});p.text(egui::pos2(rect.left()+35.,rect.center().y),egui::Align2::LEFT_CENTER,*label,egui::FontId::proportional(13.),if step==i+1{GOLD}else{MUTED});}});
    ui.add_space(4.);let w=(ui.available_width()-gap*3.)/4.;
-   for group in discovery::Launcher::ALL.chunks(4){ui.horizontal(|ui|{for &launcher in group{let selected=self.dashboard.selected_launcher==Some(launcher);let (rect,res)=ui.allocate_exact_size(egui::vec2(w,72.),if idle{egui::Sense::click()}else{egui::Sense::hover()});let p=ui.painter_at(rect);p.rect_filled(rect,9.,if selected{Color32::from_rgb(46,39,23)}else{Color32::from_rgb(31,32,35)});p.rect_stroke(rect,9.,egui::Stroke::new(if selected{1.8}else{1.},if selected{GOLD}else{Color32::from_rgb(57,59,64)}),egui::StrokeKind::Inside);ui_shell::draw_icon(&p,egui::pos2(rect.center().x,rect.top()+24.),if launcher==discovery::Launcher::Custom{5}else{1},if selected{GOLD}else{Color32::WHITE},24.);p.text(egui::pos2(rect.center().x,rect.bottom()-15.),egui::Align2::CENTER_CENTER,tr(launcher.label()),egui::FontId::proportional(13.),if selected{GOLD}else{Color32::WHITE});if res.clicked(){self.scan_launcher(launcher,ctx);}}});}
+   for group in discovery::Launcher::ALL.chunks(4){ui.horizontal(|ui|{for &launcher in group{let selected=self.dashboard.selected_launcher==Some(launcher);let (rect,res)=ui.allocate_exact_size(egui::vec2(w,56.),if idle{egui::Sense::click()}else{egui::Sense::hover()});let p=ui.painter_at(rect);p.rect_filled(rect,9.,if selected{Color32::from_rgb(46,39,23)}else{Color32::from_rgb(31,32,35)});p.rect_stroke(rect,9.,egui::Stroke::new(if selected{1.8}else{1.},if selected{GOLD}else{Color32::from_rgb(57,59,64)}),egui::StrokeKind::Inside);ui_shell::draw_icon(&p,egui::pos2(rect.center().x,rect.top()+17.),if launcher==discovery::Launcher::Custom{5}else{1},if selected{GOLD}else{Color32::WHITE},20.);p.text(egui::pos2(rect.center().x,rect.bottom()-12.),egui::Align2::CENTER_CENTER,tr(launcher.label()),egui::FontId::proportional(13.),if selected{GOLD}else{Color32::WHITE});if res.clicked(){self.scan_launcher(launcher,ctx);}}});}
    ui.add_space(6.);
    if self.dashboard.scan.is_some(){
     ui.horizontal(|ui|{ui.spinner();ui.label(RichText::new("Wyszukiwanie folderów gry…").color(GOLD).strong());});
@@ -209,17 +209,26 @@ impl App{
     if count==0{ui.colored_label(GOLD,"Nie znaleziono danych tego launchera. Wybierz Własny folder.");}
     else{
      ui.horizontal(|ui|{ui.label(RichText::new(format!("Wykryte instancje: {count}")).strong().color(GREEN));if limited{ui.label(RichText::new("Ograniczony zakres skanowania").size(11.).color(MUTED));}});
-     let(first,end)=ui_shell::page_range(ui,&mut self.dashboard.candidate_page,count,2);
      self.dashboard.choice=self.dashboard.choice.min(count-1);
-     for i in first..end{
-      let candidate=&candidates[i];let selected=self.dashboard.choice==i;let name=candidate.source.file_name().unwrap_or_default().to_string_lossy();
-      ui.horizontal(|ui|{if ui.add_enabled(idle,egui::Button::new(if selected{"●"}else{"○"}).fill(if selected{Color32::from_rgb(71,61,22)}else{Color32::from_rgb(30,33,38)})).clicked(){self.dashboard.choice=i;}if ui.add(egui::Label::new(RichText::new(format!("{name} · {} JAR · {} paczek · {} światów",candidate.mods,candidate.packs,candidate.worlds)).color(if selected{GOLD}else{Color32::WHITE})).truncate().sense(egui::Sense::click())).on_hover_text(candidate.source.display().to_string()).clicked()&&idle{self.dashboard.choice=i;}});
-     }
+     let choice_name=|i:usize|{let v=&candidates[i];format!("{} · {} JAR · {} paczek",v.source.file_name().unwrap_or_default().to_string_lossy(),v.mods,v.packs)};
+     let combo_width=(ui.available_width()-12.).max(80.);
+     ui.add_enabled_ui(idle,|ui|{
+      egui::ComboBox::from_id_salt("import-candidate").width(combo_width).height(230.).selected_text(choice_name(self.dashboard.choice)).show_ui(ui,|ui|{
+       for (i,candidate) in candidates.iter().enumerate(){if ui.selectable_label(self.dashboard.choice==i,choice_name(i)).on_hover_text(candidate.source.display().to_string()).clicked(){self.dashboard.choice=i;}}
+      });
+     });
      let chosen=candidates[self.dashboard.choice].clone();
      ui.separator();
      ui.add(egui::Label::new(RichText::new(chosen.source.display().to_string()).size(12.).color(MUTED)).truncate()).on_hover_text(chosen.source.display().to_string());
-     ui.columns(4,|cols|{for (col,(label,value)) in cols.iter_mut().zip([("Mody",chosen.mods.to_string()),("Paczki",chosen.packs.to_string()),("Światy",chosen.worlds.to_string()),("Ustawienia",if chosen.settings{"Tak".into()}else{"—".into()})]){col.label(RichText::new(value).size(22.).strong().color(GOLD));col.label(RichText::new(label).size(12.).color(MUTED));}});
-     ui.label(RichText::new(format!("Podgląd plików · docelowa wersja {} · zamknij poprzednią grę przed importem.",self.cfg.mc)).size(12.).color(MUTED));
+     let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let p=ui.painter_at(rect);
+     p.rect_filled(rect,egui::CornerRadius::same(8),Color32::from_rgb(32,33,36));
+     let w=rect.width()/4.;
+     for(i,(label,value))in [("Mody",chosen.mods.to_string()),("Paczki",chosen.packs.to_string()),("Światy",chosen.worlds.to_string()),("Ustawienia",if chosen.settings{"Tak".into()}else{"—".into()})].into_iter().enumerate(){
+      let x=rect.left()+w*(i as f32+0.5);if i>0{let a=rect.left()+w*i as f32;p.line_segment([egui::pos2(a,rect.top()+7.),egui::pos2(a,rect.bottom()-7.)],egui::Stroke::new(1.,Color32::from_rgb(60,61,65)));}
+      p.text(egui::pos2(x,rect.top()+13.),egui::Align2::CENTER_CENTER,value,egui::FontId::proportional(19.),GOLD);
+      p.text(egui::pos2(x,rect.bottom()-10.),egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(12.),MUTED);
+     }
+     ui.label(RichText::new(format!("Wersja {} · zamknij poprzednią grę.",self.cfg.mc)).size(12.).color(MUTED));
      ui.horizontal_wrapped(|ui|{if ui_shell::button(ui,tr("Importuj do Venbu"),6,225.,42.,true,idle).clicked(){self.begin_import(chosen.source,ctx);}if ui.button("Zmień wersję").clicked(){self.dashboard.page=2;}});
     }
    }
