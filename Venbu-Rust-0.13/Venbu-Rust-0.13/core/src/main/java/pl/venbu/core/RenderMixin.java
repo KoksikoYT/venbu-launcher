@@ -23,13 +23,14 @@ public abstract class RenderMixin {
  @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
  @Unique private final OptionOverride<Double> venbu$entities=new OptionOverride<>();
  @Unique private final OptionOverride<ChunkBuilderMode> venbu$chunks=new OptionOverride<>();
- @Unique private final MemoryMonitor venbu$memory=venbu$metrics?new MemoryMonitor():null;
- @Unique private final MetricsReporter venbu$reporter=venbu$metrics?new MetricsReporter():null;
+ @Unique private MemoryMonitor venbu$memory;
+ @Unique private MetricsReporter venbu$reporter;
+ @Unique private VramMonitor venbu$vram;
  @Unique private final int venbu$target=Integer.getInteger("venbu.targetFps",0);
  @Unique private long venbu$lastOptions,venbu$targetPoll,venbu$baseline,venbu$seenWindow;
  @Unique private final boolean venbu$smartChunks=venbu$adaptive&&!venbu$alternateRenderer&&Boolean.getBoolean("venbu.smartChunks")&&(venbu$allowed&ModulePolicy.CHUNKS)!=0;
  @Unique private long venbu$renderStart,venbu$renderTotal,venbu$renderCount;
- @Unique private final java.lang.management.ThreadMXBean venbu$threadCpu=venbu$metrics?java.lang.management.ManagementFactory.getThreadMXBean():null;
+ @Unique private java.lang.management.ThreadMXBean venbu$threadCpu;
  @Unique private long venbu$lastCpu=-1;
  @Unique private final GpuTimer venbu$gpu=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming")?new GpuTimer():null;
  @Unique private boolean venbu$timing,venbu$wasActive;
@@ -42,6 +43,7 @@ public abstract class RenderMixin {
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
+  if(active&&venbu$metrics&&venbu$memory==null){venbu$memory=new MemoryMonitor();venbu$reporter=new MetricsReporter();venbu$threadCpu=java.lang.management.ManagementFactory.getThreadMXBean();venbu$vram=new VramMonitor();}
   boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(worldChanged||active!=venbu$wasActive){
    venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
@@ -84,13 +86,14 @@ public abstract class RenderMixin {
    double renderMs=venbu$renderCount==0?0:venbu$renderTotal/(1e6*venbu$renderCount);
    long cpu=venbu$cpuTime();double cpuBusy=cpu>=0&&venbu$lastCpu>=0&&cpu>=venbu$lastCpu&&elapsed>0?Math.min(100.0,(cpu-venbu$lastCpu)/(elapsed*10000.0)):-1;venbu$lastCpu=cpu;
    double gpuMs=venbu$gpu==null?-1:venbu$gpu.consume();
+   venbu$vram.sample(now);
    double stutterRate=venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames;
    int bottleneck=venbu$coordinator.update(venbu$controller.fps,venbu$controller.p95,cpuBusy,gpuMs,stutterRate,gc,elapsed,used,max,venbu$effectiveTarget);
    venbu$policy.prioritize(venbu$coordinator.priorityMask(venbu$alternateRenderer));
-   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck));
+   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck,venbu$vram.totalMiB(),venbu$vram.freeMiB()));
    venbu$renderTotal=venbu$renderCount=0;
   }
-  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0);
+  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
   if(venbu$gpu!=null)venbu$gpu.begin(active);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
