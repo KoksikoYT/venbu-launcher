@@ -10,6 +10,17 @@ pub fn disabled_base(name:&str)->Option<&str>{
 pub fn active_name(name:&str)->bool{name.to_ascii_lowercase().ends_with(".jar")}
 // Reserved pack mod identities and the namespace for downloaded pack dependencies.
 pub fn managed_fps(m:&ModFile)->bool{m.name.to_ascii_lowercase().starts_with("venbu-fps-")||m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"sodium"|"lithium"|"ferritecore"|"ferrite-core"|"immediatelyfast"|"entityculling"|"modernfix"|"badoptimizations"|"moreculling"|"dynamic_fps"|"dynamic-fps"|"enhancedblockentities"|"ebe"|"particle_core"|"particle-core"|"scalablelux"|"noisium"|"threadtweak"|"embeddium"))}
+// Do not modify or relabel third-party launcher code. Identify only known
+// launcher-specific mod IDs; filenames alone are not proof of identity.
+pub fn foreign_launcher(m:&ModFile)->bool{m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"ogulniega-mod"|"ogulniega_mod"))}
+pub fn disable_foreign_launcher(dir:&Path)->R<Vec<String>>{
+ let rows=scan(dir)?;let mut disabled=Vec::new();
+ for m in rows.iter().filter(|m|m.enabled&&foreign_launcher(m)){
+  if m.ids.contains("venbu_core"){return Err("Mod ma jednocześnie identyfikator Venbu i innego launchera. Sprawdź jego pochodzenie.".into())}
+  crate::instances::toggle_mod(dir,&m.path)?;disabled.push(m.name.clone());
+ }
+ Ok(disabled)
+}
 pub fn managed_component(m:&ModFile)->bool{m.ids.contains("venbu_core")||managed_fps(m)}
 pub fn plain(p:&Path)->R<fs::Metadata>{
  let m=fs::symlink_metadata(p)?;
@@ -231,7 +242,7 @@ pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{enable_matching(dir,l
 pub fn enable_compatible_version(dir:&Path,loader:&str,mc:&str)->R<String>{enable_matching(dir,loader,Some(mc))}
 fn enable_matching(dir:&Path,loader:&str,mc:Option<&str>)->R<String>{
  let rows=scan(dir)?;let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
- for m in rows.iter().filter(|m|!m.enabled&&!managed_component(m)){if mc.is_some_and(|v|!version_matches(dir,m,v))||m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
+ for m in rows.iter().filter(|m|!m.enabled&&!managed_component(m)){if foreign_launcher(m)||mc.is_some_and(|v|!version_matches(dir,m,v))||m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
   match crate::instances::toggle_mod(dir,&m.path){Ok(_)=>{occupied.extend(m.ids.iter().cloned());done+=1},Err(_)=>skipped+=1}
  }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))
 }
@@ -381,3 +392,12 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
 }
 
 #[cfg(test)]mod active_duplicate_tests{use super::*;#[test]fn active_duplicates_remain_visible_for_repair(){let d=tempfile::tempdir().unwrap();for name in ["a.jar","b.jar"]{let path=d.path().join("mods").join(name);fs::create_dir_all(path.parent().unwrap()).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"id":"same","depends":{"minecraft":"1.21.4"}}"#).unwrap();z.finish().unwrap();}let rows=std::sync::Arc::new(scan_live_cached(d.path(),&[]).unwrap());let view=LibraryView::current_only(rows,d.path(),"",0,"1.21.4",None);assert_eq!(view.on,2);assert_eq!(view.visible.len(),2);}}
+
+#[cfg(test)]mod foreign_launcher_tests{
+ use super::*;
+ fn jar(p:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn disable_exact_id_preserve_bytes_and_skip_bulk_enable(){
+  let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let foreign=mods.join("custom.jar");jar(&foreign,"ogulniega-mod");jar(&mods.join("ogulniega-unrelated.jar"),"unrelated");let bytes=fs::read(&foreign).unwrap();
+  assert_eq!(disable_foreign_launcher(d.path()).unwrap(),vec!["custom.jar".to_owned()]);assert_eq!(fs::read(mods.join("custom.jar.disabled")).unwrap(),bytes);assert!(mods.join("ogulniega-unrelated.jar").exists());assert!(disable_foreign_launcher(d.path()).unwrap().is_empty());enable_compatible(d.path(),"fabric").unwrap();assert!(!foreign.exists());
+ }
+}
