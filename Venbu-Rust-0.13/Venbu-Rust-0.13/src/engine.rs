@@ -598,11 +598,11 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
  let recovery=universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
  let mut child=cmd.spawn()?;progress("Sprawdzanie startu procesu gry");
- match wait_for_game_window(&mut child,&mut progress)?{
+ match wait_for_game_window(&mut child,&log_path,&mut progress)?{
   GameStartup::Ready=>{},
   GameStartup::Pending=>{crate::guardian::monitor(child,dir.to_owned());return Err(format!("Proces Minecraft nadal działa, ale po 120 s nie wykryto responsywnego okna gry. Launcher pozostaje otwarty. Sprawdź {}. Zamknij poprzedni proces przed ponowną próbą; możesz wybrać tryb awaryjny Core.",log_path.display()).into())},
   GameStartup::Exited(exit)=>{
-  if exit.success()||!recovery{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}
+  if exit.success()||!recovery{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). {} Log: {}",crate::diagnostics::inspect(dir).unwrap_or_default(),log_path.display()).into())}
   let mut safe=core;safe.safe_mode=true;
   let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
   retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
@@ -613,9 +613,9 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
   retry.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
   progress("Ponowny start z wyłączonymi optymalizacjami Core (jedna próba)");
   child=retry.spawn()?;
-  match wait_for_game_window(&mut child,&mut progress)?{
+  match wait_for_game_window(&mut child,&log_path,&mut progress)?{
    GameStartup::Ready=>{},
-   GameStartup::Exited(exit)=>return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). Logi zachowane: {}",log_path.display()).into()),
+   GameStartup::Exited(exit)=>return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). {} Logi zachowane: {}",crate::diagnostics::inspect(dir).unwrap_or_default(),log_path.display()).into()),
    GameStartup::Pending=>{crate::guardian::monitor(child,dir.to_owned());return Err(format!("Tryb awaryjny: brak responsywnego okna gry po 120 s. Proces nadal działa. Sprawdź {}. Nie uruchamiaj drugiej kopii.",log_path.display()).into())}
   }
  }
@@ -628,19 +628,44 @@ fn quiet_game_command(cmd:&mut Command){
  #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
 }
 enum GameStartup{Ready,Exited(std::process::ExitStatus),Pending}
-fn wait_for_game_window(child:&mut std::process::Child,progress:&mut impl FnMut(&str))->R<GameStartup>{
+fn wait_for_game_window(child:&mut std::process::Child,log_path:&Path,progress:&mut impl FnMut(&str))->R<GameStartup>{
  use std::time::{Duration,Instant};
- let start=Instant::now();let mut last_report=0;let mut consecutive=0;
+ let start=Instant::now();let mut last_report=0;let mut consecutive=0;let mut last_log_check=Instant::now();
  loop{
   if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
   consecutive=if crate::guardian::game_window_ready(child.id()){consecutive+1}else{0};
   if consecutive>=3{return Ok(GameStartup::Ready)}
+  if last_log_check.elapsed()>=Duration::from_secs(1){last_log_check=Instant::now();if startup_fatal_log(log_path){
+   progress("Krytyczna awaria wątku gry przed otwarciem okna; zachowywanie logu");
+   // Only the freshly spawned child, before a responsive game window exists.
+   if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
+   if child.kill().is_ok(){return Ok(GameStartup::Exited(child.wait()?))}
+   if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
+   return Ok(GameStartup::Pending)
+  }}
   let elapsed=start.elapsed().as_secs();
   if elapsed>=120{return Ok(GameStartup::Pending)}
   if elapsed>=last_report+5{last_report=elapsed;progress(&format!("Oczekiwanie na okno Minecraft ({elapsed}/120 s)…"));}
   std::thread::sleep(Duration::from_millis(250));
  }
 }
+fn fatal_startup_text(log:&str)->bool{
+ // Do not mistake ordinary compatibility warnings or a worker error for a
+ // fatal exception in Minecraft's main/render thread.
+ for line in log.lines(){
+  if line.contains("Uncaught exception in thread \"Render thread\"")||line.contains("Uncaught exception in thread \"main\""){return true}
+  if line.trim_start().starts_with("Exception in thread \"main\"")||line.trim_start().starts_with("Exception in thread \"Render thread\""){return true}
+ }
+ false
+}
+fn startup_fatal_log(path:&Path)->bool{
+ use std::io::{Read,Seek,SeekFrom};
+ let Ok(mut f)=fs::File::open(path)else{return false};let Ok(meta)=f.metadata()else{return false};
+ if f.seek(SeekFrom::Start(meta.len().saturating_sub(256*1024))).is_err(){return false}
+ let mut b=Vec::new();if f.take(256*1024).read_to_end(&mut b).is_err(){return false}
+ fatal_startup_text(&String::from_utf8_lossy(&b))
+}
+#[cfg(test)]mod startup_fatal_tests{use super::*;#[test]fn render_failure_distinct_from_warnings(){assert!(fatal_startup_text("  <log4j:Message><![CDATA[Uncaught exception in thread \"Render thread\"]]></log4j:Message>"));assert!(fatal_startup_text("Exception in thread \"main\" java.lang.RuntimeException"));assert!(!fatal_startup_text("WARN @Redirect conflict; ClassNotFoundException"));assert!(!fatal_startup_text("Uncaught exception in thread \"Worker-1\""));}}
 fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
  let mut h=Sha1::new();
  let cpu=std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
