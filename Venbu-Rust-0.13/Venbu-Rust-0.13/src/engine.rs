@@ -384,6 +384,7 @@ fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{
   let meta=plain_meta(&m.path)?;
   h.update(m.name.as_bytes());h.update([0]);h.update(meta.len().to_le_bytes());
   h.update(format!("{:?}",meta.modified().ok()).as_bytes());h.update([0]);
+  if crate::mod_library::managed_fps(&m){h.update(file_hash(&m.path)?.as_bytes());h.update([0]);}
  }
  Ok(format!("{:x}",h.finalize()))
 }
@@ -437,11 +438,18 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
   for &slug in projects{
    if managed_pack&&((slug=="sodium"&&occupied.contains("embeddium"))||(slug=="embeddium"&&(occupied.contains("sodium")||matches!(loader,"fabric"|"quilt")))){continue}
-   let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{if managed_pack{return Err(format!("Nie można zweryfikować projektu FPS {slug}: {e}").into())}skipped.push(format!("{slug}: {e}"));continue}};
-   if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));}continue}
+   let mut versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{if managed_pack{return Err(format!("Nie można zweryfikować projektu FPS {slug}: {e}").into())}skipped.push(format!("{slug}: {e}"));continue}};
+   let mut reconcile_existing=None;
+   if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){
+    if !compatible(old,mc,loader){skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));continue}
+    existing+=1;
+    if !managed_pack{continue}
+    reconcile_existing=old["project_id"].as_str().map(str::to_owned);
+    versions=vec![old.clone()];
+   }
    let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
    for v in versions.into_iter().take(5){
-    let mut trial=selected.clone();
+    let mut trial=selected.clone();if let Some(p)=&reconcile_existing{trial.remove(p);}
     if let Err(err)=resolve_version(&c,v,mc,loader,&mut trial,&mut dependencies).and_then(|_|validate_conflicts(&trial)){reason=err.to_string();continue}
     let mut new_ids=occupied.clone();let mut new_names=names.clone();let mut pending=Vec::new();
     let attempt=(||->R<()>{
@@ -878,3 +886,5 @@ fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
 #[cfg(not(windows))]fn atomic_replace(src:&Path,dst:&Path)->R<()>{fs::rename(src,dst)?;Ok(())}
 
 #[cfg(test)]mod interrupted_download_tests{use super::*;#[test]fn corrupt_transfer_preserves_existing_file(){let d=tempfile::tempdir().unwrap();let target=d.path().join("game.jar");fs::write(&target,b"old").unwrap();let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{use std::io::{BufRead,Write};let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);let mut served=0;while served<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}}let _=socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");served+=1;},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}served});let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let expected=format!("{:x}",Sha1::digest(b"good"));let result=download(&client,&format!("http://{addr}/game.jar"),&target,&expected);assert_eq!(server.join().unwrap(),3);assert!(result.is_err());assert_eq!(fs::read(&target).unwrap(),b"old");assert_eq!(fs::read_dir(d.path()).unwrap().count(),1);}}
+
+#[cfg(test)]mod fps_pack_tests{use super::*;#[test]fn mandatory_pack_cache_changes_when_managed_file_changes(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let empty=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();let p=mods.join("venbu-fps-test.jar");fs::write(&p,b"first").unwrap();let added=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();assert_ne!(empty,added);fs::write(&p,b"other").unwrap();assert_ne!(added,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());fs::remove_file(p).unwrap();assert_eq!(empty,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());assert_ne!(empty,fps_fingerprint(d.path(),"1.21.3","fabric").unwrap());}}
