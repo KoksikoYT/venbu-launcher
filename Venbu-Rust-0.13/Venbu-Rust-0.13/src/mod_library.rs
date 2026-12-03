@@ -8,6 +8,9 @@ pub fn disabled_base(name:&str)->Option<&str>{
  None
 }
 pub fn active_name(name:&str)->bool{name.to_ascii_lowercase().ends_with(".jar")}
+// Reserved pack mod identities and the namespace for downloaded pack dependencies.
+pub fn managed_fps(m:&ModFile)->bool{m.name.to_ascii_lowercase().starts_with("venbu-fps-")||m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"sodium"|"lithium"|"ferritecore"|"ferrite-core"|"immediatelyfast"|"entityculling"|"modernfix"|"badoptimizations"|"moreculling"|"dynamic_fps"|"dynamic-fps"|"enhancedblockentities"|"ebe"|"particle_core"|"particle-core"|"scalablelux"|"noisium"|"threadtweak"|"embeddium"))}
+pub fn managed_component(m:&ModFile)->bool{m.ids.contains("venbu_core")||managed_fps(m)}
 pub fn plain(p:&Path)->R<fs::Metadata>{
  let m=fs::symlink_metadata(p)?;
  if m.file_type().is_symlink(){return Err("Dowiązanie symboliczne w folderze modów".into())}
@@ -93,7 +96,7 @@ impl LibraryView{
   let root=dir.join("mods");
   let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
   for (index,m) in rows.iter().enumerate(){
-   if scope.is_some_and(|v|!in_version_folder(dir,m,v,&groups)){continue}
+   if managed_component(m)||scope.is_some_and(|v|!in_version_folder(dir,m,v,&groups)){continue}
    let direct=m.path.parent()==Some(root.as_path());
    if direct{if m.enabled{on+=1}else{off+=1}}
    let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
@@ -170,12 +173,12 @@ pub fn version_matches(dir:&Path,m:&ModFile,mc:&str)->bool{
 }
 pub fn version_folders(dir:&Path,rows:&[ModFile],current:&str)->Vec<(String,usize)>{
  let mut versions=BTreeSet::from([current.to_owned()]);
- for m in rows{
+ for m in rows.iter().filter(|m|!managed_component(m)){
   if let Some(v)=path_version(dir,m){versions.insert(v);}
   for rule in &m.mc_rules{let rule=rule.trim();let exact=rule.trim_start_matches('=').trim_start_matches('[').trim_end_matches(']');if exact_version(exact){versions.insert(exact.to_owned());}}
  }
  let mut groups=Vec::new();let mut matched=vec![false;rows.len()];
- for version in versions.into_iter().rev(){let mut n=0;for (i,m) in rows.iter().enumerate(){if version_matches(dir,m,&version){n+=1;matched[i]=true;}}if n>0||version==current{groups.push((version,n));}}
+ for version in versions.into_iter().rev(){let mut n=0;for (i,m) in rows.iter().enumerate(){if managed_component(m){matched[i]=true;continue}if version_matches(dir,m,&version){n+=1;matched[i]=true;}}if n>0||version==current{groups.push((version,n));}}
  let n=matched.iter().filter(|v|!**v).count();if n>0{groups.push((UNKNOWN_VERSION.into(),n));}groups
 }
 pub fn in_version_folder(dir:&Path,m:&ModFile,version:&str,groups:&[(String,usize)])->bool{
@@ -202,7 +205,7 @@ pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{enable_matching(dir,l
 pub fn enable_compatible_version(dir:&Path,loader:&str,mc:&str)->R<String>{enable_matching(dir,loader,Some(mc))}
 fn enable_matching(dir:&Path,loader:&str,mc:Option<&str>)->R<String>{
  let rows=scan(dir)?;let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
- for m in rows.iter().filter(|m|!m.enabled){if mc.is_some_and(|v|!version_matches(dir,m,v))||m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
+ for m in rows.iter().filter(|m|!m.enabled&&!managed_component(m)){if mc.is_some_and(|v|!version_matches(dir,m,v))||m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
   match crate::instances::toggle_mod(dir,&m.path){Ok(_)=>{occupied.extend(m.ids.iter().cloned());done+=1},Err(_)=>skipped+=1}
  }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))
 }
@@ -297,3 +300,5 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  if findings.is_empty(){Ok("No known conflicts or missing top-level dependencies.".into())}
  else{findings.truncate(100);Ok(findings.join("\n"))}
 }
+
+#[cfg(test)]mod fps_library_tests{use super::*;#[test]fn managed_pack_hidden_from_library(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();for (name,id) in [("sodium.jar","sodium"),("venbu-fps-dependency.jar","dependency"),("core.jar","venbu_core"),("personal.jar","personal")]{let mut z=zip::ZipWriter::new(fs::File::create(mods.join(name)).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"depends":{"minecraft":"1.21.4"}})).unwrap()).unwrap();z.finish().unwrap();}let rows=std::sync::Arc::new(scan(d.path()).unwrap());let view=LibraryView::scoped(rows.clone(),d.path(),"",0,Some("1.21.4"),"1.21.4");assert_eq!(rows.len(),4);assert_eq!(view.on,1);assert_eq!(view.visible.len(),1);assert_eq!(rows[view.visible[0]].name,"personal.jar");assert_eq!(view.groups.iter().find(|(v,_)|v=="1.21.4").unwrap().1,1);}}
