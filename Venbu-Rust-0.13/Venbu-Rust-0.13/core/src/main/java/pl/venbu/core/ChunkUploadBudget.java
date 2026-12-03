@@ -5,22 +5,19 @@ package pl.venbu.core;
  * periodic drain. Individual upload calls are not preemptible. */
 public final class ChunkUploadBudget {
  private static final ThreadLocal<ChunkUploadBudget> LOCAL=ThreadLocal.withInitial(ChunkUploadBudget::new);
- private boolean active,armed,delayed;
+ private boolean active,armed,delayed,cpuPressure;
  private int target,served,consecutiveLimited;
  private double p95;
  private long deadline;
  private ChunkUploadBudget(){}
- public static void arm(int target,double p95){var b=LOCAL.get();b.armed=true;b.target=target;b.p95=p95;}
+ public static void arm(int target,double p95){arm(target,p95,false);}
+ public static void arm(int target,double p95,boolean cpuPressure){var b=LOCAL.get();b.armed=true;b.target=target;b.p95=p95;b.cpuPressure=cpuPressure;}
  public static void beginWorldRender(){var b=LOCAL.get();if(b.armed&&!b.active)enter(b.target,b.p95);}
- public static void reset(){LOCAL.remove();}
+ public static void reset(){var b=LOCAL.get();b.active=b.armed=b.delayed=b.cpuPressure=false;b.target=b.served=b.consecutiveLimited=0;b.p95=0;b.deadline=0;}
  public static void disarm(){var b=LOCAL.get();b.armed=b.active=false;}
  public static void enter(int target,double p95){
   var b=LOCAL.get();b.active=true;b.served=0;b.delayed=false;
-  long frame=1_000_000_000L/Math.max(10,target);
-  double ratio=p95>0&&p95>frame/1e6*1.2?.10:.20;
-  // Increase headroom gradually if a backlog survived successive frames.
-  ratio=Math.min(.40,ratio+Math.min(12,b.consecutiveLimited)*.02);
-  b.deadline=System.nanoTime()+Math.max(250_000L,Math.min(3_000_000L,(long)(frame*ratio)));
+  b.deadline=System.nanoTime()+WorkBudget.nanos(target,p95,b.consecutiveLimited,b.cpuPressure);
  }
  public static void exit(){
   var b=LOCAL.get();if(!b.active)return;
