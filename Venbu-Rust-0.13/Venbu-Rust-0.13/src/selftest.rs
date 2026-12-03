@@ -12,9 +12,9 @@ fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  Ok(())
 }
 pub fn run()->R<()>{
- let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Missing launcher parent")?;
+ let exe=std::env::current_exe()?;
  check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.2.jar")),"1.21.4")?;
- let core=parent.join("core-versions");
+ let core=crate::updater::core_directory(&exe)?;
  if core.exists(){for v in TARGETS{check_jar(fs::File::open(core.join(format!("venbu-core-{v}.jar")))?,v)?;}}
  let mut agent=zip::ZipArchive::new(Cursor::new(include_bytes!("../core/build/libs/venbu-universal-agent.jar")))?;
  {let mut manifest=String::new();agent.by_name("META-INF/MANIFEST.MF")?.take(8192).read_to_string(&mut manifest)?;if !manifest.contains("Premain-Class: pl.venbu.universal.UniversalAgent"){return Err("Missing universal agent manifest".into())}}
