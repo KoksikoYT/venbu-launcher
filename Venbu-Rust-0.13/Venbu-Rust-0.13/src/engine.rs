@@ -667,9 +667,9 @@ fn install_core(dir:&Path,mc:&str)->R<()> {
  if mc=="1.21.4"{
   return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.2.jar"),"venbu-core-0.3.0.jar")
  }
- let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Brak folderu launchera")?;
+ let exe=std::env::current_exe()?;let core_dir=crate::updater::core_directory(&exe)?;
  let name=format!("venbu-core-{mc}.jar");
- let path=parent.join("core-versions").join(&name);
+ let path=core_dir.join(&name);
  if !path.is_file(){return Err(format!("Brakuje obowiązkowego Core dla {mc}. Napraw instalację Venbu.").into())}
  if !plain_meta(&path)?.is_file()||fs::metadata(&path)?.len()>32*1024*1024{return Err("Venbu Core JAR too large".into())}
  install_core_bytes(dir,mc,&fs::read(path)?,&name)
