@@ -92,6 +92,11 @@ impl LibraryView{
   let groups=std::sync::Arc::new(if current.is_empty(){vec![]}else{version_folders(dir,&rows,current)});
   Self::scoped_cached(rows,dir,query,filter,scope,current,groups)
  }
+ // The live launcher always uses the game version; do not generate other folder tabs.
+ pub fn current_only(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,current:&str,groups:Option<std::sync::Arc<Vec<(String,usize)>>>) -> Self{
+  let groups=groups.filter(|g|g.len()==1&&g[0].0==current).unwrap_or_else(||std::sync::Arc::new(vec![(current.to_owned(),rows.iter().filter(|m|!managed_component(m)&&version_matches(dir,m,current)).count())]));
+  Self::scoped_cached(rows,dir,query,filter,Some(current),current,groups)
+ }
  pub fn scoped_cached(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str,groups:std::sync::Arc<Vec<(String,usize)>>)->Self{
   let root=dir.join("mods");
   let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
@@ -302,3 +307,28 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
 }
 
 #[cfg(test)]mod fps_library_tests{use super::*;#[test]fn managed_pack_hidden_from_library(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();for (name,id) in [("sodium.jar","sodium"),("venbu-fps-dependency.jar","dependency"),("core.jar","venbu_core"),("personal.jar","personal")]{let mut z=zip::ZipWriter::new(fs::File::create(mods.join(name)).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"depends":{"minecraft":"1.21.4"}})).unwrap()).unwrap();z.finish().unwrap();}let rows=std::sync::Arc::new(scan(d.path()).unwrap());let view=LibraryView::scoped(rows.clone(),d.path(),"",0,Some("1.21.4"),"1.21.4");assert_eq!(rows.len(),4);assert_eq!(view.on,1);assert_eq!(view.visible.len(),1);assert_eq!(rows[view.visible[0]].name,"personal.jar");assert_eq!(view.groups.iter().find(|(v,_)|v=="1.21.4").unwrap().1,1);}}
+
+#[cfg(test)]mod selected_version_tests{
+ use super::*;
+ #[test]fn no_other_version_even_with_shared_instance_and_cached_groups(){
+  let d=tempfile::tempdir().unwrap();let game=d.path();
+  for (p,id,rule) in [("mods/1.21.4/a.jar","a","1.21.4"),("mods/1.21.3/b.jar","b","1.21.3"),("mods/c.jar","c",">=1.21.3 <1.21.5"),("mods/d.jar","d","unknown"),("mods/1.21.3/wide.jar","wide","*"),("mods/e.jar.disabled","e","1.21.4"),("mods/1.21.4/incompatible.jar","wrong","1.21.3"),("mods/sodium.jar","sodium","1.21.4")]{
+   let path=game.join(p);fs::create_dir_all(path.parent().unwrap()).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"depends":{"minecraft":rule}})).unwrap()).unwrap();z.finish().unwrap();
+  }
+  let rows=std::sync::Arc::new(scan_all(game).unwrap());
+  let all=LibraryView::scoped(rows.clone(),game,"",0,None,"1.21.4");
+  let a=LibraryView::current_only(rows.clone(),game,"",0,"1.21.4",Some(all.groups.clone()));
+  assert_eq!(a.groups.as_ref(),&vec![("1.21.4".into(),3)]);
+  let ids=|v:&LibraryView|v.visible.iter().flat_map(|i|rows[*i].ids.iter().cloned()).collect::<BTreeSet<_>>();
+  assert_eq!(ids(&a),["a","c","e"].into_iter().map(str::to_owned).collect());
+  assert_eq!((a.on,a.off),(1,1));
+  assert!(!a.matches_scoped(&rows,game,"",0,Some("1.21.3"),"1.21.3"));
+  let b=LibraryView::current_only(rows.clone(),game,"",0,"1.21.3",Some(a.groups.clone()));
+  assert_eq!(b.groups.as_ref(),&vec![("1.21.3".into(),3)]);
+  assert_eq!(ids(&b),["b","c","wide"].into_iter().map(str::to_owned).collect());
+  let disabled=LibraryView::current_only(rows.clone(),game,"",2,"1.21.4",Some(a.groups.clone()));
+  assert_eq!(ids(&disabled),["e"].into_iter().map(str::to_owned).collect());
+  let empty=LibraryView::current_only(rows.clone(),game,"",0,"1.20.6",None);assert!(empty.visible.is_empty());assert_eq!(empty.groups.as_ref(),&vec![("1.20.6".into(),0)]);
+  assert_eq!(scan_all(game).unwrap().len(),8);
+ }
+}
