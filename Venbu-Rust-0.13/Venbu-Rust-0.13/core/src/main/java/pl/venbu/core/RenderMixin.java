@@ -48,6 +48,8 @@ public abstract class RenderMixin {
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active){venbu$memory.gcMillis();venbu$lastCpu=venbu$cpuTime();}
   }
+  // In menus and unfocused windows, perform the transition cleanup once, not every frame.
+  if(!active&&!worldChanged&&venbu$lastMask==0&&venbu$gpu==null)return;
   if(active&&(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0)){
    venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());
   }
