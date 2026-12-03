@@ -367,14 +367,15 @@ fn stage_core_tree(source:&Path,parent:&Path,tag:&str)->R<()>{
  }
  check_core_tree(source,tmp.path())?;fs::rename(tmp.path(),&target)?;Ok(())
 }
-fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration)->R<InstallAnchor>{
+fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration,validate:impl FnOnce(&Path)->R<()>)->R<InstallAnchor>{
  if version(tag).is_none()||!tag.starts_with('v'){return Err("Invalid update version".into())}
  let src=source.join("venbu-launcher.exe");let digest=exe_digest(&src)?;
  let current=anchor_for(&anchor.path)?;
  if current.digest!=anchor.digest&&current.digest!=digest{return Err("Installed launcher was changed; refusing to overwrite".into())}
  let parent=current.path.parent().ok_or("Missing installation directory")?;
  stage_core_tree(&source.join("core-versions"),parent,tag)?;
- if current.digest==digest{return Ok(current)}
+ if current.digest==digest{validate(&current.path)?;return Ok(current)}
+ let mut backup=tempfile::Builder::new().prefix(".venbu-previous-exe-").tempfile_in(parent)?;std::io::copy(&mut fs::File::open(&current.path)?,&mut backup)?;backup.as_file().sync_all()?;if exe_digest(backup.path())?!=anchor.digest{return Err("Previous executable checksum mismatch".into())}
  let mut replacement=tempfile::Builder::new().prefix(".venbu-update-exe-").tempfile_in(parent)?;
  std::io::copy(&mut fs::File::open(&src)?,&mut replacement)?;replacement.as_file().sync_all()?;
  if exe_digest(replacement.path())?!=digest{return Err("Staged executable checksum mismatch".into())}
@@ -386,7 +387,8 @@ fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration)->R<I
    Err(e)=>{if std::time::Instant::now()>=deadline{return Err(format!("Nie udało się podmienić zainstalowanego EXE: {}",e.error).into())}replacement=e.file;std::thread::sleep(Duration::from_millis(250));}
   }
  }
- let updated=anchor_for(&current.path)?;if updated.digest!=digest{return Err("Installed executable checksum mismatch".into())}Ok(updated)
+ let result=(||->R<InstallAnchor>{let updated=anchor_for(&current.path)?;if updated.digest!=digest{return Err("Installed executable checksum mismatch".into())}validate(&updated.path)?;Ok(updated)})();
+ match result{Ok(a)=>Ok(a),Err(e)=>{match backup.persist(&current.path){Ok(_)=>Err(format!("Test po instalacji nieudany; przywrócono poprzedni EXE: {e}").into()),Err(p)=>{let(_,saved)=p.file.keep()?;Err(format!("Test po instalacji nieudany; kopia poprzedniego EXE: {}",saved.display()).into())}}}}
 }
 pub fn commit_installed_update(anchor:InstallAnchor)->R<String>{
  let root=crate::base();let dir=candidate_directory(&root,&std::env::current_exe()?)?;
@@ -396,7 +398,7 @@ pub fn commit_installed_update(anchor:InstallAnchor)->R<String>{
  // child. Revalidate every staged file against the same cached archive.
  if !plain_meta(&archive)?.is_file()||fs::metadata(&archive)?.len()>LIMIT{return Err("Invalid cached update archive".into())}
  verify_prepared(fs::File::open(archive)?,&dir)?;
- let updated=commit_anchor(&dir,&anchor,tag,Duration::from_secs(20))?;
+ let updated=commit_anchor(&dir,&anchor,tag,Duration::from_secs(20),self_test_prepared)?;
  write_anchor(&root,&updated)?;
  Ok(format!("Aktualizacja {} zainstalowana trwale. Dotychczasowy skrót uruchomi tę wersję.",env!("CARGO_PKG_VERSION")))
 }
@@ -407,15 +409,19 @@ pub fn persistence_self_test()->R<()>{
  let d=tempfile::tempdir()?;let parent=d.path().join("installed");fs::create_dir(&parent)?;
  let old=parent.join("venbu-launcher.exe");fs::write(&old,b"MZold-test-installation")?;
  let settings=d.path().join("settings.json");fs::write(&settings,b"unchanged")?;
- let a=anchor_for(&old)?;let updated=commit_anchor(source,&a,concat!("v",env!("CARGO_PKG_VERSION")),Duration::ZERO)?;
+ #[cfg(windows)]let account={let a=crate::engine::Account{name:"Test".into(),uuid:"a".repeat(32),token:"dummy-test-session".into(),expires:std::time::Instant::now()+Duration::from_secs(120)};crate::account_vault::save(d.path(),"test-client",&[a.clone()])?;a};
+ let a=anchor_for(&old)?;let updated=commit_anchor(source,&a,concat!("v",env!("CARGO_PKG_VERSION")),Duration::ZERO,self_test_prepared)?;
  if updated.digest!=exe_digest(&exe)?||fs::read(&settings)?!=b"unchanged"{return Err("Persistence self-test failed".into())}
  self_test_prepared(&old)?;self_test_prepared(&old)?;
+ #[cfg(windows)]{let accounts=crate::account_vault::load(d.path(),"test-client")?;if accounts.len()!=1||accounts[0].uuid!=account.uuid||accounts[0].token!=account.token{return Err("Encrypted session not preserved".into())}}
  Ok(())
 }
 #[cfg(test)]mod durable_install_tests{
  use super::*;
  fn fixture(d:&Path)->(PathBuf,PathBuf){let source=d.join("candidate");let installed=d.join("installed");fs::create_dir_all(source.join("core-versions")).unwrap();fs::create_dir(&installed).unwrap();fs::write(source.join("venbu-launcher.exe"),b"MZnew").unwrap();fs::write(installed.join("venbu-launcher.exe"),b"MZold").unwrap();for mc in CORE_TARGETS{fs::write(source.join("core-versions").join(format!("venbu-core-{mc}.jar")),mc).unwrap();} (source,installed)}
- #[test]fn stable_exe_survives_reopen_and_preserves_old_core(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());fs::create_dir(i.join("core-versions")).unwrap();fs::write(i.join("core-versions/old.jar"),b"old").unwrap();let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();let b=commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).unwrap();assert_eq!(fs::read(&a.path).unwrap(),b"MZnew");assert_eq!(fs::read(i.join("core-versions/old.jar")).unwrap(),b"old");assert_eq!(fs::read(i.join("core-versions-v2.7.3/venbu-core-1.21.4.jar")).unwrap(),b"1.21.4");write_anchor(d.path(),&b).unwrap();assert_eq!(read_anchor(d.path()).unwrap().digest,b.digest);assert_eq!(commit_anchor(&s,&b,"v2.7.3",Duration::ZERO).unwrap().digest,b.digest);}
- #[test]fn invalid_candidate_preserves_installed_exe(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::remove_file(s.join("core-versions/venbu-core-1.21.4.jar")).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZold");}
- #[test]fn refuses_changed_anchor(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::write(&a.path,b"MZchanged").unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZchanged");}
+ #[test]fn stable_exe_survives_reopen_and_preserves_old_core(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());fs::create_dir(i.join("core-versions")).unwrap();fs::write(i.join("core-versions/old.jar"),b"old").unwrap();let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();let b=commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Ok(())).unwrap();assert_eq!(fs::read(&a.path).unwrap(),b"MZnew");assert_eq!(fs::read(i.join("core-versions/old.jar")).unwrap(),b"old");assert_eq!(fs::read(i.join("core-versions-v2.7.3/venbu-core-1.21.4.jar")).unwrap(),b"1.21.4");write_anchor(d.path(),&b).unwrap();assert_eq!(read_anchor(d.path()).unwrap().digest,b.digest);assert_eq!(commit_anchor(&s,&b,"v2.7.3",Duration::ZERO,|_|Ok(())).unwrap().digest,b.digest);}
+ #[test]fn invalid_candidate_preserves_installed_exe(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::remove_file(s.join("core-versions/venbu-core-1.21.4.jar")).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Ok(())).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZold");}
+ #[test]fn refuses_changed_anchor(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::write(&a.path,b"MZchanged").unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Ok(())).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZchanged");}
 }
+
+#[cfg(test)]mod durable_rollback_tests{use super::*;#[test]fn restores_old_exe_when_installed_selftest_fails(){let d=tempfile::tempdir().unwrap();let s=d.path().join("source");let p=d.path().join("installed");fs::create_dir_all(s.join("core-versions")).unwrap();fs::create_dir(&p).unwrap();fs::write(s.join("venbu-launcher.exe"),b"MZnew").unwrap();for mc in CORE_TARGETS{fs::write(s.join("core-versions").join(format!("venbu-core-{mc}.jar")),mc).unwrap();}let target=p.join("venbu-launcher.exe");fs::write(&target,b"MZold").unwrap();let a=anchor_for(&target).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Err("test failure".into())).is_err());assert_eq!(fs::read(target).unwrap(),b"MZold");}}
