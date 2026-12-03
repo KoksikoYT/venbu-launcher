@@ -24,13 +24,19 @@ fn move_without_replace(src:&Path,dst:&Path)->R<()>{
  // Same directory; no REPLACE_EXISTING and no cross-volume copy.
  if unsafe{MoveFileExW(src.as_ptr(),dst.as_ptr(),0)}==0{return Err(io::Error::last_os_error())}Ok(())
 }
-pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{
+pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{toggle_mod_impl(dir,path,false)}
+// Only the mandatory-pack reconciler may restore a disabled managed FPS JAR.
+pub(crate) fn restore_fps_mod(dir:&Path,path:&Path)->R<PathBuf>{toggle_mod_impl(dir,path,true)}
+fn toggle_mod_impl(dir:&Path,path:&Path,restore_fps:bool)->R<PathBuf>{
  let root=dir.join("mods");safe(&root)?;
  if !safe(path)?.is_file(){return Err(invalid("To nie jest plik"))}
  let root=root.canonicalize()?;let src=path.canonicalize()?;
  if src.parent()!=Some(root.as_path()){return Err(invalid("Plik nie należy do aktywnego folderu mods"))}
  let name=src.file_name().and_then(|s|s.to_str()).ok_or_else(||invalid("Nieprawidłowa nazwa"))?;
- if crate::mod_library::describe(&src).is_ok_and(|m|m.ids.contains("venbu_core")){return Err(invalid("Venbu Core jest zarządzany automatycznie"))}
+ let described=crate::mod_library::describe(&src).ok();
+ if restore_fps{
+  if !described.as_ref().is_some_and(|m|crate::mod_library::managed_fps(m)&&!m.enabled&&m.error.is_none()){return Err(invalid("Nieprawidłowy plik zarządzanej paczki FPS"))}
+ }else if name.to_ascii_lowercase().starts_with("venbu-fps-")||described.as_ref().is_some_and(crate::mod_library::managed_component){return Err(invalid("Komponent wydajności jest zarządzany automatycznie"))}
  let dest=root.join(toggle_name(name)?);
  #[cfg(windows)]
  {move_without_replace(&src,&dest)?;Ok(dest)}
