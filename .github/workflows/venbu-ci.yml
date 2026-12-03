@@ -1,7 +1,7 @@
 name: Venbu Windows CI
 on:
   push:
-    branches: [main, 'develop/0.16', 'develop/0.17', 'develop/0.18', 'develop/0.19', 'develop/0.20', 'develop/0.21', 'develop/0.22', 'develop/0.23', 'develop/0.24', 'develop/0.25', 'develop/0.26', 'develop/0.27', 'develop/0.28', 'develop/0.29', 'develop/0.30', 'develop/0.31', 'develop/0.32', 'develop/0.33', 'develop/0.40', 'develop/0.45', 'develop/0.50', 'develop/0.75', 'develop/0.90', 'develop/1.0', 'develop/1.0-polish', 'develop/1.0-updater-polish', 'develop/1.0.6-core', 'develop/1.2.0', 'develop/1.9.0', 'develop/1.9.1', 'develop/1.9.2', 'develop/1.9.3', 'develop/2.0.0', 'develop/2.0.1', 'develop/2.1.0', 'develop/2.1.1', 'develop/2.4.0', 'develop/2.4.1']
+    branches: [main, 'develop/**']
   pull_request:
   workflow_dispatch:
 
