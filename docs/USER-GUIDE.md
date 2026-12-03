@@ -27,3 +27,6 @@ Use Browse Modrinth in the active version's Mods screen. Search filters by game 
 
 ## Preventive tools (2.4.0)
 Tools includes system readiness, old partial-download cleanup and a fixed-category support report. Close Minecraft before changes. GPU timing and automatic GC selection are opt-in under Core settings. Keep the launcher open for advisory process/window monitoring. The previous installation remains available if an update fails; post-launch automatic rollback is not yet implemented.
+
+## Discord and update startup recovery
+Enable Discord Rich Presence in Settings and provide the registered Discord application ID. The local desktop client must be running; launcher activity only. Updates preserve the previous executable and use a startup readiness handshake on compatible versions. If startup fails before readiness, the previous version is restarted. Existing shortcuts are not redirected permanently yet.

@@ -187,3 +187,55 @@ pub fn self_test_prepared(path:&Path)->R<()>{
   std::thread::sleep(Duration::from_millis(100));
  }
 }
+
+pub fn start_supervisor(update:&Update)->R<()>{
+ if version(&update.tag).is_none()||update.digest.len()!=64||!update.digest.bytes().all(|b|b.is_ascii_hexdigit())||update.size==0||update.size>LIMIT{return Err("Invalid update supervisor metadata".into())}
+ let exe=std::env::current_exe()?;
+ std::process::Command::new(&exe).arg("--update-supervisor").arg(&update.tag).arg(&update.digest).arg(update.size.to_string()).current_dir(exe.parent().ok_or("Missing launcher directory")?).spawn()?;
+ Ok(())
+}
+fn ack_root()->PathBuf{crate::base().join("update-handovers")}
+pub fn valid_ack(id:&str)->bool{id.len()<=64&&id.starts_with("handover-")&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')&&id.len()>9}
+pub fn acknowledge(id:&str)->R<()>{
+ if !valid_ack(id){return Err("Invalid handover ID".into())}
+ let dir=ack_root().join(id);
+ if !plain_meta(&ack_root())?.is_dir()||!plain_meta(&dir)?.is_dir(){return Err("Invalid handover directory".into())}
+ let mut f=tempfile::NamedTempFile::new_in(&dir)?;f.write_all(b"ready-v1")?;f.as_file().sync_all()?;f.persist(dir.join("ready"))?;Ok(())
+}
+fn ready(dir:&Path)->bool{
+ let p=dir.join("ready");if !plain_meta(&p).is_ok_and(|m|m.is_file()&&m.len()==8){return false}
+ fs::read(p).is_ok_and(|b|b==b"ready-v1")
+}
+pub fn supervise(args:&[String])->R<()>{
+ if args.len()!=3{return Err("Invalid update arguments".into())}
+ let tag=&args[0];let digest=&args[1];let size=args[2].parse::<u64>()?;
+ if version(tag).is_none()||version(tag)<=version(env!("CARGO_PKG_VERSION"))||digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_hexdigit())||size==0||size>LIMIT{return Err("Invalid update metadata".into())}
+ let update=Update{tag:tag.clone(),url:format!("{DOWNLOAD_ROOT}{tag}/{ASSET}"),digest:digest.to_ascii_lowercase(),size};
+ // Wait for the initiating UI to exit before opening shared settings.
+ let Some(guard)=crate::singleton::acquire()else{return Err("Previous launcher is still running".into())};
+ let old=std::env::current_exe()?;
+ let fallback=||->R<()>{std::process::Command::new(&old).arg("--rollback-return").current_dir(old.parent().ok_or("Missing launcher directory")?).spawn()?;Ok(())};
+ let candidate=(||->R<(PathBuf,tempfile::TempDir,String)>{
+  let path=reverify_prepared(&update,&crate::base().join("updates"),&crate::base().join("launcher-versions"))?;
+  fs::create_dir_all(ack_root())?;
+  if !plain_meta(&ack_root())?.is_dir(){return Err("Invalid handover root".into())}
+  let stage=tempfile::Builder::new().prefix("handover-").tempdir_in(ack_root())?;
+  let id=stage.path().file_name().and_then(|n|n.to_str()).ok_or("Invalid handover directory name")?.to_owned();
+  if !valid_ack(&id){return Err("Invalid handover directory name".into())}
+  Ok((path,stage,id))
+ })();
+ drop(guard);
+ let(path,stage,id)=match candidate{Ok(c)=>c,Err(_)=>return fallback()};
+ let mut child=match std::process::Command::new(&path).arg("--update-child").arg(id).current_dir(path.parent().ok_or("Missing update directory")?).spawn(){Ok(c)=>c,Err(_)=>return fallback()};
+ let deadline=std::time::Instant::now()+Duration::from_secs(35);
+ loop{
+  if child.try_wait()?.is_some(){return fallback()}
+  if ready(stage.path()){return Ok(())}
+  if std::time::Instant::now()>=deadline{
+   // Only the just-spawned launcher, never a game or an arbitrary PID.
+   child.kill()?;child.wait()?;return fallback()
+  }
+  std::thread::sleep(Duration::from_millis(100));
+ }
+}
+#[cfg(test)]mod handover_tests{use super::*;#[test]fn ack_validation(){assert!(valid_ack("handover-ABC123"));for id in ["../bad","handover-../bad","handover-","handover-foo/bar"]{assert!(!valid_ack(id))}let d=tempfile::tempdir().unwrap();assert!(!ready(d.path()));fs::write(d.path().join("ready"),b"bad").unwrap();assert!(!ready(d.path()));fs::write(d.path().join("ready"),b"ready-v1").unwrap();assert!(ready(d.path()));}}
