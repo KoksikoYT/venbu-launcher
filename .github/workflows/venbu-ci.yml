@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: venbu-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
