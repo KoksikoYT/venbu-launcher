@@ -223,3 +223,5 @@ Project owner reports successful hands-on tests of GPU timing, debug HUD caching
 ## 2.7.3 candidate
 - MODY now scans only live mods, excludes archived import and activation backups, and deduplicates visible identities with direct enabled copies preferred. Original files untouched. Regression fixture includes 421 archived files and duplicate live copies.
 - Optional diagnostic safe start disables Core hooks, JVM agent and ZGC; preserves imported mods and settings. Added shortcut to local logs. The reported failure to open Minecraft within 120 seconds is not yet root-caused; obtain the local game log and test on Windows before claiming resolution or publishing this candidate.
+
+- User's 1.21.4 log shows a render-thread NPE in CrashReportSection.shouldGenerateStackTrace, masking the original exception, and a VanillaFix/NotEnoughCrashes redirect collision. Core 1.5.2 adds a null-safe String.equals redirect for the crash report method (optional injection, enabled also in safe mode). Diagnostic classifications added. Original startup fault remains unverified; no automatic removal of user mods. No publication until requested after validation.
