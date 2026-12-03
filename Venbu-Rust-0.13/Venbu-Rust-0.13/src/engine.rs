@@ -594,10 +594,14 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");let universal_arg=if crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
  progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){rotate_game_log(&log_path,&dir.join("venbu-game.previous.log"))?;}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?;
+ quiet_game_command(&mut cmd);
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
  let recovery=universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
  let mut child=cmd.spawn()?;progress("Sprawdzanie startu procesu gry");
- if let Some(exit)=early_exit(&mut child)?{
+ match wait_for_game_window(&mut child,&mut progress)?{
+  GameStartup::Ready=>{},
+  GameStartup::Pending=>{crate::guardian::monitor(child,dir.to_owned());return Err(format!("Proces Minecraft nadal działa, ale po 120 s nie wykryto responsywnego okna gry. Launcher pozostaje otwarty. Sprawdź {}. Nie uruchamiaj drugiej kopii przed zakończeniem pierwszej.",log_path.display()).into())},
+  GameStartup::Exited(exit)=>{
   if exit.success()||!recovery{return Err(format!("Minecraft zakończył proces podczas startu ({exit}). Sprawdź lokalny log gry.").into())}
   let mut safe=core;safe.safe_mode=true;
   let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
@@ -605,17 +609,37 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
   let mut log=fs::File::create(&log_path)?;writeln!(log,"VENBU_SAFE_RETRY early_exit={exit}")?;
+  quiet_game_command(&mut retry);
   retry.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
   progress("Ponowny start z wyłączonymi optymalizacjami Core (jedna próba)");
   child=retry.spawn()?;
-  if let Some(exit)=early_exit(&mut child)?{return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). Logi zachowane.").into())}
+  match wait_for_game_window(&mut child,&mut progress)?{
+   GameStartup::Ready=>{},
+   GameStartup::Exited(exit)=>return Err(format!("Start w trybie awaryjnym też zakończony ({exit}). Logi zachowane: {}",log_path.display()).into()),
+   GameStartup::Pending=>{crate::guardian::monitor(child,dir.to_owned());return Err(format!("Tryb awaryjny: brak responsywnego okna gry po 120 s. Proces nadal działa. Sprawdź {}. Nie uruchamiaj drugiej kopii.",log_path.display()).into())}
+  }
+ }
  }
  crate::guardian::monitor(child,dir.to_owned());
  Ok(())
 }
-fn early_exit(child:&mut std::process::Child)->R<Option<std::process::ExitStatus>>{
- for _ in 0..20{std::thread::sleep(std::time::Duration::from_millis(250));if let Some(exit)=child.try_wait()?{return Ok(Some(exit))}}
- Ok(None)
+fn quiet_game_command(cmd:&mut Command){
+ cmd.stdin(Stdio::null());
+ #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+}
+enum GameStartup{Ready,Exited(std::process::ExitStatus),Pending}
+fn wait_for_game_window(child:&mut std::process::Child,progress:&mut impl FnMut(&str))->R<GameStartup>{
+ use std::time::{Duration,Instant};
+ let start=Instant::now();let mut last_report=0;let mut consecutive=0;
+ loop{
+  if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
+  consecutive=if crate::guardian::game_window_ready(child.id()){consecutive+1}else{0};
+  if consecutive>=3{return Ok(GameStartup::Ready)}
+  let elapsed=start.elapsed().as_secs();
+  if elapsed>=120{return Ok(GameStartup::Pending)}
+  if elapsed>=last_report+5{last_report=elapsed;progress(&format!("Oczekiwanie na okno Minecraft ({elapsed}/120 s)…"));}
+  std::thread::sleep(Duration::from_millis(250));
+ }
 }
 fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
  let mut h=Sha1::new();
