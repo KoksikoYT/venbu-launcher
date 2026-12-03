@@ -1,5 +1,5 @@
 # Venbu user guide (development)
-1. Use the standalone `Venbu-Setup-1.9.3-x64.exe` from an approved GitHub Release when published. During installation, optionally select the desktop shortcut (selected by default). CI test artifacts are ZIP-wrapped and need extraction; the public EXE release asset itself does not. Extract the full portable ZIP, retaining core-versions next to the executable. Verify the source and SHA-256; a checksum is not a publisher signature.
+1. Use the standalone `Venbu-Setup-2.0.0-x64.exe` from an approved GitHub Release when published. During installation, optionally select the desktop shortcut (selected by default). CI test artifacts are ZIP-wrapped and need extraction; the public EXE release asset itself does not. Extract the full portable ZIP, retaining core-versions next to the executable. Verify the source and SHA-256; a checksum is not a publisher signature.
 2. Launch Venbu. The game catalog loads from Mojang. Select a game version and loader. Core is optional and only provided for supported Fabric targets.
 3. Sign in using the official Microsoft device authorization page. Never give the code or password to another person. If Minecraft Services denies access, check application approval, account restrictions and entitlement; do not bypass them.
 4. Choose a performance profile and RAM settings. Custom preserves graphics options. Use the game folder button to locate instance data.
@@ -16,3 +16,5 @@ Smart Chunks is experimental and off by default. It budgets vanilla chunk upload
 For import, close the source game, select its actual instance/game folder, then check venbu-import-report.txt in the new instance. If the launcher contains multiple instances, select each separately. FOV, key bindings, resource pack selection, graphics and mod config are copied as files without transformation; runtime and account credentials are not reused. Archived mod sets remain visible but are not active. The MODY page uses page buttons instead of scrolling.
 
 MODY opens the current version. Use the back arrow to browse other version folders. Unknown or unsupported version metadata is listed separately. Other-version browsing is read-only; select that game version in Graj to manage its active mods.
+
+For a launch blocked by a known duplicate or exact version mismatch, disable the conflicting mod in the corresponding instance. Unknown metadata is not treated as a definite conflict. Smart Chunks remains opt-in, singleplayer-only, and disabled with alternative renderers.

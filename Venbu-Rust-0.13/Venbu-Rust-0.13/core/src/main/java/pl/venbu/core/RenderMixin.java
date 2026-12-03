@@ -38,8 +38,9 @@ public abstract class RenderMixin {
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
-  if(venbu$lastWorld.get()!=mc.world||active!=venbu$wasActive){
-   venbu$controller.reset();venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
+  boolean worldChanged=venbu$lastWorld.get()!=mc.world;
+  if(worldChanged||active!=venbu$wasActive){
+   venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
    venbu$seenWindow=0;venbu$policy.reset();venbu$targetPoll=0;venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active)venbu$memory.gcMillis();

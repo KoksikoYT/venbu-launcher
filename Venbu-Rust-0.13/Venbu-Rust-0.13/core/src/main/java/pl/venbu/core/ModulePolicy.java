@@ -7,6 +7,8 @@ public final class ModulePolicy {
  private int preferred;
  private int learned;
  private int chosen,rejected,trial,age;
+ private int lastWanted;
+ private boolean settling;
  private double baselineFps,baselineP95,trialFps,trialP95,baselineStutter,trialStutter;
  public ModulePolicy(int allowed){this(allowed,0);}
  public ModulePolicy(int allowed,int preferred){this.allowed=allowed&ALL;this.preferred=preferred&this.allowed;}
@@ -20,12 +22,15 @@ public final class ModulePolicy {
  public int update(int level,int actual,double fps,double p95,double stutterRate){
   int wanted=desired(level)&allowed;
   if(wanted==0){reset();return 0;}
-  chosen&=wanted;rejected&=wanted;
+  // A changed module set invalidates trial comparisons across different workloads.
+  if(lastWanted!=0&&lastWanted!=wanted){chosen&=~trial;trial=age=0;settling=true;}
+  lastWanted=wanted;chosen&=wanted;rejected&=wanted;
   // Do not attribute changes that were rejected or overridden by the user.
   int lost=chosen&~actual;
   rejected|=lost;chosen&=actual;learned&=~lost;preferred&=~lost;
   if((trial&chosen)==0){trial=0;age=0;}
-  if(!Double.isFinite(fps)||!Double.isFinite(p95)||fps<=0||p95<=0)return chosen;
+  if(!Double.isFinite(fps)||!Double.isFinite(p95)||!Double.isFinite(stutterRate)||fps<=0||p95<=0||stutterRate<0||stutterRate>1)return chosen;
+  if(settling){settling=false;return chosen;}
   if(trial!=0){
    if(++age==1){trialFps=trialP95=trialStutter=0;return chosen;}
    trialFps+=fps;trialP95+=p95;trialStutter+=stutterRate;
@@ -46,5 +51,5 @@ public final class ModulePolicy {
   }
   return chosen;
  }
- public void reset(){chosen=rejected=trial=age=0;baselineFps=baselineP95=baselineStutter=trialFps=trialP95=trialStutter=0;}
+ public void reset(){chosen=rejected=trial=age=lastWanted=0;settling=false;baselineFps=baselineP95=baselineStutter=trialFps=trialP95=trialStutter=0;}
 }

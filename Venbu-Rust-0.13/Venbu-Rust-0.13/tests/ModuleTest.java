@@ -23,6 +23,10 @@ public class ModuleTest {
   var spikes=new ModulePolicy(1);
   spikes.update(1,0,110,10,.05);spikes.update(1,1,110,10,.02);spikes.update(1,1,110,10,.02);spikes.update(1,1,110,10,.02);
   if(spikes.learned()!=1)throw new AssertionError("stutter improvements");
+  var transition=new ModulePolicy(15);
+  transition.update(1,0,100,15);
+  if(transition.update(2,1,110,14)!=0||transition.trial()!=0)throw new AssertionError("cancel mixed trial");
+  if(transition.update(2,0,110,14)==0)throw new AssertionError("resume trial");
   System.out.println("Module PASS");
  }
 }

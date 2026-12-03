@@ -75,7 +75,7 @@ pub struct LibraryView{
  filter:usize,
  scope:Option<String>,
  current:String,
- pub groups:Vec<(String,usize)>,
+ pub groups:std::sync::Arc<Vec<(String,usize)>>,
  pub visible:Vec<usize>,
  pub on:usize,
  pub off:usize,
@@ -86,8 +86,11 @@ impl LibraryView{
   Self::scoped(rows,dir,query,filter,None,"")
  }
  pub fn scoped(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str)->Self{
+  let groups=std::sync::Arc::new(if current.is_empty(){vec![]}else{version_folders(dir,&rows,current)});
+  Self::scoped_cached(rows,dir,query,filter,scope,current,groups)
+ }
+ pub fn scoped_cached(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str,groups:std::sync::Arc<Vec<(String,usize)>>)->Self{
   let root=dir.join("mods");
-  let groups=if current.is_empty(){vec![]}else{version_folders(dir,&rows,current)};
   let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
   for (index,m) in rows.iter().enumerate(){
    if scope.is_some_and(|v|!in_version_folder(dir,m,v,&groups)){continue}
@@ -101,6 +104,9 @@ impl LibraryView{
  }
  pub fn matches(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->bool{
   self.matches_scoped(rows,dir,query,filter,None,"")
+ }
+ pub fn reusable_groups(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,current:&str)->Option<std::sync::Arc<Vec<(String,usize)>>>{
+  (std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.current==current).then(||self.groups.clone())
  }
  pub fn matches_scoped(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str)->bool{
   std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter&&self.scope.as_deref()==scope&&self.current==current
@@ -254,3 +260,28 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
 #[cfg(test)] mod polish_tests{use super::*;#[test]fn missing_and_invalid_mod_directory(){let p=std::env::temp_dir().join(format!("venbu-polish-scan-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&p).unwrap();assert!(scan_all(&p).unwrap().is_empty());fs::write(p.join("mods"),b"not a directory").unwrap();assert!(scan_all(&p).is_err());fs::remove_dir_all(p).unwrap();}}
 
 #[cfg(test)]mod archived_library_tests{use super::*;#[test]fn archived_sets_visible_not_active(){let d=tempfile::tempdir().unwrap();let p=d.path().join("venbu-mod-sets-123/1.21.4");fs::create_dir_all(&p).unwrap();fs::write(p.join("old.jar"),"test").unwrap();assert_eq!(scan_all(d.path()).unwrap().len(),1);assert!(scan(d.path()).unwrap().is_empty());assert!(crate::mod_sets::folders_from_rows(d.path(),&scan_all(d.path()).unwrap()).is_empty());}}
+
+pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
+ if loader=="vanilla"{return Ok(vec![])}
+ let rows=scan(dir)?;
+ let mut ids=std::collections::BTreeMap::<String,String>::new();
+ let mut issues=Vec::new();
+ for m in rows.iter().filter(|m|m.enabled){
+  // Managed Core is checked and replaced by its own receipt-based installer.
+  if m.ids.contains("venbu_core"){continue}
+  if !m.loaders.is_empty()&&!supports(m,loader){issues.push(format!("{}: inny modloader",m.name));}
+  // Restrict hard version checks to exact requirements; compound ranges may differ by loader.
+  if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){
+   issues.push(format!("{}: wymaga Minecraft {}",m.name,m.mc_rules.join(" lub ")));
+  }
+  for id in &m.ids{if let Some(old)=ids.insert(id.clone(),m.name.clone()){issues.push(format!("Duplikat {id}: {old}, {}",m.name));}}
+ }
+ Ok(issues)
+}
+#[cfg(test)]mod preflight_tests{use super::*;
+ #[test]fn blocks_exact_mismatch_but_not_unknown(){
+ let d=tempfile::tempdir().unwrap();let p=d.path().join("mods");fs::create_dir(&p).unwrap();
+ for (name,rule) in [("a","1.21.1"),("b","unknown"),("c","1.21.4")]{let mut z=zip::ZipWriter::new(fs::File::create(p.join(format!("{name}.jar"))).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":name,"depends":{"minecraft":rule}})).unwrap()).unwrap();z.finish().unwrap();}
+ let issues=preflight(d.path(),"1.21.4","fabric").unwrap();assert_eq!(issues.len(),1);assert!(issues[0].contains("a.jar"));
+ }
+}

@@ -1,4 +1,4 @@
-# Venbu Launcher 1.9.3 — stan projektu
+# Venbu Launcher 2.0.0 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -131,3 +131,9 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## CI optimization (1.9.3)
 - Official GitHub Actions cache for Cargo downloads and dependency build artifacts, keyed by runner image, Rust compiler, architecture and resolved lockfile. Workspace executable is uploaded before cleaning workspace outputs and saving cache. Gradle cache retained.
 - Replaced redundant cargo check with cargo test --locked --all-targets; release build and all smoke tests retained. Cache scope follows GitHub branch rules; first run is cold, repeat runs on the same branch can reuse it. No promised speedup before timing results.
+
+## 2.0.0 candidate / Core 1.0.0
+- Allocation-free quantile selection for 1% and 0.1% low; invalid trial data rejected; pressure changes cancel mixed comparisons.
+- Opt-in bounded chunk upload admission with incremental backlog headroom; original queue order preserved.
+- Buffered asset verification, expected-size validation, early mod preflight, inexpensive log rotation, cached version groups, duration-weighted session FPS.
+- Existing full CI retained, including all six Core targets and installer/uninstaller checks; new branch has cold dependency build cache. Real gameplay and GUI verification, OAuth approval, signing and owner release authorization remain release gates. No new replacement renderer, game task scheduler or GPU bottleneck identification is claimed.

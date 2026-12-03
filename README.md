@@ -49,3 +49,6 @@ The MODY workspace uses responsive paginated mod cards instead of nested page sc
 
 ### 1.9.3 candidate
 The MODY workspace opens the selected Minecraft version directly. Back navigates to version folder cards; selecting a folder replaces the content instead of expanding a list. A persistent top navigation bar is shared across tabs. Version grouping uses local metadata and directory names, with an explicit unknown-version group. Browsing another version does not switch the active game version or enable its mods.
+
+### 2.0.0 release candidate / Core 1.0.0
+Frame timing quantile selection avoids sorting the slow tail; chunk upload admission control uses bounded catch-up rather than periodic unlimited drains; adaptive trials restart when pressure changes. Asset validation reuses worker buffers and checks metadata size while preserving SHA-1 validation. Known active mod conflicts are checked before bulk library/asset downloads. Version folder grouping is reused across search and filters. Session FPS uses measured frame counts and duration when available. This is a candidate, not an approved public release; see docs/RELEASE-CHECKLIST.md.

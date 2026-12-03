@@ -2,18 +2,18 @@ import pl.venbu.core.ChunkUploadBudget;
 public class ChunkBudgetTest{
  public static void main(String[] args)throws Exception{
   if(!ChunkUploadBudget.permits())throw new AssertionError("outside render");
-  ChunkUploadBudget.enter(360,30);
-  for(int i=0;i<2;i++){if(!ChunkUploadBudget.permits())throw new AssertionError("minimum progress");ChunkUploadBudget.served();}
-  Thread.sleep(5);
-  if(ChunkUploadBudget.permits())throw new AssertionError("budget");
-  ChunkUploadBudget.exit();if(!ChunkUploadBudget.permits())throw new AssertionError("cleanup");
-  for(int i=0;i<28;i++){ChunkUploadBudget.enter(360,30);ChunkUploadBudget.exit();}
-  ChunkUploadBudget.enter(360,30);
-  for(int i=0;i<100;i++){if(!ChunkUploadBudget.permits())throw new AssertionError("periodic drain");ChunkUploadBudget.served();}
-  ChunkUploadBudget.exit();
+  for(int frame=0;frame<16;frame++){
+   ChunkUploadBudget.enter(360,30);Thread.sleep(5);
+   int floor=frame>=12?8:frame>=4?4:2;
+   for(int i=0;i<floor;i++){if(!ChunkUploadBudget.permits())throw new AssertionError("minimum progress "+frame);ChunkUploadBudget.served();}
+   if(ChunkUploadBudget.permits())throw new AssertionError("bounded catchup "+frame);
+   ChunkUploadBudget.exit();
+  }
+  if(!ChunkUploadBudget.permits())throw new AssertionError("outside scope");
+  ChunkUploadBudget.enter(360,30);ChunkUploadBudget.exit(); // no backlog
   ChunkUploadBudget.arm(360,30);ChunkUploadBudget.beginWorldRender();
   for(int i=0;i<2;i++)ChunkUploadBudget.served();
-  Thread.sleep(5);if(ChunkUploadBudget.permits())throw new AssertionError("world scope");
+  Thread.sleep(5);if(ChunkUploadBudget.permits())throw new AssertionError("reset after drain");
   ChunkUploadBudget.disarm();if(!ChunkUploadBudget.permits())throw new AssertionError("scope exit");
   System.out.println("Chunk budget PASS");
  }

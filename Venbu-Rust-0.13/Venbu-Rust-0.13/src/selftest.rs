@@ -13,7 +13,7 @@ fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
 }
 pub fn run()->R<()>{
  let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Missing launcher parent")?;
- check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-0.9.2.jar")),"1.21.4")?;
+ check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.0.0.jar")),"1.21.4")?;
  let core=parent.join("core-versions");
  if core.exists(){for v in TARGETS{check_jar(fs::File::open(core.join(format!("venbu-core-{v}.jar")))?,v)?;}}
  let data=serde_json::to_vec(&crate::Config::default())?;let _:crate::Config=serde_json::from_slice(&data)?;

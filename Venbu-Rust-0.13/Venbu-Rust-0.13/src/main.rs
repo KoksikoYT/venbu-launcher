@@ -367,7 +367,7 @@ impl App{
  fn library_view(&mut self,rows:&std::sync::Arc<Vec<mod_library::ModFile>>,dir:&Path)->std::sync::Arc<mod_library::LibraryView>{
   let query=self.mod_search.trim().to_lowercase();
   if let Some(view)=&self.mod_view{if view.matches_scoped(rows,dir,&query,self.mod_filter,self.mod_folder.as_deref(),&self.cfg.mc){return view.clone()}}
-  let view=std::sync::Arc::new(mod_library::LibraryView::scoped(rows.clone(),dir,&query,self.mod_filter,self.mod_folder.as_deref(),&self.cfg.mc));self.mod_view=Some(view.clone());view
+  let view=std::sync::Arc::new(if let Some(groups)=self.mod_view.as_ref().and_then(|v|v.reusable_groups(rows,dir,&self.cfg.mc)){mod_library::LibraryView::scoped_cached(rows.clone(),dir,&query,self.mod_filter,self.mod_folder.as_deref(),&self.cfg.mc,groups)}else{mod_library::LibraryView::scoped(rows.clone(),dir,&query,self.mod_filter,self.mod_folder.as_deref(),&self.cfg.mc)});self.mod_view=Some(view.clone());view
  }
  fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_filter=0;self.mod_page=0;self.mod_folder=Some(self.cfg.mc.clone());self.mod_folder_page=0;}
 }
