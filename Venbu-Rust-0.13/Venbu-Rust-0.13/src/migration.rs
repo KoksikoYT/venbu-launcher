@@ -204,6 +204,8 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
  // Only normalize options when a valid pack was recovered or the source uses
  // a version-specific options file. Root-level ordinary imports stay byte exact.
  if extra_packs>0||selected.is_some(){if let Some(options)=version_options(&src,selected,&version)?{write_pack_options(&stage,&options,false)?;}}
+ let disabled=crate::mod_library::disable_foreign_launcher(&stage).map_err(|e|invalid(&format!("Nie udało się odłączyć moda poprzedniego launchera: {e}")))?;
+ for name in disabled{skipped.push(format!("Wyłączono (zachowano plik): {name}"));}
  // Keep the report out of the game config, and preserve the original source.
  let report=format!("Imported files: {n}\\nVersion-specific resource packs: {extra_packs}\\nBytes: {bytes}\\nExcluded entries (first 1000, filenames): {}\\nNested exclusions: credentials, executable files, logs and session locks.\\nRuntime libraries/assets are recreated by Venbu.\\n",skipped.join(", "));
  fs::write(stage.join("venbu-import-report.txt"),report.replace("\\n","\n"))?;
