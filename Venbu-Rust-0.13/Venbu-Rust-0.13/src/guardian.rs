@@ -1,0 +1,92 @@
+//! Local preflight and advisory monitoring. Never force-terminates Minecraft.
+use std::{fs,path::{Path,PathBuf},io,process::Child,time::{Duration,Instant}};
+type R<T>=Result<T,Box<dyn std::error::Error>>;
+const MIN_FREE:u64=512*1024*1024;
+#[cfg(windows)]
+pub fn free_space(path:&Path)->io::Result<u64>{
+ use std::os::windows::ffi::OsStrExt;
+ #[link(name="kernel32")]extern "system"{fn GetDiskFreeSpaceExW(path:*const u16,available:*mut u64,total:*mut u64,free:*mut u64)->i32;}
+ let mut wide:Vec<u16>=path.as_os_str().encode_wide().collect();wide.push(0);let mut available=0;
+ if unsafe{GetDiskFreeSpaceExW(wide.as_ptr(),&mut available,std::ptr::null_mut(),std::ptr::null_mut())}==0{return Err(io::Error::last_os_error())}Ok(available)
+}
+#[cfg(not(windows))]pub fn free_space(_: &Path)->io::Result<u64>{Err(io::ErrorKind::Unsupported.into())}
+pub fn preflight(runtime:&Path,instance:&Path,playing:bool)->R<()>{
+ let canonical_runtime=runtime.canonicalize()?;let canonical_instance=instance.canonicalize()?;
+ if canonical_runtime.starts_with(&canonical_instance)||canonical_instance.starts_with(&canonical_runtime){return Err("Runtime and game directory must be separate and cannot contain one another".into())}
+ for p in [runtime,instance]{
+  if !crate::mod_library::plain(p)?.is_dir(){return Err("Invalid game/runtime directory".into())}
+  if free_space(p).is_ok_and(|n|n<MIN_FREE){return Err("Less than 512 MiB disk space available. Free storage before continuing.".into())}
+  let probe=tempfile::NamedTempFile::new_in(p)?;probe.as_file().sync_all()?;
+ }
+ if playing&&crate::performance::memory().1<4{return Err("Less than 4 GiB available RAM. Close other applications before playing.".into())}
+ Ok(())
+}
+pub fn monitor(mut child:Child,dir:PathBuf){
+ std::thread::spawn(move||{
+  let log=dir.join("venbu-game.log");let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
+  let _=write_status(&dir,"Game process running");
+  let pid=child.id();let mut hung=false;
+  loop{
+   match child.try_wait(){Ok(Some(code))=>{let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});break},Err(_)=>break,_=>{}}
+   let is_hung=window_hung(pid);
+   if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
+   let len=fs::metadata(&log).ok().map(|m|m.len());
+   if len!=last_len{last_len=len;unchanged=Instant::now();if warned&&!hung{let _=write_status(&dir,"Game process running");warned=false;}}
+   else if !hung&&!warned&&unchanged.elapsed()>=Duration::from_secs(180){let _=write_status(&dir,"Game process running; no recent log output. This does not establish a freeze.");warned=true;}
+   std::thread::sleep(Duration::from_secs(5));
+  }
+ });
+}
+fn write_status(dir:&Path,message:&str)->io::Result<()>{use std::io::Write;let mut tmp=tempfile::NamedTempFile::new_in(dir)?;tmp.write_all(message.as_bytes())?;tmp.persist(dir.join("venbu-process-status.txt"))?;Ok(())}
+pub fn report(runtime:&Path,instance:&Path)->R<String>{
+ let mut out=String::new();
+ for (name,path) in [("Runtime",runtime),("Instance",instance)]{let p=if path.exists(){path}else{path.parent().unwrap_or(path)};let disk=free_space(p).map(|n|format!("{:.1} GiB free",n as f64/1073741824.)).unwrap_or_else(|_|"unknown free space".into());out.push_str(&format!("{name}: {disk}\n"));}
+ let(t,a)=crate::performance::memory();out.push_str(&format!("RAM: {a} / {t} GiB available\n"));
+ if let Ok(f)=fs::File::open(instance.join("venbu-process-status.txt")){use std::io::Read;let mut text=String::new();if f.take(512).read_to_string(&mut text).is_ok(){if ["Game exited normally","Game exited with an error. Check diagnostics.","Game process running","Game process running; no recent log output. This does not establish a freeze.","Windows reports an unresponsive game window. No process was terminated."].contains(&text.as_str()){out.push_str(&format!("Last recorded observation: {text}\n"));}}}
+ Ok(out)
+}
+#[cfg(test)]mod tests{use super::*;#[test]fn same_directory_rejected(){let d=tempfile::tempdir().unwrap();assert!(preflight(d.path(),d.path(),false).is_err());}#[test]fn status_is_local_and_bounded(){let d=tempfile::tempdir().unwrap();write_status(d.path(),"Game exited normally").unwrap();assert!(report(d.path(),d.path()).unwrap().contains("Game exited normally"));}}
+
+#[cfg(windows)]fn window_hung(pid:u32)->bool{
+ use std::ffi::c_void;
+ #[link(name="user32")]extern "system"{
+  fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,param:isize)->i32;
+  fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
+  fn IsWindowVisible(window:*mut c_void)->i32;
+  fn IsHungAppWindow(window:*mut c_void)->i32;
+ }
+ struct Query{pid:u32,hung:bool}
+ extern "system" fn check(window:*mut c_void,param:isize)->i32{
+  let q=unsafe{&mut *(param as *mut Query)};let mut owner=0;
+  unsafe{GetWindowThreadProcessId(window,&mut owner);if owner==q.pid&&IsWindowVisible(window)!=0&&IsHungAppWindow(window)!=0{q.hung=true;return 0;}}
+  1
+ }
+ let mut q=Query{pid,hung:false};unsafe{EnumWindows(check,&mut q as *mut Query as isize);}q.hung
+}
+#[cfg(not(windows))]fn window_hung(_:u32)->bool{false}
+fn disposable_name(name:&str)->bool{
+ // Only our interrupted transfers, never normal assets, JARs, updates or settings.
+ let Some((_,tail))=name.rsplit_once(".venbu-part-")else{return false};
+ let Some((pid,stamp))=tail.split_once('-')else{return false};
+ !pid.is_empty()&&!stamp.is_empty()&&pid.bytes().all(|b|b.is_ascii_digit())&&stamp.bytes().all(|b|b.is_ascii_digit())
+}
+pub fn clean_partial_cache(runtime:&Path)->R<String>{
+ if !runtime.exists(){return Ok("No runtime cache exists.".into())}
+ if !crate::mod_library::plain(runtime)?.is_dir(){return Err("Invalid cache root".into())}
+ let mut stack=vec![(runtime.to_owned(),0usize)];let mut visited=0usize;let mut count=0usize;let mut bytes=0u64;
+ while let Some((dir,depth))=stack.pop(){
+  if depth>16{continue}
+  for ent in fs::read_dir(dir)?{
+   let ent=ent?;visited+=1;if visited>500000{return Ok(format!("Scan limit reached. Removed {count} stale partial files, {bytes} bytes."))}
+   let path=ent.path();let Ok(meta)=crate::mod_library::plain(&path)else{continue};
+   if meta.is_dir(){stack.push((path,depth+1));continue}
+   if !meta.is_file()||!disposable_name(&ent.file_name().to_string_lossy()){continue}
+   if !meta.modified().ok().and_then(|m|m.elapsed().ok()).is_some_and(|age|age>=Duration::from_secs(7*86400)){continue}
+   if fs::remove_file(&path).is_ok(){count+=1;bytes=bytes.saturating_add(meta.len());}
+  }
+ }
+ Ok(format!("Removed {count} interrupted downloads older than seven days ({:.1} MiB). Game data and valid cache preserved.",bytes as f64/1048576.))
+}
+#[cfg(test)]mod cleanup_tests{use super::*;#[test]fn allowlist_and_recent_files(){assert!(disposable_name("x.venbu-part-12-123456"));for name in ["x.jar","options.txt","x.venbu-part-12-abc","x.venbu-part-12-123.jar","venbu-game.log"]{assert!(!disposable_name(name));}let d=tempfile::tempdir().unwrap();let p=d.path().join("x.venbu-part-12-123456");fs::write(&p,b"recent").unwrap();clean_partial_cache(d.path()).unwrap();assert!(p.exists());}}
+
+#[cfg(test)]mod nested_tests{use super::*;#[test]fn nested_instance_rejected(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");fs::create_dir(&game).unwrap();assert!(preflight(d.path(),&game,false).is_err());assert!(preflight(&game,d.path(),false).is_err());}}

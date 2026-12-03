@@ -4,13 +4,13 @@ type R<T>=Result<T,Box<dyn std::error::Error>>;
 const MAX_LOG:u64=8*1024*1024;
 const MAX_SAMPLES:usize=2000;
 #[derive(Clone,Debug)]pub struct Report{pub current:Vec<(f64,f64)>,pub previous:Vec<(f64,f64)>,pub summary:String}
-#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>,client_cpu:Option<f64>}
+#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>,client_cpu:Option<f64>,gpu_ms:Option<f64>}
 fn sample(line:&str)->Option<Sample>{
  let (_,fields)=line.split_once("VENBU_METRICS ")?;
- let mut v=[None;15];
- for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),"client_cpu_pct"=>(14,100.),_=>continue};
- let n:f64=x.parse().ok()?;if i==14&&n == -1.{continue}if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
- Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14]})
+ let mut v=[None;16];
+ for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),"client_cpu_pct"=>(14,100.),"gpu_sample_ms"=>(15,2000.),_=>continue};
+ let n:f64=x.parse().ok()?;if (i==14||i==15)&&n == -1.{continue}if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
+ Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14],gpu_ms:v[15]})
 }
 fn load(path:&Path)->R<Vec<Sample>>{
  let mut f=fs::File::open(path)?;let len=f.metadata()?.len();f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG)))?;
@@ -33,6 +33,7 @@ pub fn report(dir:&Path)->Result<Report,String>{
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}
  if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));if old>0.{summary.push_str(&format!("\nRóżnica FPS z zachowanych okien: {:+.1}%",100.*(new/old-1.)));}}
  if let Some(cpu)=data.iter().rev().find_map(|s|s.client_cpu){summary.push_str(&format!("\nClient thread CPU time: {cpu:.1}% of wall time (not GPU load)."));}
+ if let Some(gpu)=data.iter().rev().find_map(|s|s.gpu_ms){summary.push_str(&format!("\nSampled GPU command interval: {gpu:.3} ms (not GPU utilization)."));}
  summary.push_str("\nPorównuj te same ustawienia, trasę i wersję gry; to próbki okien, nie kontrolowany benchmark.");
  let series=|d:&[Sample]|d.iter().map(|s|(s.fps,s.p95)).collect::<Vec<_>>();
  Ok(Report{current:series(&data),previous:series(&previous),summary})
@@ -52,3 +53,17 @@ pub fn analyze(dir:&Path,report_root:&Path)->R<String>{
 #[cfg(test)]mod extended_tests{use super::*;#[test]fn extended_and_legacy(){let line="VENBU_METRICS fps=180 p95_ms=6 low1_fps=160 low01_fps=140 heap_mib=2048 gc_ms=20 target=180 level=0";assert!(sample(line).unwrap().modules.is_none());let s=sample(&format!("{line} modules=5 stutters=8 max_frame_ms=40 render_wall_ms=3.1")).unwrap();assert_eq!(s.modules,Some(5));assert_eq!(s.stutters,Some(8));assert_eq!(s.max_frame,Some(40.));assert_eq!(s.render_wall,Some(3.1));assert!(sample(&format!("{line} modules=16")).is_none());}}
 
 #[cfg(test)]mod weighted_tests{use super::*;#[test]fn actual_duration_weight(){let line="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";let a=sample(&format!("{line} frames=300 window_ns=3000000000")).unwrap();let b=sample(&format!("{} frames=200 window_ns=1000000000",line.replace("fps=100","fps=200"))).unwrap();assert_eq!(session_fps(&[a,b]),125.);}}
+
+pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bool{
+ if !enabled{return false}
+ use std::io::BufRead;
+ let Ok(mut f)=fs::File::open(path)else{return false};let mut first=String::new();
+ if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return false}
+ let mut second=String::new();let Ok(file)=fs::File::open(path)else{return false};let mut reader=std::io::BufReader::new(file.take(512));let mut ignored=String::new();if reader.read_line(&mut ignored).is_err()||reader.read_line(&mut second).is_err(){return false}
+ if second.trim_end()=="VENBU_GC ZGC"&&major>=21&&ram>=6&&crate::performance::logical_cpus()>=8{return true}
+ let Ok(data)=load(path)else{return false};
+ let frames=data.iter().filter_map(|s|s.frames).sum::<f64>() as u64;
+ let elapsed=(data.iter().filter_map(|s|s.nanos).sum::<f64>()/1e6) as u64;
+ let gc=data.iter().map(|s|s.gc).sum::<f64>() as u64;
+ crate::performance::recommend_zgc(major,ram,crate::performance::logical_cpus(),enabled,true,frames,elapsed,gc,mean(&data,|s|s.p95))
+}

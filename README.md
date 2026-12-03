@@ -58,3 +58,6 @@ English by default; change language in Settings. Microsoft sign-in automatically
 
 ### 2.1.0 candidate
 Browse Modrinth from the active mod version, install dependencies and update identified projects with backups. Settings offers per-version instances, optional DPAPI account storage and interface scale. Tools include dependency diagnostics and portable settings export. Core 1.1.0 measures client-thread CPU time where supported; it does not measure GPU load. Asset validation displays completed counts. Public release remains gated on runtime tests and official authentication approval.
+
+### 2.4.0 candidate / Core 1.2.0
+Preflight, bounded transfer retry, atomic replacement, optional GC recommendation and sampled GPU command timing, advisory game monitoring, safe partial-download cleanup and privacy-safe support export. Native release validation still required.

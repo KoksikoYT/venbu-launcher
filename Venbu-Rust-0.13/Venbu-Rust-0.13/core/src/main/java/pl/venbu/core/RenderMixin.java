@@ -30,6 +30,7 @@ public abstract class RenderMixin {
  @Unique private long venbu$renderStart,venbu$renderTotal,venbu$renderCount;
  @Unique private final java.lang.management.ThreadMXBean venbu$threadCpu=venbu$metrics?java.lang.management.ManagementFactory.getThreadMXBean():null;
  @Unique private long venbu$lastCpu=-1;
+ @Unique private final GpuTimer venbu$gpu=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming")?new GpuTimer():null;
  @Unique private boolean venbu$timing,venbu$wasActive;
  @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
@@ -79,10 +80,11 @@ public abstract class RenderMixin {
    Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();long used=r.totalMemory()-r.freeMemory(),max=r.maxMemory();
    double renderMs=venbu$renderCount==0?0:venbu$renderTotal/(1e6*venbu$renderCount);
    long cpu=venbu$cpuTime();double cpuBusy=cpu>=0&&venbu$lastCpu>=0&&cpu>=venbu$lastCpu&&elapsed>0?Math.min(100.0,(cpu-venbu$lastCpu)/(elapsed*10000.0)):-1;venbu$lastCpu=cpu;
-   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy));
+   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,venbu$gpu==null?-1:venbu$gpu.consume()));
    venbu$renderTotal=venbu$renderCount=0;
   }
   if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$controller.p95:0);
+  if(venbu$gpu!=null)venbu$gpu.begin(active);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
  }
@@ -90,6 +92,7 @@ public abstract class RenderMixin {
  @Inject(method="render",at=@At("RETURN"))
  private void venbu$renderEnd(boolean tick,CallbackInfo ci){
   if(venbu$smartChunks)ChunkUploadBudget.disarm();
+  if(venbu$gpu!=null)venbu$gpu.end();
   if(venbu$timing){venbu$timing=false;long dt=System.nanoTime()-venbu$renderStart;if(dt>0&&dt<=2_000_000_000L){venbu$renderTotal+=dt;venbu$renderCount++;}}
  }
 }

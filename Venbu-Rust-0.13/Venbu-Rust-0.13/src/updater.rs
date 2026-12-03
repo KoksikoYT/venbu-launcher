@@ -50,9 +50,12 @@ pub fn download(update:&Update,dir:&Path)->R<PathBuf>{
  fs::create_dir_all(dir)?;
  let dest=dir.join(format!("venbu-{}-windows-x64.zip",update.tag));
  match fs::symlink_metadata(&dest){Ok(_)=>{if !plain_meta(&dest)?.is_file(){return Err("Nieprawidłowy plik aktualizacji".into())}if verify_copy(&mut fs::File::open(&dest)?,&mut std::io::sink(),update.size,&update.digest).is_ok(){return Ok(dest)}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
- let mut response=client()?.get(&update.url).send()?.error_for_status()?;
- publish_download(update,dir,&dest,&mut response)?;
- Ok(dest)
+ let client=client()?;
+ for attempt in 0..3{
+  let result=(||->R<()>{let mut response=client.get(&update.url).send()?.error_for_status()?;publish_download(update,dir,&dest,&mut response)})();
+  match result{Ok(())=>return Ok(dest),Err(e) if attempt<2&&crate::engine::retryable_transfer(e.as_ref())=>std::thread::sleep(Duration::from_millis(500*(attempt+1))),Err(e)=>return Err(e)}
+ }
+ Err("Update retries exhausted".into())
 }
 fn publish_download(update:&Update,dir:&Path,dest:&Path,input:&mut impl Read)->R<()>{
  let mut file=tempfile::Builder::new().prefix(".venbu-update-").suffix(".part").tempfile_in(dir)?;

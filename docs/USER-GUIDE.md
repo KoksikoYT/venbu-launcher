@@ -24,3 +24,6 @@ Select English, Polish, German, French, Spanish, Italian, Portuguese or Turkish 
 
 ## 2.1 candidate
 Use Browse Modrinth in the active version's Mods screen. Search filters by game version and loader. Install includes required dependencies; Update installed requires an identified existing project and preserves its old JAR. Close Minecraft before mod changes. Dependency audit is advisory for embedded dependencies. Settings can remember short-lived sessions with Windows DPAPI (off by default), isolate version folders, and scale the GUI. A portable settings backup can be exported into an existing user-managed synchronized folder; no account tokens are exported. Updates are verified and self-tested before launching the new executable.
+
+## Preventive tools (2.4.0)
+Tools includes system readiness, old partial-download cleanup and a fixed-category support report. Close Minecraft before changes. GPU timing and automatic GC selection are opt-in under Core settings. Keep the launcher open for advisory process/window monitoring. The previous installation remains available if an update fails; post-launch automatic rollback is not yet implemented.

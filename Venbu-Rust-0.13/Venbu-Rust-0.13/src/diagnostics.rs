@@ -28,3 +28,22 @@ pub fn inspect(dir:&Path)->Result<String,String>{
  Ok(if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{findings.join("\n")})
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn known_errors(){assert_eq!(classify("java.lang.OutOfMemoryError: Java heap space").len(),1);assert_eq!(classify("MixinApplyError and UnsupportedClassVersionError").len(),2);}#[test]fn no_raw_data(){assert!(classify("access_token=secret test name").is_empty());}}
+
+pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
+ use std::io::Write;
+ std::fs::create_dir_all(root).map_err(|e|e.to_string())?;
+ let mut report=tempfile::Builder::new().prefix("venbu-support-").suffix(".txt").tempfile_in(root).map_err(|e|e.to_string())?;
+ let mut findings=Vec::new();
+ for name in ["venbu-game.log","venbu-game.previous.log"]{
+  let path=dir.join(name);if !crate::mod_library::plain(&path).is_ok_and(|m|m.is_file()){continue}
+  let Ok(mut f)=fs::File::open(path)else{continue};let Ok(meta)=f.metadata()else{continue};
+  if f.seek(SeekFrom::Start(meta.len().saturating_sub(1024*1024))).is_err(){continue}
+  let mut bytes=Vec::new();if f.take(1024*1024).read_to_end(&mut bytes).is_err(){continue}
+  for label in classify(&String::from_utf8_lossy(&bytes)){if !findings.contains(&label){findings.push(label)}}
+ }
+ writeln!(report,"Venbu {} — diagnostic classifications only",env!("CARGO_PKG_VERSION")).map_err(|e|e.to_string())?;
+ if findings.is_empty(){writeln!(report,"No recognized error categories.").map_err(|e|e.to_string())?;}else{for finding in findings{writeln!(report,"{finding}").map_err(|e|e.to_string())?;}}
+ report.as_file().sync_all().map_err(|e|e.to_string())?;
+ let(_,path)=report.keep().map_err(|e|e.to_string())?;Ok(format!("Local support report: {}",path.display()))
+}
+#[cfg(test)]mod support_tests{use super::*;#[test]fn never_exports_raw_log(){let d=tempfile::tempdir().unwrap();let g=d.path().join("game");let r=d.path().join("report");fs::create_dir(&g).unwrap();fs::write(g.join("venbu-game.log"),b"OutOfMemoryError access_token=PRIVATE server=example.com").unwrap();support_report(&g,&r).unwrap();let p=fs::read_dir(r).unwrap().next().unwrap().unwrap().path();let text=fs::read_to_string(p).unwrap();assert!(text.contains("JVM"));assert!(!text.contains("PRIVATE"));assert!(!text.contains("example.com"));}}

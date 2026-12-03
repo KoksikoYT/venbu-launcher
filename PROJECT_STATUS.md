@@ -151,3 +151,9 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## 2.1.1 candidate
 - Bounded PNG thumbnails from Modrinth CDN only, downloaded off the GUI thread with redirects disabled; fallback icon for unsupported images.
 - Portable settings restore validates all inputs before publishing and retains previous settings, with rollback attempt on errors. No cloud provider or account data transferred.
+
+## 2.4.0 / Core 1.2.0 candidate
+- Bounded retry for interrupted official downloads and update archive validation; atomic same-volume replacement on Windows, no retry for permission failures; config guardian bounds backup and rejects symlinks/reparse points.
+- Preflight checks runtime/instance separation, writability, available disk and RAM; session expiry rechecked before spawning game. Windows process/window monitoring is advisory and only runs while launcher stays open, never kills games. Cleanup only launcher-owned partial transfer filenames older than seven days under runtime. Fixed-category support export contains no raw logs.
+- Opt-in Smart GC uses prior matching context, minimum 30 seconds/1000 frames, heap and CPU thresholds, GC cost and p95; safe start retry uses standard GC. Experimental opt-in GL timestamp sampling without blocking on unavailable results. CPU and GPU interval measurements are not proof of bottleneck. Added translations for new controls and regression tests.
+- Still deferred: registered Discord RPC, full automatic update rollback after process start and durable installed shortcut handover, actual cloud provider integration, full translation of dynamic diagnostics and native GUI/real OAuth/updater tests. No claim of exhaustive defect elimination or public release.

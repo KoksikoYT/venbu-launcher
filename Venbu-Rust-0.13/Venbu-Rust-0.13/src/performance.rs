@@ -68,18 +68,19 @@ pub fn hardware_summary()->String{
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
-pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool}
-impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true}}}
+pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
+impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true,smart_gc:false,gpu_timing:false}}}
 impl CoreSettings{
- pub fn flags(self,profile:usize)->[String;5]{
+ pub fn flags(self,profile:usize)->[String;6]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
    format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
    format!("-Dvenbu.modules={}",self.modules&15),
    format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode),
-   format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0)]
+   format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0),
+   format!("-Dvenbu.gpuTiming={}",self.gpu_timing&&self.metrics&&!self.safe_mode)]
  }
 }
-#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
+#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
 
 pub fn preferred_from_log(path:&Path,key:&str)->u8{
  use std::io::{BufRead,Read,Seek,SeekFrom};
@@ -94,3 +95,8 @@ pub fn preferred_from_log(path:&Path,key:&str)->u8{
   line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|v|*v<=15))).unwrap_or(0)
 }
 #[cfg(test)]mod learning_tests{use super::*;#[test]fn context_and_latest(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=8\n").unwrap();assert_eq!(preferred_from_log(&p,"abc"),8);assert_eq!(preferred_from_log(&p,"xyz"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(preferred_from_log(&p,"abc"),0);}}
+
+pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,frames:u64,elapsed_ms:u64,gc_ms:u64,p95:f64)->bool{
+ enabled&&matched&&major>=21&&ram>=6&&cpus>=8&&frames>=1000&&elapsed_ms>=30000&&gc_ms<=elapsed_ms&&gc_ms as f64/elapsed_ms as f64>=0.05&&p95.is_finite()&&p95>=12.
+}
+#[cfg(test)]mod smart_gc_tests{use super::*;#[test]fn conservative_gc_policy(){assert!(recommend_zgc(21,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(17,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,false,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,90000,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,500,20.));}}

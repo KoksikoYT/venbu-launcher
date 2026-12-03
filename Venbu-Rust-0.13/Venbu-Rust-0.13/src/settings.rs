@@ -6,6 +6,12 @@ use tempfile::{Builder, NamedTempFile};
 
 const MAX: u64 = 2 * 1024 * 1024;
 
+fn open_regular(path:&Path)->io::Result<File>{
+ let meta=fs::symlink_metadata(path)?;
+ if !meta.is_file()||meta.file_type().is_symlink(){return Err(io::Error::new(ErrorKind::InvalidData,"Settings path is not a regular file"))}
+ #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err(io::Error::new(ErrorKind::InvalidData,"Settings reparse point"))}}
+ File::open(path)
+}
 fn decode<T: DeserializeOwned>(source: impl Read) -> io::Result<T> {
     let mut data = Vec::new();
     source.take(MAX + 1).read_to_end(&mut data)?;
@@ -16,11 +22,11 @@ fn decode<T: DeserializeOwned>(source: impl Read) -> io::Result<T> {
 }
 
 pub fn load<T: DeserializeOwned + Default>(root: &Path) -> (T, Option<String>) {
-    let current_error = match File::open(root.join("settings.json")).and_then(decode) {
+    let current_error = match open_regular(&root.join("settings.json")).and_then(decode) {
         Ok(value) => return (value, None),
         Err(error) => error,
     };
-    match File::open(root.join("settings.previous.json")).and_then(decode) {
+    match open_regular(&root.join("settings.previous.json")).and_then(decode) {
         Ok(value) => (value, Some("Przywrócono ostatnią poprawną kopię ustawień. Zapisz ustawienia, aby zatwierdzić.".into())),
         Err(error) if error.kind() == ErrorKind::NotFound && current_error.kind() == ErrorKind::NotFound => (T::default(), None),
         Err(_) => (T::default(), Some("Nie można odczytać ustawień. Użyto wartości domyślnych. Poprzednie pliki pozostają na dysku.".into())),
@@ -31,7 +37,9 @@ pub fn load<T: DeserializeOwned + Default>(root: &Path) -> (T, Option<String>) {
 // the loader can actually deserialize may replace the known-good backup.
 fn preserve_current<T: DeserializeOwned>(root: &Path, mut current: File) -> io::Result<()> {
     let mut copy = Builder::new().prefix("settings-recovery-").suffix(".json").tempfile_in(root)?;
-    io::copy(&mut current, &mut copy)?;
+    if current.metadata()?.len()>MAX{return Err(io::Error::new(ErrorKind::InvalidData,"Oversized settings preserved; move them before saving"))}
+    let copied=io::copy(&mut (&mut current).take(MAX+1), &mut copy)?;
+    if copied>MAX{return Err(io::Error::new(ErrorKind::InvalidData,"Settings changed during backup"))}
     copy.as_file().sync_all()?;
     copy.rewind()?;
     match decode::<T>(&mut copy) {
@@ -51,7 +59,7 @@ pub fn save<T: Serialize + DeserializeOwned>(root: &Path, value: &T) -> io::Resu
     fs::create_dir_all(root)?;
     let current = root.join("settings.json");
     // Avoid replacing a known-good backup or syncing unchanged settings.
-    if let Ok(mut old) = File::open(&current) {
+    if let Ok(mut old) = open_regular(&current) {
         if old.metadata()?.len() == data.len() as u64 {
             let mut existing = Vec::with_capacity(data.len());
             (&mut old).take(MAX + 1).read_to_end(&mut existing)?;
@@ -64,7 +72,7 @@ pub fn save<T: Serialize + DeserializeOwned>(root: &Path, value: &T) -> io::Resu
     next.write_all(&data)?;
     next.as_file().sync_all()?;
 
-    match File::open(&current) {
+    match open_regular(&current) {
         Ok(file) => preserve_current::<T>(root, file)?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
@@ -139,3 +147,5 @@ mod tests {
         assert_eq!(load::<Vec<i32>>(root).0, [1]);
     }
 }
+
+#[cfg(test)]mod guardian_tests{use super::*;#[test]fn oversized_current_preserved(){let d=tempfile::tempdir().unwrap();let p=d.path().join("settings.json");fs::write(&p,vec![0u8;MAX as usize+1]).unwrap();assert!(save(d.path(),&vec![1]).is_err());assert_eq!(fs::metadata(&p).unwrap().len(),MAX+1);}}
