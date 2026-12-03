@@ -32,7 +32,8 @@ public abstract class RenderMixin {
  @Unique private long venbu$renderStart,venbu$renderTotal,venbu$renderCount;
  @Unique private java.lang.management.ThreadMXBean venbu$threadCpu;
  @Unique private long venbu$lastCpu=-1;
- @Unique private final GpuTimer venbu$gpu=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming")?new GpuTimer():null;
+ @Unique private final boolean venbu$gpuEnabled=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming");
+ @Unique private GpuTimer venbu$gpu;
  @Unique private boolean venbu$timing,venbu$wasActive;
  @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
@@ -44,6 +45,7 @@ public abstract class RenderMixin {
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
   if(active&&venbu$metrics&&venbu$memory==null){venbu$memory=new MemoryMonitor();venbu$reporter=new MetricsReporter();venbu$threadCpu=java.lang.management.ManagementFactory.getThreadMXBean();venbu$vram=new VramMonitor();}
+  if(active&&venbu$gpuEnabled&&venbu$gpu==null)venbu$gpu=new GpuTimer();
   boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(worldChanged||active!=venbu$wasActive){
    venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
