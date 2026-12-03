@@ -12,6 +12,7 @@ public final class ChunkUploadBudget {
  private ChunkUploadBudget(){}
  public static void arm(int target,double p95){var b=LOCAL.get();b.armed=true;b.target=target;b.p95=p95;}
  public static void beginWorldRender(){var b=LOCAL.get();if(b.armed&&!b.active)enter(b.target,b.p95);}
+ public static void reset(){LOCAL.remove();}
  public static void disarm(){var b=LOCAL.get();b.armed=b.active=false;}
  public static void enter(int target,double p95){
   var b=LOCAL.get();b.active=true;b.served=0;b.delayed=false;
