@@ -16,6 +16,9 @@ pub fn run()->R<()>{
  check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.1.jar")),"1.21.4")?;
  let core=parent.join("core-versions");
  if core.exists(){for v in TARGETS{check_jar(fs::File::open(core.join(format!("venbu-core-{v}.jar")))?,v)?;}}
+ let mut agent=zip::ZipArchive::new(Cursor::new(include_bytes!("../core/build/libs/venbu-universal-agent.jar")))?;
+ {let mut manifest=String::new();agent.by_name("META-INF/MANIFEST.MF")?.take(8192).read_to_string(&mut manifest)?;if !manifest.contains("Premain-Class: pl.venbu.universal.UniversalAgent"){return Err("Missing universal agent manifest".into())}}
+ {let mut f=agent.by_name("pl/venbu/universal/UniversalAgent.class")?;let mut header=[0u8;8];f.read_exact(&mut header)?;if header[..4]!=[0xca,0xfe,0xba,0xbe]||u16::from_be_bytes([header[6],header[7]])!=52{return Err("Universal Core must target Java 8".into())}}
  let data=serde_json::to_vec(&crate::Config::default())?;let _:crate::Config=serde_json::from_slice(&data)?;
  if data.len()>2*1024*1024{return Err("Default settings too large".into())}
  Ok(())
