@@ -499,7 +499,7 @@ fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,
  let mut h=Sha1::new();
  let cpu=std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
  let total=crate::performance::memory().0;
- h.update(format!("{}|{mc}|{}|{profile}|{ram}|{major}|{cpu}|{total}|{}|{}|{}|{}",env!("CARGO_PKG_VERSION"),loader["id"],crate::performance::logical_cpus(),core.modules&15,core.smart_chunks,core.profile_render));
+ h.update(format!("{}|{mc}|{}|{profile}|{ram}|{major}|{cpu}|{total}|{}|{:?}",env!("CARGO_PKG_VERSION"),loader["id"],crate::performance::logical_cpus(),core.flags(profile)));
  let mut mods=Vec::new();
  if let Ok(entries)=fs::read_dir(dir.join("mods")){for e in entries.flatten(){if crate::mod_library::active_name(&e.file_name().to_string_lossy()){if let Ok(m)=plain_meta(&e.path()){if m.is_file(){mods.push(format!("{}:{}:{:?}",e.file_name().to_string_lossy(),m.len(),m.modified().ok()));}}}}}
  mods.sort_unstable();for m in mods{h.update(m.as_bytes());h.update([0]);}for name in ["options.txt","optionsof.txt","config/sodium-options.json","optionsshaders.txt"]{let path=dir.join(name);if plain_meta(&path).is_ok_and(|m|m.is_file()&&m.len()<=2*1024*1024){if let Ok(hash)=file_hash(&path){h.update(name.as_bytes());h.update(hash.as_bytes());}}}format!("{:x}",h.finalize())
