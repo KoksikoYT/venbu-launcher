@@ -6,6 +6,7 @@ public final class PerformanceCoordinator {
  private int candidate,streak,kind,windows;
  private double smoothP95,smoothFps;
  public int kind(){return kind;}
+
  public double p95(){return smoothP95;}
  public int update(double fps,double p95,double cpu,double gpuMs,double stutters,long gcMs,long elapsedMs,long used,long max,int target){
   if(!Double.isFinite(fps)||!Double.isFinite(p95)||fps<=0||p95<=0||target<=0)return kind;
@@ -29,7 +30,7 @@ public final class PerformanceCoordinator {
  public int priorityMask(boolean alternateRenderer){
   return switch(kind){
    case CPU -> ModulePolicy.ENTITIES|ModulePolicy.PARTICLES;
-   case GPU -> ModulePolicy.SHADOWS|ModulePolicy.PARTICLES;
+   case GPU -> ModulePolicy.PARTICLES|ModulePolicy.SHADOWS;
    case FRAME_PACING -> alternateRenderer?ModulePolicy.PARTICLES:ModulePolicy.CHUNKS;
    default -> 0;
   };
