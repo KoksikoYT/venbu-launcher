@@ -36,14 +36,16 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
  std::thread::spawn(move||{
   let log=dir.join("venbu-game.log");let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
   let _=write_status(&dir,"Game process running");
-  let pid=child.id();let mut hung=false;
+  let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
    match child.try_wait(){Ok(Some(code))=>{let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
+   if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let is_hung=window_hung(pid);
    if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
    let len=fs::metadata(&log).ok().map(|m|m.len());
    if len!=last_len{last_len=len;unchanged=Instant::now();if warned&&!hung{let _=write_status(&dir,"Game process running");warned=false;}}
    else if !hung&&!warned&&unchanged.elapsed()>=Duration::from_secs(180){let _=write_status(&dir,"Game process running; no recent log output. This does not establish a freeze.");warned=true;}
+   }
    std::thread::sleep(Duration::from_millis(500));
   }
  });rx
