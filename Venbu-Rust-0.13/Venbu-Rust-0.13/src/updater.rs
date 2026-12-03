@@ -266,7 +266,7 @@ fn exe_digest(path:&Path)->R<String>{
  if !meta.is_file()||meta.len()>MAX_UNPACKED{return Err("Invalid launcher executable".into())}
  let mut file=fs::File::open(path)?;let mut magic=[0;2];file.read_exact(&mut magic)?;
  if magic!=*b"MZ"{return Err("Not a launcher executable".into())}
- file.rewind()?;let mut hasher=Sha256::new();std::io::copy(&mut file,&mut hasher)?;Ok(format!("{:x}",hasher.finalize()))
+ file.rewind()?;let mut hasher=Sha256::new();let mut buf=[0u8;65536];loop{let n=file.read(&mut buf)?;if n==0{break}hasher.update(&buf[..n]);}Ok(format!("{:x}",hasher.finalize()))
 }
 fn anchor_for(path:&Path)->R<InstallAnchor>{
  if path.file_name().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("venbu-launcher.exe")){return Err("Unexpected installed launcher filename".into())}
@@ -310,6 +310,29 @@ fn parent_executable()->R<PathBuf>{
  Ok(PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize])))
 }
 #[cfg(not(windows))]fn parent_executable()->R<PathBuf>{Err("Windows update required".into())}
+#[cfg(windows)]
+fn registered_install_anchor()->R<InstallAnchor>{
+ use std::{ffi::c_void,os::windows::ffi::OsStringExt};
+ #[link(name="advapi32")]extern "system"{
+  fn RegGetValueW(key:isize,subkey:*const u16,value:*const u16,flags:u32,kind:*mut u32,data:*mut c_void,size:*mut u32)->i32;
+ }
+ fn value(name:&str)->R<Vec<u16>>{
+  let key="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VenbuLauncher_is1".encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+  let name=name.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+  let mut data=vec![0u16;16384];let mut bytes=(data.len()*2) as u32;
+  // HKEY_CURRENT_USER (sign-extended predefined handle), REG_SZ only.
+  let code=unsafe{RegGetValueW(0x80000001u32 as i32 as isize,key.as_ptr(),name.as_ptr(),2,std::ptr::null_mut(),data.as_mut_ptr().cast(),&mut bytes)};
+  if code!=0{return Err(std::io::Error::from_raw_os_error(code).into())}
+  data.truncate((bytes as usize/2).min(data.len()));while data.last()==Some(&0){data.pop();}Ok(data)
+ }
+ if String::from_utf16(&value("DisplayName")?)?!="Venbu Launcher"{return Err("Registered installation is not Venbu".into())}
+ let dir=PathBuf::from(std::ffi::OsString::from_wide(&value("InstallLocation")?));
+ if !dir.is_absolute()||!plain_meta(&dir)?.is_dir(){return Err("Invalid registered Venbu installation".into())}
+ let has_uninstaller=fs::read_dir(&dir)?.flatten().any(|e|{let n=e.file_name().to_string_lossy().to_ascii_lowercase();n.starts_with("unins")&&n.ends_with(".exe")&&plain_meta(&e.path()).is_ok_and(|m|m.is_file())});
+ if !has_uninstaller{return Err("Registered Venbu uninstaller missing".into())}
+ anchor_for(&dir.join("venbu-launcher.exe"))
+}
+#[cfg(not(windows))]fn registered_install_anchor()->R<InstallAnchor>{Err("Windows installation required".into())}
 fn candidate_directory(root:&Path,exe:&Path)->R<PathBuf>{
  let dir=root.join("launcher-versions").join(concat!("v",env!("CARGO_PKG_VERSION")));
  if !plain_meta(&dir)?.is_dir(){return Err("Invalid prepared update directory".into())}
@@ -323,7 +346,7 @@ pub fn capture_install_anchor()->R<InstallAnchor>{
  if anchor.path.starts_with(&versions){
   // Old side-by-side installations may not have a durable receipt yet.
   // Never guess or overwrite an unrelated executable: use installer repair.
-  read_anchor(&root)
+  read_anchor(&root).or_else(|_|registered_install_anchor())
  }else{Ok(anchor)}
 }
 fn check_core_tree(source:&Path,dest:&Path)->R<()>{
