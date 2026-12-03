@@ -35,7 +35,7 @@ jobs:
       - name: Standalone Java unit tests
         run: |
           New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
-          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java core/src/main/java/pl/venbu/core/PerformanceCoordinator.java tests/CoordinatorTest.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests FrameTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -46,6 +46,8 @@ jobs:
           java -cp .ci-java-tests ModuleTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests ChunkBudgetTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests CoordinatorTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
         run: |
@@ -189,7 +191,7 @@ jobs:
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin')) {
+            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','PerformanceCoordinator')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }
