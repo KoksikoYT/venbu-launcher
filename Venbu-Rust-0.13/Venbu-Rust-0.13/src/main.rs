@@ -185,7 +185,7 @@ ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(u
  if (focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=6){
  let path=active_dir.clone();let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path).map(|(_,_,rows)|rows.clone());let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
  let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{
- let rows=mod_library::scan_all_cached(&path,previous.as_deref().map(Vec::as_slice).unwrap_or(&[])).map_err(|e|e.to_string())?;let sets=mod_sets::folders_from_rows(&path,&rows);Ok((rows,sets,None))
+ let rows=mod_library::scan_live_cached(&path,previous.as_deref().map(Vec::as_slice).unwrap_or(&[])).map_err(|e|e.to_string())?;let sets=mod_sets::folders_from_rows(&path,&rows);Ok((rows,sets,None))
  })();let _=tx.send(result);
  });
  }
