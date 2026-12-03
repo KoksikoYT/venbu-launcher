@@ -44,9 +44,9 @@ public final class FrameController {
    int lowCount=Math.max(1,(int)Math.ceil(count*.01));
    int low01Count=Math.max(1,(int)Math.ceil(count*.001));
    int lowRank=count-lowCount,low01Rank=count-low01Count;
-   select(samples,percentile,count-1,lowRank);
+   if(lowRank>percentile)select(samples,percentile,count-1,lowRank);
    low=tailFps(lowCount);
-   select(samples,lowRank,count-1,low01Rank);
+   if(low01Rank>lowRank)select(samples,lowRank,count-1,low01Rank);
    low01=tailFps(low01Count);
   }
   windowFrames=frames;windowNanos=total;retainedSamples=count;completedWindows++;
