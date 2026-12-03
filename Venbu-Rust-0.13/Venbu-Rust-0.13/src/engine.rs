@@ -39,23 +39,51 @@ fn replace_verified(tmp:&Path,dest:&Path)->R<()>{
 }
 fn download(c:&reqwest::blocking::Client,url:&str,p:&Path,hash:&str)->R<()>{download_lazy(c,||url,p,hash)}
 fn download_lazy<U:AsRef<str>>(c:&reqwest::blocking::Client,url:impl FnOnce()->U,p:&Path,hash:&str)->R<()>{let mut buffer=[0u8;65536];download_buffered(c,url,p,hash,None,&mut buffer)}
+// A partial response may be resumed only with a known SHA-1 and exact size.
+fn range_matches(value:Option<&str>,offset:u64,total:u64)->bool{
+ if offset>=total{return false}
+ value.is_some_and(|s|s==format!("bytes {offset}-{}/{total}",total-1))
+}
 fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:impl FnOnce()->U,p:&Path,hash:&str,size:Option<u64>,buf:&mut [u8])->R<()>{
  if !hash.is_empty()&&(hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit())){return Err("Invalid SHA1 metadata".into())}
  if plain_meta(p).is_ok_and(|m|m.is_file()&&size.is_none_or(|n|n==m.len()))&&!hash.is_empty()&&file_hash_buffer(p,buf)?.eq_ignore_ascii_case(hash){return Ok(())}
  if let Some(parent)=p.parent(){fs::create_dir_all(parent)?}
  let tmp=p.with_extension(format!("venbu-part-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
- let url=url();let mut attempt=0u64;
+ let url=url();let mut attempt=0u64;let mut total=size;let mut owns_temp=false;
  loop{
- let result=(||->R<()>{let mut response=c.get(url.as_ref()).send()?.error_for_status()?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;use std::io::Write;let mut hasher=Sha1::new();let mut bytes=0u64;let expected=response.content_length();loop{let n=response.read(buf)?;if n==0{break}bytes+=n as u64;if bytes>2*1024*1024*1024{return Err("Download exceeds size limit".into())}if !hash.is_empty(){hasher.update(&buf[..n]);}output.write_all(&buf[..n])?;}
- if expected.is_some_and(|n|n!=bytes)||size.is_some_and(|n|n!=bytes){return Err("Incomplete download".into())}
- if !hash.is_empty()&&!format!("{:x}",hasher.finalize()).eq_ignore_ascii_case(hash){return Err("SHA1 mismatch".into())}output.sync_all()?;drop(output);
- replace_verified(&tmp,p)?;Ok(())})();if result.is_err(){let _=fs::remove_file(&tmp);}
+ let result=(||->R<()>{
+  let offset=if owns_temp&&!hash.is_empty(){plain_meta(&tmp).ok().filter(|m|m.is_file()).map(|m|m.len()).filter(|n|*n>0&&total.is_some_and(|t|*n<t)).unwrap_or(0)}else{0};
+  let mut request=c.get(url.as_ref()).header(reqwest::header::ACCEPT_ENCODING,"identity");
+  if offset>0{request=request.header(reqwest::header::RANGE,format!("bytes={offset}-"));}
+  let mut response=request.send()?;
+  if offset>0&&response.status().as_u16()==416{total=size;if owns_temp{fs::remove_file(&tmp)?;owns_temp=false;}return Err("Incomplete download".into())}
+  response=response.error_for_status()?;
+  let resume=response.status().as_u16()==206;
+  if resume&&!(offset>0&&total.is_some_and(|t|range_matches(response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v|v.to_str().ok()),offset,t))){
+   if owns_temp{fs::remove_file(&tmp)?;owns_temp=false;}total=size;return Err("Incomplete download".into())
+  }
+  if !resume&&response.status().as_u16()!=200{return Err("Unexpected download response".into())}
+  let expected=response.content_length();if !resume{total=size.or(expected);}
+  if total.is_some_and(|n|n>2*1024*1024*1024){return Err("Download exceeds size limit".into())}
+  let mut output=if owns_temp{fs::OpenOptions::new().write(true).append(resume).truncate(!resume).open(&tmp)?}else{let f=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;owns_temp=true;f};
+  use std::io::Write;
+  let mut bytes=if resume{offset}else{0};let before=bytes;
+  loop{let n=response.read(buf)?;if n==0{break}bytes+=n as u64;if bytes>2*1024*1024*1024||total.is_some_and(|t|bytes>t){return Err("Download exceeds size limit".into())}output.write_all(&buf[..n])?;}
+  if expected.is_some_and(|n|n!=bytes-before)||total.is_some_and(|n|n!=bytes){return Err("Incomplete download".into())}
+  output.sync_all()?;drop(output);
+  if !hash.is_empty()&&!file_hash_buffer(&tmp,buf)?.eq_ignore_ascii_case(hash){fs::remove_file(&tmp)?;owns_temp=false;total=size;return Err("SHA1 mismatch".into())}
+  replace_verified(&tmp,p)?;owns_temp=false;Ok(())
+ })();
  match result{
-  Err(err) if attempt<2&&retryable_transfer(err.as_ref())=>{attempt+=1;std::thread::sleep(std::time::Duration::from_millis(300*attempt));},
-  other=>return other,
+  Err(err) if attempt<2&&retryable_transfer(err.as_ref())=>{
+   if owns_temp&&(hash.is_empty()||total.is_none()){let _=fs::remove_file(&tmp);owns_temp=false;}
+   attempt+=1;std::thread::sleep(std::time::Duration::from_millis(300*attempt));
+  },
+  other=>{if owns_temp{let _=fs::remove_file(&tmp);}return other},
  }
  }
 }
+#[cfg(test)]mod resume_range_tests{use super::*;#[test]fn exact_ranges_only(){assert!(range_matches(Some("bytes 5-9/10"),5,10));for s in ["bytes 4-9/10","bytes 5-8/10","bytes 5-9/11","bytes 5-9/*"]{assert!(!range_matches(Some(s),5,10));}assert!(!range_matches(None,5,10));assert!(!range_matches(Some("bytes 10-9/10"),10,10));}}
 pub(crate) fn retryable_transfer(err:&(dyn std::error::Error+'static))->bool{
  if let Some(e)=err.downcast_ref::<reqwest::Error>(){return e.is_timeout()||e.is_connect()||e.is_body()||e.status().is_some_and(|s|matches!(s.as_u16(),408|500|502|503|504))}
  if let Some(e)=err.downcast_ref::<std::io::Error>(){return matches!(e.kind(),std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::ConnectionAborted|std::io::ErrorKind::TimedOut|std::io::ErrorKind::UnexpectedEof)}
