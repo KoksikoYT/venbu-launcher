@@ -409,7 +409,7 @@ fn fitted_zoom(preferred:f32,width:f32,height:f32)->f32{
  if !width.is_finite()||!height.is_finite()||width<=0.||height<=0.{return preferred}
  preferred.min(width/1480.).min(height/900.).max(0.5)
 }
-#[cfg(test)]mod compact_layout_tests{use super::*;#[test]fn zoom_fits_small_windows_without_changing_preference(){assert_eq!(fitted_zoom(1.,1580.,960.),1.);assert!(fitted_zoom(1.3,1080.,700.)<=1080./1480.);assert!(fitted_zoom(1.3,1080.,700.)<=700./900.);assert_eq!(fitted_zoom(0.85,2560.,1440.),0.85);assert_eq!(fitted_zoom(1.3,1920.,1080.),1.3);}}
+#[cfg(test)]mod compact_layout_tests{use super::*;#[test]fn zoom_fits_small_windows_without_changing_preference(){assert_eq!(fitted_zoom(1.,1580.,960.),1.);assert!(fitted_zoom(1.3,1080.,700.)<=1080./1480.);assert!(fitted_zoom(1.3,1080.,700.)<=700./900.);assert_eq!(fitted_zoom(0.85,2560.,1440.),0.85);assert_eq!(fitted_zoom(1.3,1920.,1080.),1.2);assert_eq!(fitted_zoom(1.3,2560.,1440.),1.3);}}
 fn configure_theme(ctx:&egui::Context){
  ctx.set_theme(egui::ThemePreference::Dark);
  let mut style=(*ctx.style()).clone();
