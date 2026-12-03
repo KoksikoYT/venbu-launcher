@@ -4,13 +4,13 @@ type R<T>=Result<T,Box<dyn std::error::Error>>;
 const MAX_LOG:u64=8*1024*1024;
 const MAX_SAMPLES:usize=2000;
 #[derive(Clone,Debug)]pub struct Report{pub current:Vec<(f64,f64)>,pub previous:Vec<(f64,f64)>,pub summary:String}
-#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>,client_cpu:Option<f64>,gpu_ms:Option<f64>}
+#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>,client_cpu:Option<f64>,gpu_ms:Option<f64>,bottleneck:Option<u8>}
 fn sample(line:&str)->Option<Sample>{
  let (_,fields)=line.split_once("VENBU_METRICS ")?;
- let mut v=[None;16];
- for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),"client_cpu_pct"=>(14,100.),"gpu_sample_ms"=>(15,2000.),_=>continue};
+ let mut v=[None;17];
+ for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),"client_cpu_pct"=>(14,100.),"gpu_sample_ms"=>(15,2000.),"bottleneck"=>(16,4.),_=>continue};
  let n:f64=x.parse().ok()?;if (i==14||i==15)&&n == -1.{continue}if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
- Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14],gpu_ms:v[15]})
+ Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14],gpu_ms:v[15],bottleneck:v[16].filter(|n|n.fract()==0.).map(|n|n as u8)})
 }
 fn load(path:&Path)->R<Vec<Sample>>{
  let mut f=fs::File::open(path)?;let len=f.metadata()?.len();f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG)))?;
@@ -34,6 +34,8 @@ pub fn report(dir:&Path)->Result<Report,String>{
  if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));if old>0.{summary.push_str(&format!("\nRóżnica FPS z zachowanych okien: {:+.1}%",100.*(new/old-1.)));}}
  if let Some(cpu)=data.iter().rev().find_map(|s|s.client_cpu){summary.push_str(&format!("\nClient thread CPU time: {cpu:.1}% of wall time (not GPU load)."));}
  if let Some(gpu)=data.iter().rev().find_map(|s|s.gpu_ms){summary.push_str(&format!("\nSampled GPU command interval: {gpu:.3} ms (not GPU utilization)."));}
+ let mut counts=[0usize;5];for s in &data{if let Some(v)=s.bottleneck{counts[v as usize]+=1;}}
+ if counts.iter().sum::<usize>()>0{let labels=["nieokreślone","CPU (wątek klienta)","GPU (szacunek)","pamięć/GC","frametime"];let parts=counts.iter().enumerate().filter(|(_,n)|**n>0).map(|(i,n)|format!("{}: {}",labels[i],n)).collect::<Vec<_>>();summary.push_str(&format!("\nSzacowane ograniczenia w oknach: {}",parts.join(", ")));}
  summary.push_str("\nPorównuj te same ustawienia, trasę i wersję gry; to próbki okien, nie kontrolowany benchmark.");
  let series=|d:&[Sample]|d.iter().map(|s|(s.fps,s.p95)).collect::<Vec<_>>();
  Ok(Report{current:series(&data),previous:series(&previous),summary})
@@ -43,8 +45,8 @@ pub fn analyze(dir:&Path,report_root:&Path)->R<String>{
  fs::create_dir_all(report_root)?;let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
  let path:PathBuf=report_root.join(format!("venbu-benchmark-{}-{stamp}.csv",std::process::id()));
  let mut out=fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
- writeln!(out,"sample,fps,p95_ms,low1_fps,low01_fps,heap_mib,gc_ms,target,adaptive_level,modules,stutters,max_frame_ms,render_wall_ms")?;
- for(i,s)in data.iter().enumerate(){writeln!(out,"{},{:.2},{:.2},{:.2},{:.2},{:.0},{:.0},{:.0},{:.0},{},{},{},{}",i+1,s.fps,s.p95,s.low,s.low01,s.heap,s.gc,s.target,s.level,s.modules.map(|v|v.to_string()).unwrap_or_default(),s.stutters.map(|v|v.to_string()).unwrap_or_default(),s.max_frame.map(|v|format!("{v:.2}")).unwrap_or_default(),s.render_wall.map(|v|format!("{v:.3}")).unwrap_or_default())?;}
+ writeln!(out,"sample,fps,p95_ms,low1_fps,low01_fps,heap_mib,gc_ms,target,adaptive_level,modules,stutters,max_frame_ms,render_wall_ms,client_cpu_pct,gpu_sample_ms,bottleneck")?;
+ for(i,s)in data.iter().enumerate(){writeln!(out,"{},{:.2},{:.2},{:.2},{:.2},{:.0},{:.0},{:.0},{:.0},{},{},{},{},{},{},{}",i+1,s.fps,s.p95,s.low,s.low01,s.heap,s.gc,s.target,s.level,s.modules.map(|v|v.to_string()).unwrap_or_default(),s.stutters.map(|v|v.to_string()).unwrap_or_default(),s.max_frame.map(|v|format!("{v:.2}")).unwrap_or_default(),s.render_wall.map(|v|format!("{v:.3}")).unwrap_or_default(),s.client_cpu.map(|v|format!("{v:.2}")).unwrap_or_default(),s.gpu_ms.map(|v|format!("{v:.3}")).unwrap_or_default(),s.bottleneck.map(|v|v.to_string()).unwrap_or_default())?;}
  out.sync_all()?;
  Ok(format!("Próbki: {} | Średnie z okien: {:.1} FPS, 1% low {:.1}, 0.1% low {:.1}, p95 {:.2} ms, heap {:.0} MiB. To średnie okresowych pomiarów, nie globalne percentyle. CSV: {}",data.len(),session_fps(&data),mean(&data,|s|s.low),mean(&data,|s|s.low01),mean(&data,|s|s.p95),mean(&data,|s|s.heap),path.display()))
 }
@@ -67,3 +69,5 @@ pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bo
  let gc=data.iter().map(|s|s.gc).sum::<f64>() as u64;
  crate::performance::recommend_zgc(major,ram,crate::performance::logical_cpus(),enabled,true,frames,elapsed,gc,mean(&data,|s|s.p95))
 }
+
+#[cfg(test)]mod bottleneck_tests{use super::*;#[test]fn optional_and_bounded(){let l="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";assert_eq!(sample(l).unwrap().bottleneck,None);assert_eq!(sample(&format!("{l} bottleneck=2")).unwrap().bottleneck,Some(2));assert!(sample(&format!("{l} bottleneck=5")).is_none());}}
