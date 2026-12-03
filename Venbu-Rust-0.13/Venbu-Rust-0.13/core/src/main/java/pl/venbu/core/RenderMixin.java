@@ -14,8 +14,9 @@ public abstract class RenderMixin {
  @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
  @Unique private final boolean venbu$adaptive=Boolean.getBoolean("venbu.adaptive");
  @Unique private final boolean venbu$profile=venbu$metrics&&Boolean.getBoolean("venbu.profileRender");
- @Unique private final boolean venbu$alternateRenderer=FabricLoader.getInstance().isModLoaded("sodium")||FabricLoader.getInstance().isModLoaded("embeddium");
- @Unique private final int venbu$allowed=Integer.getInteger("venbu.modules",ModulePolicy.ALL)&(venbu$alternateRenderer?ModulePolicy.ALL&~ModulePolicy.CHUNKS:ModulePolicy.ALL);
+ @Unique private final OcclusionManager venbu$occlusion=new OcclusionManager(FabricLoader.getInstance()::isModLoaded);
+ @Unique private final boolean venbu$alternateRenderer=venbu$occlusion.alternateRenderer();
+ @Unique private final int venbu$allowed=venbu$occlusion.allowedModules(Integer.getInteger("venbu.modules",ModulePolicy.ALL));
  @Unique private final ModulePolicy venbu$policy=new ModulePolicy(venbu$allowed,Integer.getInteger("venbu.preferred",0));
  @Unique private final PerformanceCoordinator venbu$coordinator=new PerformanceCoordinator();
  @Unique private final FrameController venbu$controller=new FrameController(venbu$metrics);
@@ -92,7 +93,7 @@ public abstract class RenderMixin {
    double stutterRate=venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames;
    int bottleneck=venbu$coordinator.update(venbu$controller.fps,venbu$controller.p95,cpuBusy,gpuMs,stutterRate,gc,elapsed,used,max,venbu$effectiveTarget);
    venbu$policy.prioritize(venbu$coordinator.priorityMask(venbu$alternateRenderer));
-   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck,venbu$vram.totalMiB(),venbu$vram.freeMiB()));
+   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck,venbu$vram.totalMiB(),venbu$vram.freeMiB(),venbu$occlusion.owners()));
    venbu$renderTotal=venbu$renderCount=0;
   }
   if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
