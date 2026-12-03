@@ -69,22 +69,23 @@ pub fn hardware_summary()->String{
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
 pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
-impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:false}}}
+impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:true}}}
 pub const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 pub fn core_supported(mc:&str,fabric:bool)->bool{fabric&&CORE_TARGETS.contains(&mc)}
 impl CoreSettings{
  // Persisted settings from previous versions cannot disable managed Core modules.
  pub fn managed()->Self{Self::default()}
- pub fn flags(self,profile:usize)->[String;6]{
+ pub fn flags(self,profile:usize)->[String;7]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
    format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
    format!("-Dvenbu.modules={}",self.modules&15),
    format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode),
    format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0),
-   format!("-Dvenbu.gpuTiming={}",self.gpu_timing&&self.metrics&&!self.safe_mode)]
+   format!("-Dvenbu.gpuTiming={}",self.gpu_timing&&self.metrics&&!self.safe_mode),
+   format!("-Dvenbu.experimentalHudCache={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0)]
  }
 }
-#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
+#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false","-Dvenbu.experimentalHudCache=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
 
 pub fn preferred_from_log(path:&Path,key:&str)->u8{
  use std::io::{BufRead,Read,Seek,SeekFrom};
@@ -106,3 +107,5 @@ pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,fram
 #[cfg(test)]mod smart_gc_tests{use super::*;#[test]fn conservative_gc_policy(){assert!(recommend_zgc(21,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(17,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,false,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,90000,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,500,20.));}}
 
 #[cfg(test)]mod mandatory_core_tests{use super::*;#[test]fn mandatory_policy(){let old:CoreSettings=serde_json::from_str(r#"{"modules":0,"metrics":false,"safe_mode":true,"recover_start":false,"learn_modules":false}"#).unwrap();assert_ne!(old,CoreSettings::managed());let c=CoreSettings::managed();assert_eq!(c.modules,15);assert!(c.metrics&&c.learn_modules&&c.recover_start&&c.smart_gc&&!c.safe_mode);assert!(core_supported("1.21.4",true));assert!(!core_supported("1.21.5",true));assert!(!core_supported("1.21.4",false));}}
+
+#[cfg(test)]mod confirmed_core_features_tests{use super::*;#[test]fn managed_features_are_automatic_and_recovery_safe(){let c=CoreSettings::managed();let flags=c.flags(0);assert_eq!(flags[4],"-Dvenbu.smartChunks=true");assert_eq!(flags[5],"-Dvenbu.gpuTiming=true");assert_eq!(flags[6],"-Dvenbu.experimentalHudCache=true");let balanced=c.flags(2);assert_eq!(balanced[4],"-Dvenbu.smartChunks=false");assert_eq!(balanced[6],"-Dvenbu.experimentalHudCache=false");let mut safe=c;safe.safe_mode=true;let flags=safe.flags(0);for i in [0,1,3,4,5,6]{assert!(flags[i].ends_with("=false"));}}}
