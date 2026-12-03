@@ -360,7 +360,7 @@ fn validate_conflicts(selected:&std::collections::BTreeMap<String,Value>)->R<()>
 }
 // Match installed JARs by SHA-1 against Modrinth's version metadata. No file contents or names are uploaded.
 fn installed_versions(c:&reqwest::blocking::Client,rows:&[crate::mod_library::ModFile])->R<std::collections::BTreeMap<String,Value>>{
- let hashes=rows.iter().filter(|m|m.enabled&&m.error.is_none()).map(|m|file_hash(&m.path)).collect::<R<Vec<_>>>()?;
+ let hashes=rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!m.ids.contains("venbu_core")).map(|m|file_hash(&m.path)).collect::<R<Vec<_>>>()?;
  let mut known=std::collections::BTreeMap::new();
  for batch in hashes.chunks(100){
   let response:Value=c.post("https://api.modrinth.com/v2/version_files").json(&serde_json::json!({"hashes":batch,"algorithm":"sha1"})).send()?.error_for_status()?.json()?;
@@ -431,7 +431,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  })();let _=fs::remove_dir_all(&stage);result
 }
 #[cfg(test)] mod resolver_tests{use super::*;#[test]fn dependency_cache_reuses_metadata(){let c=client().unwrap();let mut cache=DependencyCache::default();let v=serde_json::json!({"id":"v1","project_id":"p1"});cache.exact.insert("v1".into(),v.clone());cache.latest.insert("p1".into(),v.clone());assert_eq!(cache.get(&c,Some("v1"),Some("p1"),"1.21.4","fabric").unwrap(),v);assert_eq!(cache.get(&c,None,Some("p1"),"1.21.4","fabric").unwrap(),v);assert!(cache.get(&c,None,None,"1.21.4","fabric").is_err());}#[test]fn checks_loader_and_version(){let v=serde_json::json!({"game_versions":["1.21.4"],"loaders":["fabric"]});assert!(compatible(&v,"1.21.4","fabric"));assert!(!compatible(&v,"1.21.4","forge"));assert!(!compatible(&v,"1.20.1","fabric"));}#[test]fn detects_conflict(){let mut m=std::collections::BTreeMap::new();m.insert("a".into(),serde_json::json!({"id":"v1","project_id":"a","dependencies":[{"dependency_type":"incompatible","project_id":"b"}]}));assert!(validate_conflicts(&m).is_ok());m.insert("b".into(),serde_json::json!({"id":"v2","project_id":"b"}));assert!(validate_conflicts(&m).is_err());}}
-pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let core=crate::performance::CoreSettings::managed();let core_available=crate::performance::core_supported(mc,use_fabric);if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
+pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,mut progress:impl FnMut(&str))->R<()> {if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
  crate::guardian::preflight(root,dir,a.is_some())?;
  let manifest=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {let loaders=json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}"))?;let loader=loaders.as_array().and_then(|a|a.iter().find(|v|v["loader"]["stable"]==true).or_else(||a.first())).ok_or("Fabric unavailable")?;json(&c,&format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{}/profile/json",s(&loader["loader"]["version"]) ?))?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};// Fail before expensive downloads on a known mod mismatch; repair mode remains read-only.
  if a.is_some(){
@@ -466,7 +466,7 @@ std::thread::scope(|scope|->R<()>{
 if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in objects {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(())};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
- progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
+ progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::plan(total,available,crate::performance::mod_count(dir),if smart_ram{None}else{Some(ram)},zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
  let use_zgc=zgc||crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available);
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::preferred_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.targetFps=0");cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){cmd.arg(expand(x));}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
@@ -531,6 +531,34 @@ fn write_core_receipt(dir:&Path,bytes:&[u8],name:&str)->R<()>{
  if p.exists(){if fs::read_to_string(&p)?!=name{return Err("Core receipt mismatch".into())}return Ok(())}
  let mut f=fs::OpenOptions::new().create_new(true).write(true).open(p)?;f.write_all(name.as_bytes())?;f.sync_all()?;Ok(())
 }
+// Only retire previously managed copies, never arbitrary imported mods. Keep the old bytes for rollback.
+fn retire_other_core(dir:&Path,expected:Option<&str>)->R<()>{
+ let managed=dir.join("venbu-core-managed");
+ let rows=crate::mod_library::scan(dir)?;
+ let mut retire=Vec::new();
+ for row in rows.iter().filter(|r|r.enabled&&r.ids.contains("venbu_core")&&Some(r.name.as_str())!=expected){
+  if !plain_meta(&row.path)?.is_file()||fs::metadata(&row.path)?.len()>32*1024*1024{return Err("Invalid installed Core file".into())}
+  let bytes=fs::read(&row.path)?;
+  let receipt=core_receipt(&managed,&bytes);
+  if !plain_meta(&managed).is_ok_and(|m|m.is_dir())||!plain_meta(&receipt).is_ok_and(|m|m.is_file()&&m.len()<=256)||fs::read_to_string(&receipt).ok().as_deref()!=Some(row.name.as_str()){
+   return Err(format!("Znaleziono niezależny Venbu Core: {}. Przenieś ten plik poza mods; Venbu nie zmieni go automatycznie.",row.name).into())
+  }
+  retire.push(row.path.clone());
+ }
+ if retire.is_empty(){return Ok(())}
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+ let backup=managed.join(format!("retired-{stamp}"));fs::create_dir(&backup)?;
+ let mut moved=Vec::new();
+ for src in retire{
+  let dst=backup.join(src.file_name().ok_or("Invalid Core name")?);
+  if let Err(e)=fs::rename(&src,&dst){
+   for (old,new) in moved.into_iter().rev(){let _=fs::rename(new,old);}
+   return Err(e.into())
+  }
+  moved.push((src,dst));
+ }
+ Ok(())
+}
 fn install_core_bytes(dir:&Path,mc:&str,bytes:&[u8],name:&str)->R<()>{
  use std::io::Write;
  safe_component(name)?;
@@ -538,13 +566,9 @@ fn install_core_bytes(dir:&Path,mc:&str,bytes:&[u8],name:&str)->R<()>{
  if meta["id"]!="venbu_core"||meta["depends"]["minecraft"]!=mc{return Err("Niekompatybilny Venbu Core".into())}
  let mods=dir.join("mods");let managed=dir.join("venbu-core-managed");fs::create_dir_all(&mods)?;fs::create_dir_all(&managed)?;if !plain_meta(&mods)?.is_dir()||!plain_meta(&managed)?.is_dir(){return Err("Nieprawidłowy katalog Core".into())}
  let dest=mods.join(name);
- for entry in fs::read_dir(&mods)?{
-  let p=entry?.path();if p==dest||p.extension().and_then(|x|x.to_str())!=Some("jar"){continue}
-  let mut z=zip::ZipArchive::new(fs::File::open(&p)?)?;
-  if let Ok(f)=z.by_name("fabric.mod.json"){let v:Value=serde_json::from_reader(f.take(1048576))?;if v["id"]=="venbu_core"{return Err("Przenieś dodatkowy Venbu Core poza folder mods".into())}};
- }
+ retire_other_core(dir,Some(name))?;
  let old=if dest.exists(){
-  if fs::symlink_metadata(&dest)?.file_type().is_symlink()||fs::metadata(&dest)?.len()>32*1024*1024{return Err("Invalid installed Core file".into())}
+  if !plain_meta(&dest)?.is_file()||fs::metadata(&dest)?.len()>32*1024*1024{return Err("Invalid installed Core file".into())}
   let old=fs::read(&dest)?;
   if old==bytes{write_core_receipt(&managed,bytes,name)?;return Ok(())}
   if fs::read_to_string(core_receipt(&managed,&old)).ok().as_deref()!=Some(name){return Err("Istniejący Venbu Core nie jest zarządzany przez tę wersję. Przenieś go poza mods, aby zachować kopię.".into())}
@@ -570,6 +594,23 @@ fn install_core_bytes(dir:&Path,mc:&str,bytes:&[u8],name:&str)->R<()>{
   z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();
   z.write_all(&serde_json::to_vec(&serde_json::json!({"id":"venbu_core","version":version,"depends":{"minecraft":mc}})).unwrap()).unwrap();
   z.finish().unwrap().into_inner()
+ }
+ #[test]fn managed_core_switch_preserves_previous(){
+  let d=tempfile::tempdir().unwrap();
+  let first=jar("1.21.4","1");let second=jar("1.21.3","2");
+  install_core_bytes(d.path(),"1.21.4",&first,"venbu-core-0.3.0.jar").unwrap();
+  install_core_bytes(d.path(),"1.21.3",&second,"venbu-core-1.21.3.jar").unwrap();
+  assert!(!d.path().join("mods/venbu-core-0.3.0.jar").exists());
+  assert_eq!(fs::read(d.path().join("mods/venbu-core-1.21.3.jar")).unwrap(),second);
+  let retired=fs::read_dir(d.path().join("venbu-core-managed")).unwrap().flatten().find(|e|e.file_name().to_string_lossy().starts_with("retired-")).unwrap();
+  assert_eq!(fs::read(retired.path().join("venbu-core-0.3.0.jar")).unwrap(),first);
+  retire_other_core(d.path(),None).unwrap();
+  assert!(!d.path().join("mods/venbu-core-1.21.3.jar").exists());
+ }
+ #[test]fn never_retire_unmanaged_core(){
+  let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();
+  let bytes=jar("1.21.4","1");let external=mods.join("external.jar");fs::write(&external,&bytes).unwrap();
+  assert!(retire_other_core(d.path(),None).is_err());assert_eq!(fs::read(external).unwrap(),bytes);
  }
  #[test]fn managed_update_and_version_check(){
   let dir=std::env::temp_dir().join(format!("venbu-core-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -739,7 +780,7 @@ pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  if !new["date_published"].as_str().zip(old["date_published"].as_str()).is_some_and(|(a,b)|a>b){return Err("Refusing to downgrade the installed mod".into())}
  let old_hashes:std::collections::BTreeSet<&str>=old["files"].as_array().into_iter().flatten().filter_map(|f|f["hashes"]["sha1"].as_str()).collect();
  let mut matches=Vec::new();
- for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()){let hash=file_hash(&row.path)?;if old_hashes.contains(hash.as_str()){matches.push((row,hash));}}
+ for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!m.ids.contains("venbu_core")){let hash=file_hash(&row.path)?;if old_hashes.contains(hash.as_str()){matches.push((row,hash));}}
  let [(previous,previous_hash)]=matches.as_slice()else{return Err("Expected exactly one installed project JAR".into())};
  let mut trial=known.clone();trial.remove(project);
  let mut cache=DependencyCache::default();resolve_version(&c,new.clone(),mc,loader,&mut trial,&mut cache)?;validate_conflicts(&trial)?;
