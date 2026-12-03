@@ -48,7 +48,9 @@ mod platform{
  pub fn run(rx:Receiver<Option<String>>){
   let mut desired:Option<String>=None;let mut pipe:Option<File>=None;
   loop{
-   match rx.recv_timeout(Duration::from_secs(10)){
+   // Disabled RPC has no periodic wakeups; wait indefinitely until a new setting arrives.
+   let event=if desired.is_none(){rx.recv().map_err(|_|RecvTimeoutError::Disconnected)}else{rx.recv_timeout(Duration::from_secs(10))};
+   match event{
     Ok(next)=>{if desired!=next{if let Some(mut old)=pipe.take(){let _=set_activity(&mut old,false);}desired=next;}},
     Err(RecvTimeoutError::Disconnected)=>{if let Some(mut old)=pipe.take(){let _=set_activity(&mut old,false);}return},
     Err(RecvTimeoutError::Timeout)=>{}
