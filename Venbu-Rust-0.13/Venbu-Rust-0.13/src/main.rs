@@ -167,7 +167,7 @@ impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::
   else{
    let minimize=mode==ReturnMode::Minimize&&self.settings_error.is_none();
    self.minimized_for_game=minimize;
-   if minimize{ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));guardian::hide_launcher_window();}
+   if minimize&&!guardian::hide_launcher_window(){ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));}
    let(tx,rx)=mpsc::channel();self.game_exit=Some(rx);let ctx=ctx.clone();
    std::thread::spawn(move||{
     let result=watch.recv().unwrap_or_else(|_|Err("Utracono monitor procesu Minecraft".into()));
