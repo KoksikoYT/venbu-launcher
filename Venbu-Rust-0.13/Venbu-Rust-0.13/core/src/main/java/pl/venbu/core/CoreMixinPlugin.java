@@ -14,13 +14,13 @@ public final class CoreMixinPlugin implements IMixinConfigPlugin {
   boolean adaptive=Boolean.getBoolean("venbu.adaptive");
   boolean metrics=Boolean.getBoolean("venbu.metrics");
   if(mixin.endsWith(".RenderMixin"))return adaptive||metrics;
-  var loader=FabricLoader.getInstance();
-  if(mixin.endsWith(".SpriteLookupMixin"))return adaptive&&!loader.isModLoaded("modernfix")&&!loader.isModLoaded("optifine")&&!loader.isModLoaded("iris")&&!loader.isModLoaded("sodium")&&!loader.isModLoaded("embeddium");
-  if(mixin.endsWith(".ParticleSpriteMixin"))return adaptive&&!loader.isModLoaded("particle_core")&&!loader.isModLoaded("particle-core")&&!loader.isModLoaded("optifine");
+  var policy=new OcclusionManager(FabricLoader.getInstance()::isModLoaded);
+  if(mixin.endsWith(".SpriteLookupMixin"))return adaptive&&policy.allowAtlasCache();
+  if(mixin.endsWith(".ParticleSpriteMixin"))return adaptive&&policy.allowParticleCache();
   if(mixin.endsWith(".DebugHudMixin"))return adaptive&&Boolean.getBoolean("venbu.experimentalHudCache");
   if(mixin.endsWith(".ChunkUploadMixin")||mixin.endsWith(".WorldRenderScopeMixin")){
    return adaptive&&Boolean.getBoolean("venbu.smartChunks")&&(Integer.getInteger("venbu.modules",15)&4)!=0
-    &&!FabricLoader.getInstance().isModLoaded("sodium")&&!FabricLoader.getInstance().isModLoaded("embeddium");
+    &&policy.allowChunkHooks();
   }
   return false;
  }
