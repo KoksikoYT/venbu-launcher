@@ -374,14 +374,55 @@ fn safe_mod_filename(name:&str)->R<()>{
  let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&matches!(stem.as_bytes()[3],b'1'..=b'9'));
  if reserved||name.len()>240||name.is_empty()||name.ends_with('.')||name.ends_with(' ')||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'))||Path::new(name).file_name().and_then(|s|s.to_str())!=Some(name){return Err("Nieprawidłowa nazwa pliku moda".into())}Ok(())
 }
+// Stable candidates only; the resolver chooses compatible releases and dependencies.
+const FPS_PROJECTS:&[&str]=&["sodium","embeddium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","badoptimizations","moreculling","dynamic-fps","ebe","particle-core","scalablelux","noisium","threadtweak"];
+fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{
+ let mut h=sha2::Sha256::new();
+ h.update(format!("{}|{mc}|{loader}|{:?}",env!("CARGO_PKG_VERSION"),FPS_PROJECTS));
+ for m in crate::mod_library::scan(dir)?{
+  if m.ids.contains("venbu_core"){continue}
+  let meta=plain_meta(&m.path)?;
+  h.update(m.name.as_bytes());h.update([0]);h.update(meta.len().to_le_bytes());
+  h.update(format!("{:?}",meta.modified().ok()).as_bytes());h.update([0]);
+ }
+ Ok(format!("{:x}",h.finalize()))
+}
+fn fps_cache_matches(path:&Path,key:&str)->bool{
+ if !plain_meta(path).is_ok_and(|m|m.is_file()&&m.len()<=256){return false}
+ let Ok(meta)=fs::metadata(path)else{return false};
+ if !meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|a|a<std::time::Duration::from_secs(86400)){return false}
+ fs::read_to_string(path).is_ok_and(|v|v==key)
+}
+fn restore_fps_mods(dir:&Path,mc:&str,loader:&str)->R<()>{
+ use crate::mod_library as lib;
+ let rows=lib::scan(dir)?;
+ let mut occupied:std::collections::BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();
+ for m in rows.iter().filter(|m|!m.enabled&&lib::managed_fps(m)&&m.error.is_none()&&lib::supports(m,loader)&&lib::version_compatibility(m,mc)==Some(true)){
+  if m.ids.iter().any(|id|occupied.contains(id)){continue}
+  if (m.ids.contains("sodium")&&occupied.contains("embeddium"))||(m.ids.contains("embeddium")&&occupied.contains("sodium")){continue}
+  crate::instances::restore_fps_mod(dir,&m.path)?;occupied.extend(m.ids.iter().cloned());
+ }
+ Ok(())
+}
 pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
- install_projects(dir,mc,loader,&["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","badoptimizations","moreculling","dynamic-fps"])
+ if loader=="vanilla"{return Ok("Vanilla: brak zgodnego modloadera dla paczki FPS".into())}
+ prepare_mod_sets(dir,mc)?;
+ let cache=dir.join("venbu-fps-pack.state");
+ let key=fps_fingerprint(dir,mc,loader)?;
+ if fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
+ restore_fps_mods(dir,mc,loader)?;
+ let result=install_projects(dir,mc,loader,FPS_PROJECTS,true)?;
+ let key=fps_fingerprint(dir,mc,loader)?;
+ if fs::symlink_metadata(&cache).is_ok()&&!plain_meta(&cache)?.is_file(){return Err("Nieprawidłowy cache paczki FPS".into())}
+ use std::io::Write;
+ let mut f=tempfile::NamedTempFile::new_in(dir)?;f.write_all(key.as_bytes())?;f.as_file().sync_all()?;f.persist(&cache)?;
+ Ok(result)
 }
 pub fn install_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  if project.is_empty()||project.len()>80||!project.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err("Invalid Modrinth project".into())}
- install_projects(dir,mc,loader,&[project])
+ install_projects(dir,mc,loader,&[project],false)
 }
-fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
+fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:bool)->R<String>{
  if loader=="vanilla"{return Err("Select a mod loader first".into())}
  prepare_mod_sets(dir,mc)?;
  use crate::mod_library as lib;
@@ -395,7 +436,8 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
  let result=(||->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
   for &slug in projects{
-   let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{skipped.push(format!("{slug}: {e}"));continue}};
+   if managed_pack&&((slug=="sodium"&&occupied.contains("embeddium"))||(slug=="embeddium"&&(occupied.contains("sodium")||matches!(loader,"fabric"|"quilt")))){continue}
+   let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{if managed_pack{return Err(format!("Nie można zweryfikować projektu FPS {slug}: {e}").into())}skipped.push(format!("{slug}: {e}"));continue}};
    if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));}continue}
    let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
    for v in versions.into_iter().take(5){
@@ -405,7 +447,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
     let attempt=(||->R<()>{
      for (project,v) in &trial{if selected.contains_key(project){continue}
       let f=v["files"].as_array().and_then(|a|a.iter().find(|f|f["primary"]==true).or_else(||a.first())).ok_or("Brak pliku moda")?;
-      let name=s(&f["filename"])?;let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
+      let original=s(&f["filename"])?;safe_mod_filename(original)?;let owned_name=if managed_pack{format!("venbu-fps-{original}")}else{original.to_owned()};let name=owned_name.as_str();let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
       if !lib::active_name(name)||!new_names.insert(name.to_ascii_lowercase()){return Err("Konflikt nazwy moda".into())}
       if hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowa suma moda".into())}
       let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com"){return Err("Nieprawidłowy adres pliku Modrinth".into())}
@@ -413,7 +455,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
       let m=lib::describe(&target)?;
       if m.error.is_some()||!lib::supports(&m,loader)||m.ids.iter().any(|id|new_ids.contains(id)){return Err("Konflikt identyfikatora lub niezgodny modloader".into())}
       // Respect mods intentionally disabled by the user, including a different version.
-      if rows.iter().filter(|r|!r.enabled).any(|r|!r.ids.is_disjoint(&m.ids)||lib::disabled_base(&r.name).is_some_and(|n|n.eq_ignore_ascii_case(name))){return Err("Mod jest celowo wyłączony".into())}
+      if rows.iter().filter(|r|!r.enabled&&(!managed_pack||!lib::managed_fps(r))).any(|r|!r.ids.is_disjoint(&m.ids)||lib::disabled_base(&r.name).is_some_and(|n|n.eq_ignore_ascii_case(name))){return Err("Mod jest celowo wyłączony".into())}
       new_ids.extend(m.ids);pending.push(target);
      }Ok(())
     })();
@@ -426,7 +468,7 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str])->R<String>{
   let snapshot=|list:&[lib::ModFile]|list.iter().map(|m|(m.name.clone(),m.ids.clone(),m.enabled)).collect::<Vec<_>>();
   if snapshot(&rows)!=snapshot(&now){return Err("Folder modów zmienił się podczas instalacji; spróbuj ponownie".into())}
   let n=lib::install_new(&stage,&dst,&files)?;
-  if n==0&&existing==0{return Err(format!("No mods installed. {}",skipped.join("; ")).into())}
+  if !managed_pack&&n==0&&existing==0{return Err(format!("No mods installed. {}",skipped.join("; ")).into())}
   Ok(format!("Installed {n} mods (including dependencies); {existing} projects already present. Skipped: {}. Existing mods were preserved.",if skipped.is_empty(){"brak".into()}else{skipped.join(", ")}))
  })();let _=fs::remove_dir_all(&stage);result
 }
@@ -440,6 +482,7 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
   let loader=if neo{"neoforge"}else if forge{"forge"}else if use_quilt{"quilt"}else if use_fabric{"fabric"}else{"vanilla"};
   let issues=crate::mod_library::preflight(dir,mc,loader)?;
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
+  if loader!="vanilla"{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods(dir,mc,loader)?;progress(&report);let issues=crate::mod_library::preflight(dir,mc,loader)?;if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}
  }
  progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
@@ -782,6 +825,7 @@ pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  let mut matches=Vec::new();
  for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!m.ids.contains("venbu_core")){let hash=file_hash(&row.path)?;if old_hashes.contains(hash.as_str()){matches.push((row,hash));}}
  let [(previous,previous_hash)]=matches.as_slice()else{return Err("Expected exactly one installed project JAR".into())};
+ if lib::managed_component(previous){return Err("Ten komponent aktualizuje Venbu FPS Pack".into())}
  let mut trial=known.clone();trial.remove(project);
  let mut cache=DependencyCache::default();resolve_version(&c,new.clone(),mc,loader,&mut trial,&mut cache)?;validate_conflicts(&trial)?;
  if trial.keys().any(|key|!known.contains_key(key)){return Err("Update requires additional mods. Install the required dependencies first.".into())}
