@@ -205,3 +205,10 @@ Project owner reports successful hands-on tests of GPU timing, debug HUD caching
 - Short-lived bounded version-manifest cache; checksum checks for game libraries/assets retained. Estimated missing asset bytes checked against free disk plus reserve. Launch preparation duration reported to the user.
 - RAM plan reserves proportional OS headroom; adaptive prior preference requires multiple recent accepted observations and newest evidence. ZGC retention requires measured data. Benchmark percentage comparison gated by matching session context, not a controlled benchmark.
 - Native runtime profiling, resumable/shared transfers, broader universal Core support, UI redesign and additional background/Guardian/pack improvements remain pending. No public release authorized.
+
+## 2.7.1 — remaining launcher roadmap
+- Download Engine: bounded same-operation HTTP Range retry, exact Content-Range and size checks, full SHA-1 verification before atomic publication; fallback to full download if server ignores range; partials do not survive a terminated launcher. Added local HTTP regression test.
+- Universal Core: embedded Java 8-compatible read-only JVM agent (heap and GC samples every 20 seconds) on other Java 8+ versions/loaders; mapped Fabric Core remains unchanged on the six supported versions. No class transformations, network activity or FPS estimates in universal mode. One startup retry without launcher agent on early exit. Added bytecode/manifest verification and Java 21 smoke test. Not a claim of mapped rendering support on every game version.
+- Smart Background: fivefold longer work polling interval while window unfocused, suspend periodic mod-folder scans while unfocused (initial/missing views still load); RPC already sleeps when disabled. No OS priority or process changes.
+- UI 2.0: home header shows game version, loader and actual capability tier, status bar includes all active operations, adjusted animation time. No wholesale replacement of existing layout. Rendering and game runtime still require manual testing.
+- All roadmap items have an initial implementation; public release remains on hold. No measured FPS gains claimed.
