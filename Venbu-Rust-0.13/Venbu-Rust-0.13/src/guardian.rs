@@ -10,6 +10,15 @@ pub fn free_space(path:&Path)->io::Result<u64>{
  if unsafe{GetDiskFreeSpaceExW(wide.as_ptr(),&mut available,std::ptr::null_mut(),std::ptr::null_mut())}==0{return Err(io::Error::last_os_error())}Ok(available)
 }
 #[cfg(not(windows))]pub fn free_space(_: &Path)->io::Result<u64>{Err(io::ErrorKind::Unsupported.into())}
+fn download_space_needed(bytes:u64)->u64{bytes.saturating_add(MIN_FREE)}
+pub fn require_download_space(path:&Path,bytes:u64)->R<()>{
+ let existing=path.ancestors().find(|p|p.is_dir()).ok_or("Download destination missing")?;
+ if let Ok(available)=free_space(existing){
+  if available<download_space_needed(bytes){return Err(format!("Za mało miejsca na zasoby Minecraft: potrzeba co najmniej {:.1} GiB (w tym rezerwa), dostępne {:.1} GiB.",download_space_needed(bytes) as f64/1073741824.,available as f64/1073741824.).into())}
+ }
+ Ok(())
+}
+#[cfg(test)]mod download_space_tests{use super::*;#[test]fn safe_reserve(){assert_eq!(download_space_needed(0),MIN_FREE);assert_eq!(download_space_needed(1024),MIN_FREE+1024);assert_eq!(download_space_needed(u64::MAX),u64::MAX);}}
 pub fn preflight(runtime:&Path,instance:&Path,playing:bool)->R<()>{
  let canonical_runtime=runtime.canonicalize()?;let canonical_instance=instance.canonicalize()?;
  if canonical_runtime.starts_with(&canonical_instance)||canonical_instance.starts_with(&canonical_runtime){return Err("Runtime and game directory must be separate and cannot contain one another".into())}
