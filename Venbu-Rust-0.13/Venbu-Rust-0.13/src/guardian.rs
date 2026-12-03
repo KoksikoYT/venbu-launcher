@@ -125,3 +125,51 @@ pub fn clean_partial_cache(runtime:&Path)->R<String>{
 #[cfg(test)]mod cleanup_tests{use super::*;#[test]fn allowlist_and_recent_files(){assert!(disposable_name("x.venbu-part-12-123456"));for name in ["x.jar","options.txt","x.venbu-part-12-abc","x.venbu-part-12-123.jar","venbu-game.log"]{assert!(!disposable_name(name));}let d=tempfile::tempdir().unwrap();let p=d.path().join("x.venbu-part-12-123456");fs::write(&p,b"recent").unwrap();clean_partial_cache(d.path()).unwrap();assert!(p.exists());}}
 
 #[cfg(test)]mod nested_tests{use super::*;#[test]fn nested_instance_rejected(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");fs::create_dir(&game).unwrap();assert!(preflight(d.path(),&game,false).is_err());assert!(preflight(&game,d.path(),false).is_err());}}
+
+ 
+// Instance-specific process identity survives launcher restarts. A recycled PID
+// alone is never treated as proof that the previous Minecraft process exists.
+#[cfg(windows)]mod game_identity{
+ use super::*;
+ use std::{ffi::c_void,os::windows::io::AsRawHandle,io::{Read,Write}};
+ #[repr(C)]struct FileTime{low:u32,high:u32}
+ #[link(name="kernel32")]extern "system"{
+  fn GetProcessTimes(process:*mut c_void,creation:*mut FileTime,exit:*mut FileTime,kernel:*mut FileTime,user:*mut FileTime)->i32;
+  fn OpenProcess(access:u32,inherit:i32,pid:u32)->*mut c_void;
+  fn WaitForSingleObject(handle:*mut c_void,millis:u32)->u32;
+  fn CloseHandle(handle:*mut c_void)->i32;
+ }
+ fn created(handle:*mut c_void)->io::Result<u64>{
+  let mut c=FileTime{low:0,high:0};let mut e=FileTime{low:0,high:0};let mut k=FileTime{low:0,high:0};let mut u=FileTime{low:0,high:0};
+  if unsafe{GetProcessTimes(handle,&mut c,&mut e,&mut k,&mut u)}==0{return Err(io::Error::last_os_error())}
+  Ok((u64::from(c.high)<<32)|u64::from(c.low))
+ }
+ #[derive(serde::Serialize,serde::Deserialize)]struct Identity{pid:u32,created:u64}
+ fn marker(dir:&Path)->PathBuf{dir.join("venbu-game-process.json")}
+ pub fn record(child:&Child,dir:&Path)->R<()>{
+  let id=Identity{pid:child.id(),created:created(child.as_raw_handle().cast())?};
+  let mut tmp=tempfile::NamedTempFile::new_in(dir)?;serde_json::to_writer(&mut tmp,&id)?;tmp.flush()?;tmp.as_file().sync_all()?;tmp.persist(marker(dir))?;Ok(())
+ }
+ pub fn ensure_stopped(dir:&Path)->R<()>{
+  let path=marker(dir);
+  match fs::symlink_metadata(&path){Ok(_)=>{if !crate::mod_library::plain(&path)?.is_file(){return Err("Nieprawidłowy znacznik procesu Minecraft".into())}},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e.into())}
+  let id:Identity=serde_json::from_reader(fs::File::open(&path)?.take(4096))?;
+  if id.pid==0||id.created==0{return Err("Nieprawidłowa tożsamość procesu gry".into())}
+  let handle=unsafe{OpenProcess(0x00101000,0,id.pid)};
+  if handle.is_null(){let e=io::Error::last_os_error();if e.raw_os_error()!=Some(87){return Err(format!("Nie można sprawdzić poprzedniego procesu Minecraft: {e}").into())}}
+  else{
+   struct Handle(*mut c_void);impl Drop for Handle{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
+   let h=Handle(handle);
+   if created(h.0)?==id.created{
+    match unsafe{WaitForSingleObject(h.0,0)}{
+     0=>{},258=>return Err(format!("Minecraft tej instancji nadal działa (PID {}). Zamknij poprzednią grę przed kolejnym startem.",id.pid).into()),_=>return Err(io::Error::last_os_error().into())
+    }
+   }
+  }
+  fs::remove_file(path)?;Ok(())
+ }
+ #[cfg(test)]mod tests{use super::*;#[test]fn tracks_exact_live_child_and_clears_after_exit(){let d=tempfile::tempdir().unwrap();let mut child=std::process::Command::new("cmd.exe").args(["/D","/C","ping -n 8 127.0.0.1 >nul"]).spawn().unwrap();record(&child,d.path()).unwrap();assert!(ensure_stopped(d.path()).is_err());child.kill().unwrap();child.wait().unwrap();assert!(ensure_stopped(d.path()).is_ok());assert!(!marker(d.path()).exists());}}
+}
+#[cfg(windows)]pub use game_identity::{record as record_game_process,ensure_stopped as ensure_game_stopped};
+#[cfg(not(windows))]pub fn record_game_process(_: &Child,_:&Path)->R<()>{Ok(())}
+#[cfg(not(windows))]pub fn ensure_game_stopped(_:&Path)->R<()>{Ok(())}
