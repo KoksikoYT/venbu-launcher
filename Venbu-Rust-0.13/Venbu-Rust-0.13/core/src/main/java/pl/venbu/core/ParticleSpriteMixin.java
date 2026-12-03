@@ -12,10 +12,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(targets="net.minecraft.client.particle.ParticleManager$SimpleSpriteProvider")
 public abstract class ParticleSpriteMixin {
  @Unique private int venbu$age,venbu$maxAge;
- @Unique private Sprite venbu$sprite;
+ @Unique private volatile Sprite venbu$sprite;
  @Inject(method="getSprite(II)Lnet/minecraft/client/texture/Sprite;",at=@At("HEAD"),cancellable=true)
  private void venbu$lookup(int age,int maxAge,CallbackInfoReturnable<Sprite> cir){
-  if(RenderSystem.isOnRenderThread()&&venbu$sprite!=null&&age==venbu$age&&maxAge==venbu$maxAge)cir.setReturnValue(venbu$sprite);
+  if(!RenderSystem.isOnRenderThread())return;
+  Sprite cached=venbu$sprite;
+  if(cached!=null&&age==venbu$age&&maxAge==venbu$maxAge)cir.setReturnValue(cached);
  }
  @Inject(method="getSprite(II)Lnet/minecraft/client/texture/Sprite;",at=@At("RETURN"))
  private void venbu$remember(int age,int maxAge,CallbackInfoReturnable<Sprite> cir){
