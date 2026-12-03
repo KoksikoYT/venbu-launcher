@@ -16,6 +16,23 @@ pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFor
  let decoded=image::load_from_memory_with_format(&bytes,format).expect("Embedded UI artwork must decode").to_rgba8();
  ctx.load_texture(label,egui::ColorImage::from_rgba_unmultiplied([decoded.width() as usize,decoded.height() as usize],decoded.as_raw()),egui::TextureOptions::LINEAR)
 }
+// Constrain text to actual allocated pixels; never paint over an adjacent control.
+pub fn fit_text(p:&egui::Painter,rect:egui::Rect,label:&str,size:f32,color:egui::Color32,left:bool){
+ let mut text=label.to_owned();
+ let mut font=size;
+ let mut galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);
+ while galley.size().x>rect.width()&&font>12.{font=(font-0.5).max(12.);galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);}
+ if galley.size().x>rect.width(){
+  let mut chars=text.chars().collect::<Vec<_>>();
+  while !chars.is_empty(){
+   chars.pop();text=chars.iter().collect::<String>()+"…";
+   galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);
+   if galley.size().x<=rect.width(){break}
+  }
+ }
+ let at=egui::pos2(if left{rect.left()}else{rect.center().x-galley.size().x/2.},rect.center().y-galley.size().y/2.);
+ p.with_clip_rect(rect).galley(at,galley,color);
+}
 pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,selected:bool,enabled:bool)->egui::Response{
  let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
  let p=ui.painter_at(rect);
@@ -23,8 +40,8 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let ink=if !enabled{MUTED}else if selected{egui::Color32::from_rgb(17,17,14)}else{egui::Color32::from_rgb(239,240,243)};
  p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{GOLD}else{BORDER}),egui::StrokeKind::Inside);
  if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{GOLD},18.);}
- let text=if icon==usize::MAX{rect.center()}else{rect.center()+egui::vec2(9.,0.)};
- p.text(text,egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(15.),ink);response
+ let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
+ fit_text(&p,text,label,15.,ink,false);response.on_hover_text(label)
 }
 pub fn draw_icon(p:&egui::Painter,c:egui::Pos2,kind:usize,color:egui::Color32,size:f32){
  let s=size/20.;let q=|x:f32,y:f32|c+egui::vec2(x*s,y*s);
@@ -67,7 +84,7 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
    let active=app.tab==i;let color=if active{egui::Color32::from_rgb(20,19,15)}else{egui::Color32::from_rgb(224,225,230)};
    if active||response.hovered(){p.rect_filled(rect,9.,if active{GOLD}else{egui::Color32::from_rgb(39,40,43)});}
    draw_icon(&p,egui::pos2(rect.left()+25.,rect.center().y),i,color,22.);
-   p.text(egui::pos2(rect.left()+48.,rect.center().y),egui::Align2::LEFT_CENTER,*name,egui::FontId::proportional(17.),color);
+   fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+48.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,17.,color,true);
    if response.clicked(){app.tab=i;}
    ui.add_space(5.);
   }
@@ -93,13 +110,13 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(SURFACE).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
  let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
  if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{done} / {total} · zasoby gry"));}}else{
- let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(100).collect()};
- ui.label(&summary).on_hover_text(tr(&app.status));
+ let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
+ ui.add(egui::Label::new(&summary).truncate()).on_hover_text(tr(&app.status));
  }
  });
  if let Some(error) = &app.settings_error {
-     ui.colored_label(GOLD,tr(error));
+     ui.add(egui::Label::new(egui::RichText::new(tr(error)).color(GOLD)).truncate()).on_hover_text(error);
  }
  });
  if app.status_open{
@@ -130,8 +147,7 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  p.line_segment([egui::pos2(rect.left()+132.,rect.top()+25.),egui::pos2(rect.left()+132.,rect.top()+113.)],egui::Stroke::new(1.,BORDER));
  let title=format!("Minecraft {}",app.cfg.mc);
  let x=rect.left()+150.;let font=if title.len()>35{24.}else{36.};
- let galley=p.layout(title,egui::FontId::proportional(font),egui::Color32::WHITE,(rect.width()*0.65-150.).max(220.));
- p.galley(egui::pos2(x,rect.top()+23.),galley,egui::Color32::WHITE);
+ fit_text(&p,egui::Rect::from_min_max(egui::pos2(x,rect.top()+15.),egui::pos2(rect.left()+rect.width()*0.78,rect.top()+77.)),&title,font,egui::Color32::WHITE,true);
  let loader_rect=egui::Rect::from_min_size(egui::pos2(x,rect.top()+85.),egui::vec2(116.,30.));
  p.rect_filled(loader_rect,13.,egui::Color32::from_rgb(37,38,42));p.rect_stroke(loader_rect,13.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);p.text(loader_rect.center(),egui::Align2::CENTER_CENTER,loader,egui::FontId::proportional(14.),egui::Color32::WHITE);
  let core_rect=egui::Rect::from_min_size(egui::pos2(x+126.,rect.top()+85.),egui::vec2(203.,30.));
