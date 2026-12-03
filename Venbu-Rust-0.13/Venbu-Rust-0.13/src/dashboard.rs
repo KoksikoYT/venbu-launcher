@@ -17,6 +17,9 @@ pub struct State{
  stats_rx:Option<mpsc::Receiver<(PathBuf,Stats)>>,
  activity:Vec<String>,
 }
+impl State{
+ pub(crate) fn import_label(&self,mc:&str)->String{let name=self.selected_launcher.map(|l|l.label()).unwrap_or("Import");format!("{name} · {mc}")}
+}
 struct Stats{mods:usize,report:Option<super::benchmark::Report>}
 fn primary(text:&str)->egui::Button<'_>{egui::Button::new(RichText::new(text).strong().color(Color32::from_rgb(15,15,12))).fill(GOLD).min_size(egui::vec2(144.,34.))}
 fn heading(ui:&mut egui::Ui,name:&str,description:&str){
