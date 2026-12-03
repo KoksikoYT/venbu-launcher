@@ -21,6 +21,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -55,10 +57,34 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable
-      - name: Check Rust
-        run: cargo check --all-targets
-      - name: Rust unit tests
-        run: cargo test --all-targets
+      - name: Rust toolchain identity
+        id: rust-id
+        run: |
+          $identity = (rustc -Vv | Out-String) + "|" + $env:ImageOS + "|" + $env:ImageVersion
+          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))).ToLowerInvariant()
+          "key=$digest" >> $env:GITHUB_OUTPUT
+      - name: Restore Cargo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: venbu-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
+          restore-keys: |
+            venbu-cargo-downloads-v1-${{ runner.os }}-
+      - name: Resolve Cargo lockfile
+        run: cargo generate-lockfile
+      - name: Restore Rust dependency build cache
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Venbu-Rust-0.13/Venbu-Rust-0.13/target/debug
+            Venbu-Rust-0.13/Venbu-Rust-0.13/target/release
+          key: venbu-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-id.outputs.key }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+      - name: Rust unit tests (also compiles and checks all targets)
+        run: cargo test --locked --all-targets
       - name: Collect resolved dependency notices
         run: ../../packaging/Collect-Rust-Notices.ps1
       - name: Build Windows launcher
@@ -104,6 +130,21 @@ jobs:
           name: venbu-launcher-windows-x64
           path: Venbu-Rust-0.13/Venbu-Rust-0.13/target/release/venbu-launcher.exe
           if-no-files-found: error
+      - name: Remove workspace outputs before caching dependencies
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clean -p venbu-launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clean -p venbu-launcher --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save Rust dependency build cache
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Venbu-Rust-0.13/Venbu-Rust-0.13/target/debug
+            Venbu-Rust-0.13/Venbu-Rust-0.13/target/release
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
   core-matrix:
     runs-on: windows-latest

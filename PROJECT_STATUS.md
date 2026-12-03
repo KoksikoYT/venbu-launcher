@@ -127,3 +127,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## 1.9.3 — isolated mod version navigation
 - Version folders replace the entire content on entry; back arrow, no main-page scroll, persistent top navigation.
 - Metadata-aware version grouping with conservative fallback to unknown; current-version-only toggles and bulk enable. No automatic runtime mod migration on browsing.
+
+## CI optimization (1.9.3)
+- Official GitHub Actions cache for Cargo downloads and dependency build artifacts, keyed by runner image, Rust compiler, architecture and resolved lockfile. Workspace executable is uploaded before cleaning workspace outputs and saving cache. Gradle cache retained.
+- Replaced redundant cargo check with cargo test --locked --all-targets; release build and all smoke tests retained. Cache scope follows GitHub branch rules; first run is cold, repeat runs on the same branch can reuse it. No promised speedup before timing results.
