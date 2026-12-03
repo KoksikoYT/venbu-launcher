@@ -52,3 +52,6 @@ The MODY workspace opens the selected Minecraft version directly. Back navigates
 
 ### 2.0.0 release candidate / Core 1.0.0
 Frame timing quantile selection avoids sorting the slow tail; chunk upload admission control uses bounded catch-up rather than periodic unlimited drains; adaptive trials restart when pressure changes. Asset validation reuses worker buffers and checks metadata size while preserving SHA-1 validation. Known active mod conflicts are checked before bulk library/asset downloads. Version folder grouping is reused across search and filters. Session FPS uses measured frame counts and duration when available. This is a candidate, not an approved public release; see docs/RELEASE-CHECKLIST.md.
+
+### 2.0.1
+English by default; change language in Settings. Microsoft sign-in automatically opens the browser and displays the device code, copy/reopen/cancel controls. Microsoft still requires entering the device code. Technical diagnostics may not be localized.

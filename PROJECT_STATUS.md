@@ -137,3 +137,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Opt-in bounded chunk upload admission with incremental backlog headroom; original queue order preserved.
 - Buffered asset verification, expected-size validation, early mod preflight, inexpensive log rotation, cached version groups, duration-weighted session FPS.
 - Existing full CI retained, including all six Core targets and installer/uninstaller checks; new branch has cold dependency build cache. Real gameplay and GUI verification, OAuth approval, signing and owner release authorization remain release gates. No new replacement renderer, game task scheduler or GPU bottleneck identification is claimed.
+
+## 2.0.1 candidate
+- Device authorization opens a validated Microsoft HTTPS address in the system browser; separate sign-in panel, code copy, reopen and cancel. No credential persistence, no entitlement bypass. Device-code entry remains necessary; PKCE/loopback not enabled without a registered redirect.
+- Eight persistent UI languages, English default. Main labels translated; technical diagnostics and some dynamic status strings remain original. Improved type scale, spacing and contrast. Native GUI and live OAuth verification remain release gates.

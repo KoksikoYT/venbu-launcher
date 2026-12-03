@@ -18,3 +18,6 @@ For import, close the source game, select its actual instance/game folder, then 
 MODY opens the current version. Use the back arrow to browse other version folders. Unknown or unsupported version metadata is listed separately. Other-version browsing is read-only; select that game version in Graj to manage its active mods.
 
 For a launch blocked by a known duplicate or exact version mismatch, disable the conflicting mod in the corresponding instance. Unknown metadata is not treated as a definite conflict. Smart Chunks remains opt-in, singleplayer-only, and disabled with alternative renderers.
+
+## Interface language and browser sign-in
+Select English, Polish, German, French, Spanish, Italian, Portuguese or Turkish in Settings. Language is saved immediately. Sign in opens the official Microsoft verification page; copy the displayed code into that page and complete sign-in. The launcher waits asynchronously, verifies the Minecraft profile and supports cancellation. No passwords are entered in Venbu.

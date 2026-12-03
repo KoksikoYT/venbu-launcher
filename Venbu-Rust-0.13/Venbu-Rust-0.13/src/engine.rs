@@ -212,24 +212,39 @@ fn auth_status(response:reqwest::blocking::Response,stage:&str)->R<reqwest::bloc
  }
  Ok(response)
 }
-pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
+#[derive(Clone,Debug)]
+pub struct DeviceLogin{pub url:String,pub code:String}
+fn device_login_info(d:&Value)->R<DeviceLogin>{
+ let url=reqwest::Url::parse(s(&d["verification_uri"])?)?;
+ if url.scheme()!="https"||!matches!(url.host_str(),Some("microsoft.com"|"www.microsoft.com"|"login.microsoftonline.com"|"aka.ms"))||!url.username().is_empty()||url.password().is_some()||url.port().is_some(){return Err("Invalid Microsoft verification URL".into())}
+ let code=s(&d["user_code"])?;
+ if code.is_empty()||code.len()>32||!code.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return Err("Invalid Microsoft verification code".into())}
+ Ok(DeviceLogin{url:url.to_string(),code:code.to_owned()})
+}
+pub fn login(id:&str,notify:impl Fn(String),device:impl Fn(DeviceLogin),cancel:&std::sync::atomic::AtomicBool)->R<Account>{
+ let cancelled=||cancel.load(std::sync::atomic::Ordering::Relaxed);
  let id=id.trim();if !valid_client_id(id){return Err("Nieprawidłowy Microsoft OAuth Client ID".into())}
  let c=reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?;
  let d:Value=auth_status(c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin")]).send()?,"Microsoft device code")?.json()?;
- notify(s(&d["message"])?.into());
+ if cancelled(){return Err("Logowanie anulowane".into())}
+ device(device_login_info(&d)?);
  let mut interval=d["interval"].as_u64().unwrap_or(5).clamp(5,60);let start=std::time::Instant::now();
  let ttl=d["expires_in"].as_u64().unwrap_or(900).min(1800);
  let ms=loop{
   let remaining=ttl.saturating_sub(start.elapsed().as_secs());if remaining<=interval{return Err("Kod logowania wygasł".into())}
-  std::thread::sleep(std::time::Duration::from_secs(interval));
+  let wait=std::time::Instant::now()+std::time::Duration::from_secs(interval);
+  while std::time::Instant::now()<wait{if cancelled(){return Err("Logowanie anulowane".into())}std::thread::sleep(std::time::Duration::from_millis(100));}
+  if cancelled(){return Err("Logowanie anulowane".into())}
   let response=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","urn:ietf:params:oauth:grant-type:device_code"),("device_code",s(&d["device_code"])?)]).send()?;
   let status=response.status();let t:Value=response.json()?;
   if status.is_success(){break s(&t["access_token"])?.to_owned()}
   match t["error"].as_str(){Some("authorization_pending")=>{},Some("slow_down")=>interval=(interval+5).min(120),Some("authorization_declined"|"access_denied")=>return Err("Logowanie anulowane".into()),Some("expired_token")=>return Err("Kod logowania wygasł".into()),_=>return Err(format!("Microsoft token: HTTP {}",status.as_u16()).into())}
  };
+ if cancelled(){return Err("Logowanie anulowane".into())}
  notify("Weryfikacja Xbox Live…".into());
  let x:Value=auth_status(c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?,"Xbox Live")?.json()?;
  let t:Value=auth_status(c.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&serde_json::json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[s(&x["Token"])?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"})).send()?,"Xbox XSTS")?.json()?;
+ if cancelled(){return Err("Logowanie anulowane".into())}
  notify("Weryfikacja Minecraft Services…".into());
  let m:Value=auth_status(c.post("https://api.minecraftservices.com/authentication/login_with_xbox").json(&serde_json::json!({"identityToken":format!("XBL3.0 x={};{}",s(&t["DisplayClaims"]["xui"][0]["uhs"])?,s(&t["Token"])?) })).send()?,"Minecraft Services")?.json()?;
  let token=s(&m["access_token"])?.to_owned();
@@ -238,6 +253,7 @@ pub fn login(id:&str,notify:impl Fn(String))->R<Account>{
  let p:Value=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&token).send()?,"Minecraft Java profile")?.json()?;
  let name=s(&p["name"])?;let uuid=s(&p["id"])?;
  if name.is_empty()||name.len()>16||!name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||uuid.len()!=32||!uuid.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowy profil Minecraft".into())}
+ if cancelled(){return Err("Logowanie anulowane".into())}
  Ok(Account{name:name.into(),uuid:uuid.into(),token,expires})
 }
 #[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
@@ -638,3 +654,5 @@ fn rotate_game_log(current:&Path,previous:&Path)->R<()>{
  #[test]fn size_conflicts_and_deduplication(){let h="0123456789012345678901234567890123456789";let good=serde_json::json!({"a":{"hash":h},"b":{"hash":h,"size":42}});assert_eq!(asset_jobs(good.as_object().unwrap()).unwrap(),vec![(h.to_owned(),Some(42))]);let bad=serde_json::json!({"a":{"hash":h,"size":1},"b":{"hash":h,"size":2}});assert!(asset_jobs(bad.as_object().unwrap()).is_err());}
  #[test]fn log_rotation_preserves_bytes(){let d=tempfile::tempdir().unwrap();let now=d.path().join("current");let old=d.path().join("old");fs::write(&now,b"new").unwrap();fs::write(&old,b"old").unwrap();rotate_game_log(&now,&old).unwrap();assert!(!now.exists());assert_eq!(fs::read(old).unwrap(),b"new");}
 }
+
+#[cfg(test)]mod device_ui_tests{use super::*;#[test]fn verification_url_and_code(){let d=serde_json::json!({"verification_uri":"https://www.microsoft.com/link","user_code":"ABCD-EFGH"});assert_eq!(device_login_info(&d).unwrap().code,"ABCD-EFGH");for url in ["http://microsoft.com/link","https://microsoft.com.example.org/link","https://microsoft.com@evil.example/link","file:///test"]{assert!(device_login_info(&serde_json::json!({"verification_uri":url,"user_code":"ABCD"})).is_err())}assert!(device_login_info(&serde_json::json!({"verification_uri":"https://microsoft.com/link","user_code":"bad code!"})).is_err());}}
