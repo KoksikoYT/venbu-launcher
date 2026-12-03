@@ -31,8 +31,8 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(SURFACE).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
- let busy=app.work.is_some()||app.rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
- if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{} / {} assets",done,total));}}else{
+ let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
+ if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{done} / {total} · zasoby gry"));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(100).collect()};
  ui.label(&summary).on_hover_text(tr(&app.status));
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
@@ -52,9 +52,9 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  }
 }
 pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>(tr("Graj"),"Minecraft Java Edition"),1=>(tr("Mody"),tr("Biblioteka modów")),2=>(tr("Ustawienia"),tr("Dostosuj launcher do siebie")),3=>(tr("Narzędzia"),tr("Kopie zapasowe i naprawa gry")),_=>(tr("Aktualizacje"),tr("Zarządzaj wersją Venbu"))};ui.label(egui::RichText::new(title).size(30.).strong());ui.label(egui::RichText::new(sub).size(14.).color(MUTED));ui.add_space(10.);}
-pub fn hero(ui:&mut egui::Ui,logo:&egui::TextureHandle,mc:&str){
+pub fn hero(ui:&mut egui::Ui,logo:&egui::TextureHandle,mc:&str,loader:&str,mapped:bool){
  egui::Frame::new().fill(egui::Color32::from_rgb(34,30,20)).stroke(egui::Stroke::new(1.0_f32,egui::Color32::from_rgb(87,69,20))).corner_radius(14).inner_margin(12).show(ui,|ui|{
- ui.set_min_width(ui.available_width());ui.horizontal(|ui|{ui.image((logo.id(),egui::vec2(64.,64.)));ui.add_space(8.);ui.vertical(|ui|{ui.label(egui::RichText::new("MINECRAFT").size(26.).strong());ui.label(egui::RichText::new(format!("Java Edition  •  {mc}")).size(14.).color(GOLD));ui.label(egui::RichText::new(tr("Wybierz wersję i zacznij grać.")).size(12.).color(MUTED));});});
+ ui.set_min_width(ui.available_width());ui.horizontal(|ui|{ui.image((logo.id(),egui::vec2(64.,64.)));ui.add_space(8.);ui.vertical(|ui|{ui.label(egui::RichText::new("MINECRAFT").size(26.).strong());ui.label(egui::RichText::new(format!("Java Edition  •  {mc}  •  {loader}")).size(14.).color(GOLD));ui.label(egui::RichText::new(tr("Wybierz wersję i zacznij grać.")).size(12.).color(MUTED));});ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.vertical(|ui|{ui.label(egui::RichText::new(if mapped{"VENBU CORE"}else{"UNIVERSAL CORE"}).strong().color(if mapped{GREEN}else{GOLD}));ui.label(egui::RichText::new(if mapped{"Adaptacja + metryki FPS"}else{"Diagnostyka JVM · Java 8+"}).size(12.).color(MUTED));});});});
  });
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
