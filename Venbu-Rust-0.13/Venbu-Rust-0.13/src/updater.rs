@@ -212,7 +212,7 @@ pub fn supervise(args:&[String])->R<()>{
  if version(tag).is_none()||version(tag)<=version(env!("CARGO_PKG_VERSION"))||digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_hexdigit())||size==0||size>LIMIT{return Err("Invalid update metadata".into())}
  let update=Update{tag:tag.clone(),url:format!("{DOWNLOAD_ROOT}{tag}/{ASSET}"),digest:digest.to_ascii_lowercase(),size};
  // Wait for the initiating UI to exit before opening shared settings.
- let Some(guard)=crate::singleton::acquire()else{return Err("Previous launcher is still running".into())};
+ let Some(guard)=crate::singleton::acquire_for_handover()else{return Err("Previous launcher is still running".into())};
  let old=std::env::current_exe()?;
  let fallback=||->R<()>{std::process::Command::new(&old).arg("--rollback-return").current_dir(old.parent().ok_or("Missing launcher directory")?).spawn()?;Ok(())};
  let candidate=(||->R<(PathBuf,tempfile::TempDir,String)>{
@@ -233,7 +233,9 @@ pub fn supervise(args:&[String])->R<()>{
   if ready(stage.path()){return Ok(())}
   if std::time::Instant::now()>=deadline{
    // Only the just-spawned launcher, never a game or an arbitrary PID.
-   child.kill()?;child.wait()?;return fallback()
+   // The process may exit naturally between try_wait and kill; still restore the prior launcher.
+   if let Err(e)=child.kill(){if child.try_wait()?.is_none(){return Err(e.into())}}
+   child.wait()?;return fallback()
   }
   std::thread::sleep(Duration::from_millis(100));
  }
