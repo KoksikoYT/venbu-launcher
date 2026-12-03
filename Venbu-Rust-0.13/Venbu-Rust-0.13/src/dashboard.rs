@@ -21,9 +21,9 @@ impl State{
  pub(crate) fn import_label(&self,mc:&str)->String{let name=self.selected_launcher.map(|l|l.label()).unwrap_or("Import");format!("{name} · {mc}")}
 }
 struct Stats{mods:usize,report:Option<super::benchmark::Report>}
-fn primary(text:&str)->egui::Button<'_>{egui::Button::new(RichText::new(text).strong().color(Color32::from_rgb(15,15,12))).fill(GOLD).min_size(egui::vec2(144.,34.))}
+fn primary(text:&str)->egui::Button<'_>{egui::Button::new(RichText::new(tr(text)).strong().color(Color32::from_rgb(15,15,12))).fill(GOLD).min_size(egui::vec2(144.,34.))}
 fn heading(ui:&mut egui::Ui,name:&str,description:&str){
- ui.label(RichText::new(name).size(20.).strong());ui.label(RichText::new(description).size(13.).color(MUTED));ui.add_space(7.);
+ ui.label(RichText::new(tr(name)).size(20.).strong());ui.label(RichText::new(tr(description)).size(13.).color(MUTED));ui.add_space(7.);
 }
 fn tab(ui:&mut egui::Ui,selected:bool,label:&str)->egui::Response{
  let button=egui::Button::new(RichText::new(label).size(14.).strong().color(if selected{GOLD}else{Color32::from_rgb(224,226,231)})).fill(if selected{Color32::from_rgb(48,40,18)}else{Color32::from_rgb(28,30,35)}).stroke(egui::Stroke::new(1.,if selected{GOLD}else{Color32::from_rgb(51,53,59)})).min_size(egui::vec2(110.,34.));
@@ -84,8 +84,8 @@ impl App{
    heading(ui,"Szybkie akcje","Wszystko, czego potrzebujesz przed uruchomieniem Minecrafta.");
    ui.columns(3,|cols|{
     let w=cols[0].available_width();if cols[0].add_sized([w,40.],primary("Import z launchera")).clicked(){self.dashboard.page=3;}
-    let w=cols[1].available_width();if cols[1].add_sized([w,40.],egui::Button::new("Otwórz folder gry")).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
-    let w=cols[2].available_width();if cols[2].add_sized([w,40.],egui::Button::new("Sprawdź aktualizacje")).clicked(){self.tab=4;self.check_updates(ctx);}
+    let w=cols[1].available_width();if cols[1].add_sized([w,40.],egui::Button::new(tr("Otwórz folder gry"))).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
+    let w=cols[2].available_width();if cols[2].add_sized([w,40.],egui::Button::new(tr("Sprawdź aktualizacje"))).clicked(){self.tab=4;self.check_updates(ctx);}
    });
   });
   ui.add_space(8.);
@@ -124,7 +124,7 @@ impl App{
  fn instances_page(&mut self,ui:&mut egui::Ui){
   let active=self.cfg.active();let paths=self.instance_paths();let idle=self.import_idle();
   ui_shell::panel(ui,|ui|{
-   ui.horizontal(|ui|{ui.heading("Instancje gry");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+   ui.horizontal(|ui|{ui.heading(tr("Instancje gry"));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     if ui.add_enabled(idle,primary("+ Nowa instancja")).clicked(){
      let result=(||->std::io::Result<PathBuf>{let root=base().join("instances");std::fs::create_dir_all(&root)?;if !super::mod_library::plain(&root).is_ok_and(|m|m.is_dir()){return Err(std::io::Error::other("Nieprawidłowy folder instancji"))}let dir=tempfile::Builder::new().prefix("custom-").tempdir_in(root)?;Ok(dir.keep())})();
      match result{Ok(p)=>{self.cfg.set_active(p.clone());let _=self.cfg.rename_folder(&p,"Nowa instancja");self.reset_mods();self.save();self.folder_edit=Some((p,"Nowa instancja".into()));self.status="Utworzono niezależną instancję.".into();},Err(e)=>self.status=format!("Tworzenie instancji: {e}")}
@@ -132,9 +132,9 @@ impl App{
    });});
    ui.label(RichText::new("Wybierz instancję lub zarządzaj jej nazwą i folderem. Usuwanie z listy nie usuwa plików.").color(MUTED).size(13.));
    ui.horizontal_wrapped(|ui|{
-    if ui.add_enabled(idle,egui::Button::new("Import z launchera")).clicked(){self.dashboard.page=3;}
-    if ui.add_enabled(idle,egui::Button::new("Domyślna dla wersji")).clicked(){self.cfg.select_default();self.reset_mods();self.save();}
-    if ui.add_enabled(idle,egui::Button::new("Dodaj istniejący folder")).clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.cfg.set_active(p);self.reset_mods();self.save();}}
+    if ui.add_enabled(idle,egui::Button::new(tr("Import z launchera"))).clicked(){self.dashboard.page=3;}
+    if ui.add_enabled(idle,egui::Button::new(tr("Domyślna dla wersji"))).clicked(){self.cfg.select_default();self.reset_mods();self.save();}
+    if ui.add_enabled(idle,egui::Button::new(tr("Dodaj istniejący folder"))).clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.cfg.set_active(p);self.reset_mods();self.save();}}
    });
    let per=((ui.available_height()-105.).max(60.)/48.).floor() as usize;
    let(first,end)=ui_shell::page_range(ui,&mut self.folder_page,paths.len(),per.clamp(1,5));
@@ -145,9 +145,9 @@ impl App{
       let label=self.cfg.label(p);let width=(ui.available_width()-255.).max(90.);
       if ui.add_enabled_ui(idle&&(exists||selected),|ui|ui.add_sized([width,30.],egui::Button::new(RichText::new(label).strong().color(if selected{GOLD}else{Color32::WHITE})).fill(Color32::TRANSPARENT))).inner.on_hover_text(p.display().to_string()).clicked(){self.cfg.set_active(p.clone());self.reset_mods();self.save();}
       ui.label(RichText::new(if selected{"AKTYWNA"}else if exists{"GOTOWA"}else{"BRAK FOLDERU"}).size(10.).strong().color(if selected{GOLD}else if exists{GREEN}else{MUTED}));
-      if ui.add_enabled(idle,egui::Button::new("Nazwa").small()).clicked(){self.folder_edit=Some((p.clone(),self.cfg.label(p)));self.folder_remove=None;}
-      if ui.add_enabled(exists,egui::Button::new("Folder").small()).clicked(){self.status=ui_shell::open_folder(p).unwrap_or_else(|e|e);}
-      if ui.add_enabled(idle,egui::Button::new("Usuń").small()).clicked(){self.folder_remove=Some(p.clone());self.folder_edit=None;}
+      if ui.add_enabled(idle,egui::Button::new(tr("Nazwa")).small()).clicked(){self.folder_edit=Some((p.clone(),self.cfg.label(p)));self.folder_remove=None;}
+      if ui.add_enabled(exists,egui::Button::new(tr("Folder")).small()).clicked(){self.status=ui_shell::open_folder(p).unwrap_or_else(|e|e);}
+      if ui.add_enabled(idle,egui::Button::new(tr("Usuń")).small()).clicked(){self.folder_remove=Some(p.clone());self.folder_edit=None;}
      });
     });
    }
@@ -167,18 +167,18 @@ impl App{
    ui.allocate_ui_with_layout(egui::vec2(right,0.),egui::Layout::top_down(egui::Align::Min),|ui|{
     ui.set_max_width(right);
     ui_shell::panel(ui,|ui|{
-     ui.heading("Instancje");let paths=self.instance_paths();let active=self.cfg.active();
+     ui.heading(tr("Instancje"));let paths=self.instance_paths();let active=self.cfg.active();
      for p in paths.into_iter().take(3){let selected=Config::same_folder(&p,&active);ui.add(egui::Label::new(RichText::new(self.cfg.label(&p)).strong().color(if selected{GOLD}else{Color32::WHITE})).truncate()).on_hover_text(p.display().to_string());ui.label(RichText::new(if selected{"Aktywna"}else if p.is_dir(){"Gotowa"}else{"Brak folderu"}).size(12.).color(if selected{GOLD}else{MUTED}));ui.separator();}
      if ui.button("Zarządzaj instancjami").clicked(){self.dashboard.page=1;}
     });
     ui.add_space(6.);
     ui_shell::panel(ui,|ui|{
-     ui.heading("Ostatnia aktywność");if self.dashboard.activity.is_empty(){short_status(ui,"Brak zakończonych operacji");}else{for event in self.dashboard.activity.iter().take(3){short_status(ui,event);}}
+     ui.heading(tr("Ostatnia aktywność"));if self.dashboard.activity.is_empty(){short_status(ui,"Brak zakończonych operacji");}else{for event in self.dashboard.activity.iter().take(3){short_status(ui,event);}}
      if ui.button("Szczegóły").clicked(){self.status_open=true;}
     });
     ui.add_space(6.);
     ui_shell::panel(ui,|ui|{
-     ui.heading("Profil gracza");let nick=self.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano");
+     ui.heading(tr("Profil gracza"));let nick=self.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano");
      ui.add(egui::Label::new(RichText::new(nick).strong().color(if self.account.is_some(){GREEN}else{MUTED})).truncate());
      if ui.button("Zarządzaj kontem").clicked(){self.dashboard.page=2;}
     });
@@ -190,7 +190,7 @@ impl App{
    heading(ui,"Import z launchera","1. Wybierz launcher  ·  2. Wyszukaj dane  ·  3. Zatwierdź import");
    let idle=self.import_idle()&&self.dashboard.scan.is_none();
    ui.horizontal_wrapped(|ui|{
-    for launcher in discovery::Launcher::ALL{let selected=self.dashboard.selected_launcher==Some(launcher);if ui.add_enabled_ui(idle,|ui|tab(ui,selected,launcher.label())).inner.clicked(){self.scan_launcher(launcher,ctx);}}
+    for launcher in discovery::Launcher::ALL{let selected=self.dashboard.selected_launcher==Some(launcher);if ui.add_enabled_ui(idle,|ui|tab(ui,selected,tr(launcher.label()))).inner.clicked(){self.scan_launcher(launcher,ctx);}}
    });
    ui.add_space(6.);
    if self.dashboard.scan.is_some(){
@@ -219,5 +219,31 @@ impl App{
     }
    }
   });
+ }
+}
+
+#[cfg(test)]mod gui_tests{
+ use super::*;
+ #[test]fn render_dashboard_and_import_pages_at_supported_layout_sizes(){
+  let dir=tempfile::tempdir().unwrap();
+  let instance=dir.path().join("test-game");std::fs::create_dir_all(instance.join("mods")).unwrap();
+  let ctx=egui::Context::default();super::super::configure_theme(&ctx);
+  let mut cfg=Config::default();cfg.language=super::super::i18n::Language::Pl;cfg.instance=instance.clone();cfg.onboarding_done=true;
+  let mut app=super::super::create_app(&ctx,cfg,vec![],String::new(),None,None);
+  app.dashboard.result=Some(discovery::Discovery{candidates:vec![discovery::Candidate{source:instance.clone(),mods:12,packs:2,worlds:1,settings:true},discovery::Candidate{source:dir.path().join("very-long-example-import-folder-name"),mods:2,packs:0,worlds:0,settings:false}],limited:false});
+  app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
+  for(width,height)in [(1280.,800.),(1440.,900.)]{
+   for page in 0..4{
+    app.dashboard.page=page;
+    let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
+    let output=ctx.run(input,|ctx|{
+     super::super::i18n::set(app.cfg.language);
+     ui_shell::navigation(&mut app,ctx);ui_shell::status(&mut app,ctx);ui_shell::sidebar(&mut app,ctx);
+     egui::CentralPanel::default().show(ctx,|ui|{app.dashboard(ui,ctx);});
+    });
+    assert!(!output.shapes.is_empty(),"page {page}");
+    assert!(ctx.style().visuals.dark_mode);
+   }
+  }
  }
 }
