@@ -665,7 +665,7 @@ fn universal_agent(root:&Path)->R<PathBuf>{
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.1.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.2.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Brak folderu launchera")?;
  let name=format!("venbu-core-{mc}.jar");
