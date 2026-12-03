@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 /** Bounded, allocation-free frame sampling. Selection runs only at window boundaries. */
 public final class FrameController {
- private final long[] samples=new long[4096];
+ private long[] samples; // allocated on first active frame, reused across worlds
  private final boolean detailedMetrics;
  private int count,cursor,bad,good,level,lastTarget;
  private long last,window,frames,total,stutters,maxFrame,stutterThreshold;
@@ -63,7 +63,7 @@ public final class FrameController {
   return level;
  }
 
- private void start(long now){started=true;last=window=now;}
+ private void start(long now){if(samples==null)samples=new long[4096];started=true;last=window=now;}
 
  // Three-way partition handles identical frame times efficiently.
  // The iteration cap prevents pathological distributions from causing quadratic work.
