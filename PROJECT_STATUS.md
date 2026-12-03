@@ -1,4 +1,4 @@
-# Venbu Launcher 1.9.1 — stan projektu
+# Venbu Launcher 1.9.2 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -118,3 +118,8 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Experimental, disabled-by-default singleplayer chunk upload budget; optional mixin, no Sodium/Embeddium overlap. FIFO progress and periodic full drains.
 - Per-module learned priority on matching launch context, revalidated every session. One early-exit automatic safe retry preserving the original failure log.
 - Standalone tests for budget progress, preferred-module feedback and context parsing. Full chunk rebuild scheduler replacement, new culling renderer and game task/input pipeline changes remain deferred. No persistent GPU-specific hardware tuning or recovery of later crashes.
+
+## 1.9.2 — GUI, full instance migration, adaptive frametime
+- Responsive mod card pagination; restyled shell and compact controls.
+- Broader data migration (128 GiB / 500,000 files / 64 levels), explicit exclusions, report, preserved FOV and graphics settings, nested version groups and visible archives.
+- Core 0.9.2: sustained spike pressure, two measured trial windows, stutter-aware acceptance, weak world reference, chunk upload budget only under pressure. Optional FPS pack candidates: BadOptimizations and MoreCulling through existing resolver. No arbitrary replacement of existing mods or version metadata execution.

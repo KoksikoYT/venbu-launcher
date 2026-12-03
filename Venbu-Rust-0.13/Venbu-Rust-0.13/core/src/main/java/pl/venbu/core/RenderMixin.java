@@ -29,7 +29,7 @@ public abstract class RenderMixin {
  @Unique private final boolean venbu$smartChunks=venbu$adaptive&&!venbu$alternateRenderer&&Boolean.getBoolean("venbu.smartChunks")&&(venbu$allowed&ModulePolicy.CHUNKS)!=0;
  @Unique private long venbu$renderStart,venbu$renderTotal,venbu$renderCount;
  @Unique private boolean venbu$timing,venbu$wasActive;
- @Unique private Object venbu$lastWorld;
+ @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
 
  @Inject(method="render",at=@At("HEAD"))
@@ -38,8 +38,8 @@ public abstract class RenderMixin {
   MinecraftClient mc=(MinecraftClient)(Object)this;
   long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
-  if(venbu$lastWorld!=mc.world||active!=venbu$wasActive){
-   venbu$controller.reset();venbu$lastWorld=mc.world;venbu$wasActive=active;
+  if(venbu$lastWorld.get()!=mc.world||active!=venbu$wasActive){
+   venbu$controller.reset();venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
    venbu$seenWindow=0;venbu$policy.reset();venbu$targetPoll=0;venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active)venbu$memory.gcMillis();
@@ -58,7 +58,7 @@ public abstract class RenderMixin {
   if(fresh)venbu$seenWindow=venbu$controller.completedWindows;
   int mask=0;
   if(venbu$adaptive&&active&&venbu$controller.ready){
-   mask=fresh?venbu$policy.update(level,measuredMask,venbu$controller.fps,venbu$controller.p95):venbu$policy.chosen();
+   mask=fresh?venbu$policy.update(level,measuredMask,venbu$controller.fps,venbu$controller.p95,venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames):venbu$policy.chosen();
   }
   if(venbu$adaptive&&(mask!=venbu$lastMask||(mask!=0&&now-venbu$lastOptions>=250_000_000L))){
    venbu$lastMask=mask;venbu$lastOptions=now;
@@ -78,7 +78,7 @@ public abstract class RenderMixin {
    venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned()));
    venbu$renderTotal=venbu$renderCount=0;
   }
-  if(venbu$smartChunks&&active&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$controller.p95:0);
+  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$controller.p95:0);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
  }

@@ -4,7 +4,7 @@ use crate::mod_library as lib;
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 fn mod_name(name:&str)->bool{lib::active_name(name)||lib::disabled_base(name).is_some()}
 fn collect(root:&Path,depth:u8,out:&mut Vec<PathBuf>,budget:&mut usize)->R<()>{
- if depth>40{return Err("Przekroczono limit 40 poziomów folderów modów".into())}if !lib::plain(root)?.is_dir(){return Ok(())}
+ if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}if !lib::plain(root)?.is_dir(){return Ok(())}
  let mut has=false;let mut sub=Vec::new();
  for entry in fs::read_dir(root)?{let e=entry?;if *budget==0{return Err("Za dużo plików w podfolderach modów".into())}*budget-=1;
  let name=e.file_name().to_string_lossy().into_owned();let p=e.path();let Ok(meta)=lib::plain(&p)else{continue};if meta.is_file()&&mod_name(&name){has=true;}else if meta.is_dir(){sub.push(p);}
@@ -13,7 +13,7 @@ fn collect(root:&Path,depth:u8,out:&mut Vec<PathBuf>,budget:&mut usize)->R<()>{
 }
 pub fn folders(dir:&Path)->R<Vec<PathBuf>>{
  let root=dir.join("mods");if !root.exists(){return Ok(vec![])}
- let mut out=Vec::new();let mut budget=150000;collect(&root,0,&mut out,&mut budget)?;
+ let mut out=Vec::new();let mut budget=500000;collect(&root,0,&mut out,&mut budget)?;
  out.retain(|p|p!=&root);out.sort();Ok(out)
 }
 // The read-only library already scanned every eligible JAR. Derive the
@@ -27,8 +27,11 @@ pub fn matches_version(path:&Path,root:&Path,mc:&str)->bool{
  path.strip_prefix(root).ok().is_some_and(|p|p.components().any(|c|c.as_os_str().to_string_lossy().split(|ch:char|!ch.is_ascii_digit()&&ch!='.').any(|token|token==mc)))
 }
 pub fn auto_choice(dir:&Path,mc:&str)->R<Option<PathBuf>>{
- let root=dir.join("mods");let choices=folders(dir)?;let matching=choices.into_iter().filter(|p|matches_version(p,&root,mc)).collect::<Vec<_>>();
- Ok(if matching.len()==1{matching.into_iter().next()}else{None})
+ let root=dir.join("mods");let choices=folders(dir)?;let mut groups=BTreeSet::new();
+ for p in choices.into_iter().filter(|p|matches_version(p,&root,mc)){
+  if let Ok(rel)=p.strip_prefix(&root){let mut group=root.clone();for comp in rel.components(){group.push(comp.as_os_str());if matches_version(&group,&root,mc){groups.insert(group.clone());break}}}
+ }
+ Ok(if groups.len()==1{groups.into_iter().next()}else{None})
 }
 pub fn owned_import(dir:&Path,imports:&Path)->bool{
  if !lib::plain(dir).is_ok_and(|m|m.is_dir()){return false}
@@ -38,7 +41,8 @@ pub fn owned_import(dir:&Path,imports:&Path)->bool{
 pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
  if !owned_import(dir,imports){return Err("Najpierw zaimportuj folder do Venbu. Oryginalny launcher nie zostanie zmieniony.".into())}
  let root=dir.join("mods");let sets=folders(dir)?;
- if !sets.iter().any(|p|p==chosen){return Err("Nie znaleziono wybranego zestawu".into())}
+ let chosen_sets=sets.iter().filter(|p|p.starts_with(chosen)).cloned().collect::<Vec<_>>();
+ if chosen==root||!chosen.starts_with(&root)||chosen_sets.is_empty()||!lib::plain(chosen)?.is_dir(){return Err("Nie znaleziono wybranego zestawu".into())}
  let existing=lib::scan(dir)?;
  let mut ids:BTreeSet<String>=existing.iter().flat_map(|m|m.ids.iter().cloned()).collect();
  let mut names:BTreeSet<String>=existing.iter().map(|m|lib::disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase()).collect();
@@ -46,7 +50,7 @@ pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
  let archive=dir.join(format!("venbu-mod-sets-{stamp}"));let stage=dir.join(format!(".venbu-set-stage-{stamp}"));fs::create_dir(&stage)?;
  let mut pending=Vec::new();let mut skipped=Vec::new();let mut total=0u64;
  let prepared=(||->R<()>{
-  for e in fs::read_dir(chosen)?{let e=e?;let p=e.path();let name=e.file_name().to_string_lossy().into_owned();
+  for folder in &chosen_sets{for e in fs::read_dir(folder)?{let e=e?;let p=e.path();let name=e.file_name().to_string_lossy().into_owned();
    if !mod_name(&name){continue}
    let meta=lib::plain(&p)?;if !meta.is_file(){continue}
    let m=lib::describe(&p).ok();
@@ -57,7 +61,7 @@ pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
    let mut input=fs::File::open(&p)?;let copied=std::io::copy(&mut std::io::Read::take(&mut input,meta.len()+1),&mut output)?;
    if copied!=meta.len(){return Err("Plik moda zmienił się podczas kopiowania".into())}output.sync_all()?;
    names.insert(key);if let Some(m)=m{ids.extend(m.ids);}pending.push(dst);
-  }Ok(())
+  }}Ok(())
  })();
  if let Err(e)=prepared{let _=fs::remove_dir_all(&stage);return Err(e)}
  // Preserve every version folder outside the game loader's active mods directory.
@@ -81,4 +85,8 @@ pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
  jar(&dir.join("mods/fps.jar"),"fps");activate(&dir,&chosen,&imports).unwrap();let rows=lib::scan(&dir).unwrap();assert_eq!(rows.len(),3);assert!(rows.iter().any(|r|r.name=="imported.jar"&&r.enabled));assert!(rows.iter().any(|r|r.name=="off.jar.disabled"&&!r.enabled));assert!(!rows.iter().any(|r|r.name=="wrong.jar"));assert!(folders(&dir).unwrap().is_empty());assert!(a.join("imported.jar").exists());assert!(b.join("wrong.jar").exists());assert!(fs::read_dir(&dir).unwrap().flatten().any(|e|e.file_name().to_string_lossy().starts_with("venbu-mod-sets-")));fs::remove_dir_all(temp).unwrap();
  }
  #[test]fn ambiguous_versions_require_selection(){let temp=std::env::temp_dir().join(format!("venbu-ambiguous-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));for name in ["1.21.4 sodium","1.21.4 fabric"]{let p=temp.join("mods").join(name);fs::create_dir_all(&p).unwrap();jar(&p.join("a.jar"),"a");}assert!(auto_choice(&temp,"1.21.4").unwrap().is_none());fs::remove_dir_all(temp).unwrap();}
+}
+
+#[cfg(test)]mod nested_version_tests{use super::*;
+ #[test]fn one_version_group_multiple_nested_folders(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let a=game.join("mods/1.21.4/graphics");let b=game.join("mods/1.21.4/other");let wrong=game.join("mods/1.21.3");for p in [&a,&b,&wrong]{fs::create_dir_all(p).unwrap();fs::write(p.join("x.jar"),"test").unwrap();}assert_eq!(auto_choice(&game,"1.21.4").unwrap(),Some(game.join("mods/1.21.4")));assert_eq!(auto_choice(&game,"1.21.3").unwrap(),Some(wrong));}
 }

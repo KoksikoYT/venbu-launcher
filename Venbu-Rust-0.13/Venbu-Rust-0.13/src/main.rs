@@ -77,7 +77,7 @@ impl Config {
 }
 fn base()->PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Venbu") }
 enum Event { Benchmark(Result<benchmark::Report,String>,PathBuf), Status(String), Login(engine::Account), Done(Result<String,String>,bool), Installed(Result<PathBuf,String>), Restart(Result<PathBuf,String>) }
-struct App { perf_report:Option<(PathBuf,benchmark::Report)>, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_filter:usize, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<(usize,PathBuf),String>>>, import_key:Option<String> }
+struct App { perf_report:Option<(PathBuf,benchmark::Report)>, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_filter:usize, mod_page:usize, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<(usize,PathBuf),String>>>, import_key:Option<String> }
 impl App {fn refresh_catalog(&mut self){if self.catalog_rx.is_some(){return}let(tx,rx)=mpsc::channel();self.catalog_rx=Some(rx);std::thread::spawn(move||{let _=tx.send(engine::versions().map_err(|e|e.to_string()));});}fn update_idle(&self)->bool{self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.update_check_rx.is_none()}
  fn prepare_update(&mut self,version:updater::Update){
   if !self.update_idle(){return}
@@ -139,7 +139,7 @@ impl App {fn refresh_catalog(&mut self){if self.catalog_rx.is_some(){return}let(
 }
 impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){if let Some(rx)=&self.work { match rx.try_recv(){ Ok(Event::Benchmark(result,path))=>{self.work=None;match result{Ok(report)=>{self.perf_report=Some((path,report));self.status="Analiza wydajności gotowa".into();},Err(e)=>{self.perf_report=None;self.status=e;}}}, Ok(Event::Status(s))=>self.status=s, Ok(Event::Restart(r))=>{self.work=None;self.update_busy=false;match r{Ok(p)=>{self.save();if self.settings_error.is_none(){match Command::new(&p).current_dir(p.parent().unwrap_or_else(||Path::new("."))).spawn(){Ok(_)=>ctx.send_viewport_cmd(egui::ViewportCommand::Close),Err(e)=>self.status=e.to_string()}}},Err(e)=>self.status=e}},Ok(Event::Installed(r))=>{self.work=None;self.update_busy=false;self.status=match r{Ok(p)=>{self.installed_update=Some(p.clone());format!("Aktualizacja przygotowana: {}",p.display())},Err(e)=>e};}, Ok(Event::Login(a))=>{self.status=format!("Zalogowano: {}",a.name);self.account=Some(a);self.work=None;}, Ok(Event::Done(r,launch))=>{self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;let ok=r.is_ok();self.status=r.unwrap_or_else(|e|e);self.work=None;if ok&&launch&&self.cfg.close&&self.settings_error.is_none(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}},Err(mpsc::TryRecvError::Disconnected)=>{self.work=None;self.update_busy=false;self.status="Przerwano operację".into();},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(150))} }
 if let Some(rx)=&self.catalog_rx{match rx.try_recv(){Ok(r)=>{self.catalog_rx=None;match r{Ok(v)=>{self.versions=v;},Err(e)=>{if self.work.is_none(){self.status=format!("Katalog wersji: {e}. Dostępna jest lista wbudowana.");}}}},Err(mpsc::TryRecvError::Disconnected)=>{self.catalog_rx=None;},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(200))}}
-if let Some(rx)=&self.rx {match rx.try_recv(){Ok(r)=>{self.rx=None;let key=self.import_key.take();self.status=match r{Ok((n,p))=>{self.cfg.set_active(p.clone());if let Some(k)=key{if let Some(old)=self.cfg.instances.insert(k,p){self.cfg.remember_path(Config::folder_key(&old));}}self.folder_cache=None;self.save();self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_filter=0;self.tab=1;format!("Zaimportowano {n} plików. Otworzono zaimportowaną instancję.")},Err(e)=>e};},Err(mpsc::TryRecvError::Disconnected)=>{self.rx=None;self.import_key=None;self.status="Przerwano import".into();},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(200))}}
+if let Some(rx)=&self.rx {match rx.try_recv(){Ok(r)=>{self.rx=None;let key=self.import_key.take();self.status=match r{Ok((n,p))=>{self.cfg.apply_profile_on_launch=false;self.cfg.set_active(p.clone());if let Some(k)=key{if let Some(old)=self.cfg.instances.insert(k,p){self.cfg.remember_path(Config::folder_key(&old));}}self.folder_cache=None;self.save();self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_filter=0;self.mod_page=0;self.tab=1;format!("Zaimportowano {n} plików. Zachowano ustawienia grafiki. Raport: venbu-import-report.txt. Sprawdź wersję i modloader instancji.")},Err(e)=>e};},Err(mpsc::TryRecvError::Disconnected)=>{self.rx=None;self.import_key=None;self.status="Przerwano import".into();},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(200))}}
  if self.account.as_ref().is_some_and(|a|a.expired())&&self.work.is_none(){self.account=None;self.status="Sesja wygasła. Zaloguj się ponownie.".into();}
  if self.work.is_some()||self.rx.is_some(){ctx.request_repaint_after(std::time::Duration::from_millis(150));}
  let finished=self.mod_scan.as_ref().and_then(|(p,rx)|match rx.try_recv(){Ok(r)=>Some((p.clone(),r)),Err(mpsc::TryRecvError::Disconnected)=>Some((p.clone(),Err("Przerwano odczyt modów".into()))),Err(_)=>None});
@@ -150,8 +150,9 @@ if let Some(rx)=&self.rx {match rx.try_recv(){Ok(r)=>{self.rx=None;let key=self.
  self.update_banner(ctx);
  ui_shell::navigation(self,ctx);
  ui_shell::status(self,ctx);
- egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(14,14,13)).inner_margin(22)).show(ctx,|ui|{
- egui::ScrollArea::vertical().id_salt(("page_scroll",self.tab)).auto_shrink([false,false]).show(ui,|ui|{
+ egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(17,18,20)).inner_margin(22)).show(ctx,|ui|{
+ let tab=self.tab;
+ let mut page=|ui:&mut egui::Ui|{
  ui_shell::page_header(ui,self.tab);
  match self.tab {0=>{ui_shell::hero(ui,&self.logo,&self.cfg.mc); self.folder_picker(ui);
  ui.add_space(12.);
@@ -164,12 +165,12 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
 });
  });
  if before!=self.cfg.key()||before_profile!=self.cfg.profile{self.reset_mods();self.save();}
- ui.add_space(14.);if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.is_some(),egui::Button::new(egui::RichText::new("GRAJ").size(20.).strong().color(if self.account.is_some(){egui::Color32::from_rgb(12,12,10)}else{egui::Color32::from_rgb(172,172,166)})).min_size(egui::vec2(ui.available_width(),58.)).fill(if self.account.is_some(){egui::Color32::from_rgb(255,204,0)}else{egui::Color32::from_rgb(46,46,43)})).clicked(){self.save();let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let mut stage=String::from("Przygotowanie");let r=engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));}).map(|_|"Uruchomiono proces gry".into()).map_err(|e|format!("{stage}: {e}"));let _=tx.send(Event::Done(r,true));});}
+ ui.add_space(8.);if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.is_some(),egui::Button::new(egui::RichText::new("GRAJ").size(20.).strong().color(if self.account.is_some(){egui::Color32::from_rgb(12,12,10)}else{egui::Color32::from_rgb(172,172,166)})).min_size(egui::vec2(ui.available_width(),58.)).fill(if self.account.is_some(){egui::Color32::from_rgb(255,204,0)}else{egui::Color32::from_rgb(46,46,43)})).clicked(){self.save();let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let mut stage=String::from("Przygotowanie");let r=engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));}).map(|_|"Uruchomiono proces gry".into()).map_err(|e|format!("{stage}: {e}"));let _=tx.send(Event::Done(r,true));});}
 
  if self.account.is_none(){ui.label(egui::RichText::new("Zaloguj się do Microsoft, aby zagrać.").color(ui_shell::MUTED));}
  ui.add_space(8.);ui.horizontal_wrapped(|ui|{if ui.add_enabled(self.rx.is_none()&&self.work.is_none()&&self.mod_scan.is_none(),egui::Button::new("Importuj z launchera").min_size(egui::vec2(220.,36.))).clicked(){if let Some(src)=rfd::FileDialog::new().pick_folder(){let dst=base().join("imports");let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.import_key=Some(self.cfg.key());self.status="Importowanie danych gry…".into();std::thread::spawn(move||{let _=tx.send(migration::import(&src,&dst));});}} if ui.add(egui::Button::new("Otwórz folder gry").min_size(egui::vec2(220.,34.))).clicked(){self.status=ui_shell::open_folder(&self.cfg.active()).unwrap_or_else(|e|e);}});
  },1=>{
- self.folder_picker(ui);
+ ui.horizontal(|ui|{ui.label(egui::RichText::new(self.cfg.label(&self.cfg.active())).strong().size(16.));ui.menu_button("Zmień instancję",|ui|self.folder_picker(ui));});
  let active_dir=self.cfg.active();
  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
  if self.mod_context.as_ref()!=Some(&active_dir){self.reset_mods();self.mod_context=Some(active_dir.clone());}
@@ -190,12 +191,12 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  let (on,off)=(view.on,view.off);ui.label(egui::RichText::new(format!("{} plików · {} ON · {} OFF · {} w podfolderach",rows.len(),on,off,rows.len()-on-off)).color(ui_shell::MUTED));
  if self.mod_scan.is_some(){ui.spinner();}
  });
- if !self.mod_sets.is_empty(){ui_shell::panel(ui,|ui|{
+ if !self.mod_sets.is_empty(){ui.menu_button(format!("Zestawy modów ({})",self.mod_sets.len()),|ui|{
  ui.colored_label(ui_shell::GOLD,"Wykryto zestawy modów w podfolderach.");
- ui.label("Wszystkie pliki są widoczne na liście. Aktywuj tylko zestaw zgodny z wersją gry; pozostałe zostaną zachowane poza aktywnym folderem mods.");
+ ui.label("Aktywuj zestaw zgodny z wersją gry. Pozostałe pozostaną widoczne w bibliotece jako archiwum.");
  let owned=mod_sets::owned_import(&active_dir,&base().join("imports"));
  if !owned{ui.label("Aby aktywować zestaw, najpierw użyj importu z innego launchera.");}
- ui.collapsing("Wybierz zestaw do aktywacji",|ui|{for choice in self.mod_sets.clone(){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Aktywuj: {label}"))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}});
+ egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{for choice in self.mod_sets.clone(){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Aktywuj: {label}"))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}});
  });}
  ui.add_space(8.);
  ui.horizontal_wrapped(|ui|{
@@ -208,13 +209,21 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  if let Some(detected)=view.loader{if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("Wykryty modloader: {detected}"));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("Użyj {detected} z tym folderem"))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}if loader!="vanilla"&&ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&view.off>0,egui::Button::new("Włącz zgodne mody")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Włączanie modów…".into();std::thread::spawn(move||{let r=mod_library::enable_compatible(&dir,loader).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}
 
  ui.add_space(12.);
- ui.horizontal_wrapped(|ui|{ui.add_sized([280.,36.],egui::TextEdit::singleline(&mut self.mod_search).hint_text("Szukaj moda…"));for(i,t) in ["Wszystkie","ON","OFF","Podfoldery"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;}}});
+ ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text("Szukaj moda…")).changed(){self.mod_page=0;}for(i,t) in ["Wszystkie","Włączone","Wyłączone","Zestawy"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;self.mod_page=0;}}});
  ui.separator();
  let view=self.library_view(&rows,&active_dir);
  let visible=&view.visible;
  if visible.is_empty(){if let Some(err)=&self.mod_error{ui.colored_label(ui_shell::GOLD,"Nie udało się odczytać modów.");ui.label(err);}else if self.mod_scan.is_some()||self.mod_cache.is_none(){ui.label("Wczytywanie modów…");}else if rows.is_empty(){ui.label("W tej instancji nie znaleziono plików modów.");ui.label("Wybierz wcześniejszy import z listy folderów powyżej.");}else{ui.label("Brak wyników wyszukiwania.");}}
- else{egui::ScrollArea::vertical().id_salt("visible-mod-rows").max_height(420.).auto_shrink([false,true]).show_rows(ui,48.,visible.len(),|ui,range|{for i in range{let row=&rows[visible[i]];ui.push_id(&row.path,|ui|{
- ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),48.),egui::Layout::left_to_right(egui::Align::Center),|ui|{
+ else{
+ let columns=if ui.available_width()>=780.{2}else{1};
+ let per_page=(((ui.available_height()-106.).max(64.)/64.).floor() as usize).clamp(1,16)*columns;
+ let pages=visible.len().div_ceil(per_page);self.mod_page=self.mod_page.min(pages.saturating_sub(1));
+ ui.horizontal(|ui|{if ui.add_enabled(self.mod_page>0,egui::Button::new("◀")).clicked(){self.mod_page-=1;}ui.label(format!("Strona {} / {}   ·   {} wyników",self.mod_page+1,pages,visible.len()));if ui.add_enabled(self.mod_page+1<pages,egui::Button::new("▶")).clicked(){self.mod_page+=1;}});
+ let first=self.mod_page*per_page;let end=(first+per_page).min(visible.len());
+ let card_width=(ui.available_width()-ui.spacing().item_spacing.x*(columns-1) as f32)/columns as f32;
+ for start in (first..end).step_by(columns){ui.horizontal(|ui|{for i in start..(start+columns).min(end){let row=&rows[visible[i]];ui.push_id(&row.path,|ui|{
+ egui::Frame::new().fill(egui::Color32::from_rgb(26,27,29)).stroke(egui::Stroke::new(1.,egui::Color32::from_rgb(42,43,47))).corner_radius(8).inner_margin(5).show(ui,|ui|{ui.set_width((card_width-12.).max(150.));
+ ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),38.),egui::Layout::left_to_right(egui::Align::Center),|ui|{
  let nested=!mod_library::is_root_mod(&active_dir,row);let compatible=mod_library::supports(row,loader);let color=if row.enabled&&!nested{ui_shell::GREEN}else{ui_shell::MUTED};
  let click=ui.add_enabled(!nested&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if nested{"ZESTAW"}else if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled&&!nested{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled&&!nested{ui_shell::GREEN}else{egui::Color32::from_rgb(42,42,39)}).min_size(egui::vec2(65.,34.))).clicked();
  if click{
@@ -223,14 +232,14 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  if !current.enabled&&(current.error.is_some()||!mod_library::supports(current,loader)||fresh.iter().any(|other|other.enabled&&!other.ids.is_disjoint(&current.ids))){return Err("Nie można włączyć: niezgodny modloader lub duplikat.".into())}
  instances::toggle_mod(&dir,&current.path).map(|p|format!("Zmieniono stan: {}",p.file_name().unwrap_or_default().to_string_lossy())).map_err(|e|e.to_string())})();let _=tx.send(Event::Done(r,false));});
  }
- ui.vertical(|ui|{let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.add(egui::Label::new(egui::RichText::new(short).strong().size(15.)).truncate()).on_hover_text(title);
- let relative=row.path.strip_prefix(active_dir.join("mods")).unwrap_or(&row.path).display().to_string();let name=relative.chars().take(100).collect::<String>();let state=if row.error.is_some(){"Nieznany mod"}else if nested{if row.enabled{"Podfolder · plik JAR"}else{"Podfolder · wyłączony plik"}}else if !compatible{"Inny modloader"}else if row.enabled{"Włączony"}else{"Wyłączony"};
+ ui.vertical(|ui|{ui.set_width(ui.available_width());let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.add(egui::Label::new(egui::RichText::new(short).strong().size(15.)).truncate()).on_hover_text(title);
+ let relative=row.path.strip_prefix(active_dir.join("mods")).or_else(|_|row.path.strip_prefix(&active_dir)).unwrap_or(&row.path).display().to_string();let name=relative.chars().take(100).collect::<String>();let state=if row.error.is_some(){"Nieznany mod"}else if nested{if row.enabled{"Podfolder · plik JAR"}else{"Podfolder · wyłączony plik"}}else if !compatible{"Inny modloader"}else if row.enabled{"Włączony"}else{"Wyłączony"};
  ui.add(egui::Label::new(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).truncate()).on_hover_text(&relative);});
  });
- });}});}
-
- ui.add_space(8.);
- ui.collapsing("Narzędzia modów",|ui|{ui.label("Zamknij Minecraft przed zmianami. Paczka FPS wysyła sumy kontrolne aktywnych modów do Modrinth.");if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new("Sprawdź konflikty")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie konfliktów…".into();self.status_open=true;std::thread::spawn(move||{let issues=performance::audit(&dir);let status=if issues.is_empty(){"Brak wykrytych konfliktów".into()}else{issues.join("\n")};let _=tx.send(Event::Done(Ok(status),false));});}});
+ });});}});}
+ }
+ ui.add_space(4.);
+ ui.menu_button("Narzędzia modów",|ui|{ui.label("Zamknij Minecraft przed zmianami. Paczka FPS wysyła sumy kontrolne aktywnych modów do Modrinth.");if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new("Sprawdź konflikty")).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie konfliktów…".into();self.status_open=true;std::thread::spawn(move||{let issues=performance::audit(&dir);let status=if issues.is_empty(){"Brak wykrytych konfliktów".into()}else{issues.join("\n")};let _=tx.send(Event::Done(Ok(status),false));});}});
 },2=>{
  ui.columns(2,|cols|{ui_shell::panel(&mut cols[0],|ui|{ui.heading("Pamięć RAM");ui.checkbox(&mut self.cfg.smart_ram,"Automatycznie dobieraj RAM");ui.label("RAM GB");centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;ui.add_enabled(!self.cfg.smart_ram,egui::Slider::new(&mut self.cfg.ram,2..=16));});ui.checkbox(&mut self.cfg.zgc,"Eksperymentalna optymalizacja pamięci (Java 21+)");if ui.add(egui::Button::new("Informacje o komputerze").min_size(egui::vec2(240.,34.))).clicked(){let(t,a)=performance::memory();let p=performance::plan(t,a,performance::mod_count(&self.cfg.active()),if self.cfg.smart_ram{None}else{Some(self.cfg.ram)},self.cfg.zgc);let summary=format!("RAM: {} GB, dostępne: {} GB, gra: {} GB, GC (preferencja): {} · CPU: {} wątków",t,a,p.ram,p.collector,performance::logical_cpus());if self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(){let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status=summary.clone();std::thread::spawn(move||{let hw=performance::hardware_summary();let _=tx.send(Event::Done(Ok(format!("{summary} · {hw}")),false));});}else{self.status=summary;}}ui.checkbox(&mut self.cfg.close,"Zamknij Venbu po uruchomieniu");});ui_shell::panel(&mut cols[1],|ui|{ui.heading("Folder gry");if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new("Nowa instancja").min_size(egui::vec2(240.,34.))).clicked(){match instances::create(&base().join("instances")){Ok(p)=>{self.cfg.set_active(p);self.reset_mods();self.save();self.status="Utworzono nową instancję; poprzedni folder pozostaje bez zmian".into();},Err(e)=>self.status=e.to_string()}}ui.label(self.cfg.active().display().to_string());if ui.add(egui::Button::new("Wybierz folder").min_size(egui::vec2(240.,34.))).clicked(){if let Some(p)=rfd::FileDialog::new().pick_folder(){self.cfg.set_active(p);self.reset_mods();self.save();}}});});
  ui.add_space(12.);
@@ -263,7 +272,9 @@ ui.add_space(8.);ui.separator();ui.heading("Wydajność");centered_control(ui,|u
  }}
  if self.tab==2||self.tab==4{ui.add_space(12.);if ui.add_sized([220.,38.],egui::Button::new("Zapisz ustawienia")).clicked(){self.save();}}
  
- });});}}
+ };
+ if tab==1{page(ui);}else{egui::ScrollArea::vertical().id_salt(("page_scroll",tab)).auto_shrink([false,false]).show(ui,|ui|page(ui));}
+ });}}
 impl App{
  fn folder_picker(&mut self,ui:&mut egui::Ui){
   let active=self.cfg.active();
@@ -331,7 +342,7 @@ impl App{
   if let Some(view)=&self.mod_view{if view.matches(rows,dir,&query,self.mod_filter){return view.clone()}}
   let view=std::sync::Arc::new(mod_library::LibraryView::new(rows.clone(),dir,&query,self.mod_filter));self.mod_view=Some(view.clone());view
  }
- fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_filter=0;}
+ fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_filter=0;self.mod_page=0;}
 }
 #[cfg(test)]mod instance_binding_tests{
  use super::*;
@@ -358,22 +369,22 @@ impl App{
  }
 
 }
-fn main()->eframe::Result {if std::env::args_os().any(|a|a=="--self-test"){std::process::exit(if selftest::run().is_ok(){0}else{1})}let Some(_guard)=singleton::acquire()else{return Ok(())};let (mut cfg,notice)=settings::load::<Config>(&base());cfg.normalize();eframe::run_native("Venbu Launcher",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1160.,740.]).with_min_inner_size([980.,600.]).with_icon(std::sync::Arc::new(egui::IconData{rgba:branding::rgba(64),width:64,height:64})),..Default::default()},Box::new(move|cc|{configure_theme(&cc.egui_ctx);let logo=cc.egui_ctx.load_texture("venbu-mark",egui::ColorImage::from_rgba_unmultiplied([96,96],&branding::rgba(96)),egui::TextureOptions::LINEAR);let mut app=App{perf_report:None,mod_view:None,mod_context:None,folder_cache:None,folder_edit:None,folder_remove:None,settings_error:None,status_open:false,mod_error:None,mod_sets:Vec::new(),mod_search:String::new(),mod_filter:0,mod_scan:None,mod_cache:None,logo,versions:["1.21.4","1.21.3","1.21.2","1.21.1","1.21","1.20.6"].into_iter().map(|v|(v.into(),"release".into())).collect(),catalog_rx:None,version_query:String::new(),snapshots:false,account:None,work:None,cfg,tab:0,status:notice.unwrap_or_default(),pending_update:None,installed_update:None,update_check_rx:None,update_notice:String::new(),update_auto_pending:false,update_busy:false,rx:None,import_key:None};app.refresh_catalog();if !distribution::store_managed(){app.check_updates(&cc.egui_ctx);}Ok(Box::new(app))}))}
+fn main()->eframe::Result {if std::env::args_os().any(|a|a=="--self-test"){std::process::exit(if selftest::run().is_ok(){0}else{1})}let Some(_guard)=singleton::acquire()else{return Ok(())};let (mut cfg,notice)=settings::load::<Config>(&base());cfg.normalize();eframe::run_native("Venbu Launcher",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1320.,820.]).with_min_inner_size([1080.,700.]).with_icon(std::sync::Arc::new(egui::IconData{rgba:branding::rgba(64),width:64,height:64})),..Default::default()},Box::new(move|cc|{configure_theme(&cc.egui_ctx);let logo=cc.egui_ctx.load_texture("venbu-mark",egui::ColorImage::from_rgba_unmultiplied([96,96],&branding::rgba(96)),egui::TextureOptions::LINEAR);let mut app=App{perf_report:None,mod_view:None,mod_context:None,folder_cache:None,folder_edit:None,folder_remove:None,settings_error:None,status_open:false,mod_error:None,mod_sets:Vec::new(),mod_search:String::new(),mod_filter:0,mod_page:0,mod_scan:None,mod_cache:None,logo,versions:["1.21.4","1.21.3","1.21.2","1.21.1","1.21","1.20.6"].into_iter().map(|v|(v.into(),"release".into())).collect(),catalog_rx:None,version_query:String::new(),snapshots:false,account:None,work:None,cfg,tab:0,status:notice.unwrap_or_default(),pending_update:None,installed_update:None,update_check_rx:None,update_notice:String::new(),update_auto_pending:false,update_busy:false,rx:None,import_key:None};app.refresh_catalog();if !distribution::store_managed(){app.check_updates(&cc.egui_ctx);}Ok(Box::new(app))}))}
 
 fn configure_theme(ctx:&egui::Context){
  let mut style=(*ctx.style()).clone();
- style.spacing.item_spacing=egui::vec2(10.,8.);
+ style.spacing.item_spacing=egui::vec2(8.,6.);
  style.spacing.window_margin=egui::Margin::same(16);
- style.spacing.button_padding=egui::vec2(14.,8.);
- style.spacing.interact_size.y=34.;
+ style.spacing.button_padding=egui::vec2(12.,6.);
+ style.spacing.interact_size.y=30.;
  let mut v=egui::Visuals::dark();
- v.override_text_color=Some(egui::Color32::from_rgb(230,229,219));
- v.panel_fill=egui::Color32::from_rgb(14,14,13);
- v.window_fill=egui::Color32::from_rgb(23,23,21);
- v.extreme_bg_color=egui::Color32::from_rgb(10,10,9);
+ v.override_text_color=Some(egui::Color32::from_rgb(236,237,240));
+ v.panel_fill=egui::Color32::from_rgb(17,18,20);
+ v.window_fill=egui::Color32::from_rgb(26,27,30);
+ v.extreme_bg_color=egui::Color32::from_rgb(12,13,15);
  v.selection.bg_fill=egui::Color32::from_rgb(100,77,0);
- v.widgets.inactive.bg_fill=egui::Color32::from_rgb(35,35,32);
- v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(35,35,32);
+ v.widgets.inactive.bg_fill=egui::Color32::from_rgb(35,37,41);
+ v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(35,37,41);
  v.widgets.hovered.bg_fill=egui::Color32::from_rgb(71,61,22);
  v.widgets.hovered.weak_bg_fill=egui::Color32::from_rgb(71,61,22);
  v.widgets.active.bg_fill=egui::Color32::from_rgb(91,74,14);

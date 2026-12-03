@@ -48,8 +48,9 @@ public final class FrameController {
   windowStutters=stutters;maxFrameMs=maxFrame/1e6;
   ready=true;
   double budget=1000.0/Math.max(10,target);
-  if(p95>budget*1.25&&fps<target*.95){bad++;good=0;}
-  else if(fps>=target*.96&&p95<=budget*1.10){good++;bad=0;}
+  boolean sustainedStutter=stutters>=3&&stutters*100>=frames*2;
+  if((p95>budget*1.25&&fps<target*.95)||sustainedStutter){bad++;good=0;}
+  else if(!sustainedStutter&&fps>=target*.96&&p95<=budget*1.10){good++;bad=0;}
   else{bad=good=0;}
   if(bad>=2){level=Math.min(2,level+1);bad=0;}
   if(good>=5){level=Math.max(0,level-1);good=0;}

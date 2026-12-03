@@ -1,13 +1,13 @@
 use std::{fs,io,path::{Path,PathBuf}};
-const ROOTS:&[&str]=&["saves","mods","config","resourcepacks","shaderpacks","screenshots","options.txt","servers.dat"];
-const MAX_BYTES:u64=16*1024*1024*1024;
-const MAX_FILES:usize=150_000;
+const ROOTS:&[&str]=&["saves","mods","config","resourcepacks","shaderpacks","screenshots","options.txt","optionsof.txt","servers.dat","optionsshaders.txt","defaultconfigs"];
+const MAX_BYTES:u64=128*1024*1024*1024;
+const MAX_FILES:usize=500_000;
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn excluded(name:&str)->bool{
  let n=name.to_ascii_lowercase();
  ["token","account","credential","session","password","secret"].iter().any(|x|n.contains(x))||
- matches!(n.as_str(),"logs"|"crash-reports"|"webcache"|".git"|".env"|"launcher_profiles.json"|"launcher_settings.json"|"usercache.json"|"session.lock")||
- [".exe",".dll",".bat",".cmd",".ps1",".lnk",".vbs",".scr",".msi"].iter().any(|x|n.ends_with(x))
+ matches!(n.as_str(),"logs"|"crash-reports"|"webcache"|".git"|".env"|"launcher_profiles.json"|"launcher_settings.json"|"usercache.json"|"session.lock"|"launcher_log.txt"|"launcher_msa_credentials.bin"|"authlib-injector"|"venbu-core-managed"|"venbu-import-report.txt")||
+ [".exe",".dll",".bat",".cmd",".ps1",".lnk",".vbs",".scr",".msi",".com",".sys",".reg",".sh",".py",".jar.sig"].iter().any(|x|n.ends_with(x))
 }
 fn safe_meta(p:&Path)->io::Result<fs::Metadata>{
  let m=fs::symlink_metadata(p)?;
@@ -22,19 +22,19 @@ fn game_root(src:&Path)->io::Result<PathBuf>{
  if !safe_meta(src)?.is_dir(){return Err(invalid("Wybierz folder gry"))}
  if src.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("mods")){if let Some(parent)=src.parent(){if looks_like_game(parent){return parent.canonicalize()}}}
  if looks_like_game(src){return src.canonicalize()}
- let candidates=[".minecraft","minecraft","legacy-profile","legacy-profile/minecraft"].into_iter().map(|n|src.join(n)).filter(|p|looks_like_game(p)).collect::<Vec<_>>();
+ let candidates=[".minecraft","minecraft","game","instance","legacy-profile","legacy-profile/minecraft"].into_iter().map(|n|src.join(n)).filter(|p|looks_like_game(p)).collect::<Vec<_>>();
  match candidates.as_slice(){[p]=>p.canonicalize(),[]=>Err(invalid("Nie znaleziono danych gry. Wybierz folder zawierający saves, mods lub options.txt.")),_=>Err(invalid("Znaleziono kilka instancji. Wybierz konkretny folder gry."))}
 }
-fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->io::Result<()>{
- if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){return Ok(())}
- if depth>40{return Err(invalid("Za głęboka struktura plików"))}
+fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64,skipped:&mut Vec<String>)->io::Result<()>{
+ if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){if skipped.len()<1000{skipped.push(src.file_name().unwrap_or_default().to_string_lossy().into_owned());}return Ok(())}
+ if depth>64{return Err(invalid("Za głęboka struktura plików"))}
  let m=safe_meta(src)?;
- if m.is_dir(){fs::create_dir(dst)?;for e in fs::read_dir(src)?{let e=e?;copy(&e.path(),&dst.join(e.file_name()),depth+1,files,bytes)?;}}
+ if m.is_dir(){fs::create_dir(dst)?;for e in fs::read_dir(src)?{let e=e?;copy(&e.path(),&dst.join(e.file_name()),depth+1,files,bytes,skipped)?;}}
  else if m.is_file(){
- if *files>=MAX_FILES||m.len()>MAX_BYTES.saturating_sub(*bytes){return Err(invalid("Przekroczono limit importu (16 GiB / 150 000 plików)"))}
+ if *files>=MAX_FILES||m.len()>MAX_BYTES.saturating_sub(*bytes){return Err(invalid("Przekroczono limit importu (128 GiB / 500 000 plików)"))}
  let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
  let limit=MAX_BYTES.saturating_sub(*bytes).min(m.len());let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
- if n!=m.len()||n>limit{return Err(invalid("Plik zmienił się podczas importu"))}
+ if n!=m.len()||n>limit||safe_meta(src)?.modified().ok()!=m.modified().ok(){return Err(invalid("Plik zmienił się podczas importu"))}
  *files+=1;*bytes+=n;
  }else{return Err(invalid("Nieobsługiwany typ pliku"))}Ok(())
 }
@@ -53,7 +53,24 @@ pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{
  let src=if let Some((game,_))=&chosen{game.clone()}else{game_root(src)?};fs::create_dir_all(root)?;safe_meta(root)?;let root=root.canonicalize()?;
  if root.starts_with(&src)||src.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{}-{stamp}",std::process::id()));let stage=root.join(format!(".import-stage-{}-{stamp}",std::process::id()));fs::create_dir(&stage)?;
- let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;for name in ROOTS{let p=if *name=="mods"{chosen.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||src.join(name))}else{src.join(name)};match fs::symlink_metadata(&p){Ok(_)=>copy(&p,&stage.join(name),0,&mut n,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}}if dst.exists(){return Err(invalid("Folder importu już istnieje"))}fs::rename(&stage,&dst)?;Ok((n,dst.clone()))})();
+ let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;let mut skipped=Vec::new();
+ for entry in fs::read_dir(&src)?{
+  let entry=entry?;let name=entry.file_name();let lower=name.to_string_lossy().to_ascii_lowercase();
+  if excluded(&lower)||matches!(lower.as_str(),"assets"|"libraries"|"natives"|"runtime"|"java"|"jre"|"cache"|"webcache2"|"launcher"|"installers"|"venbu-game.log"|"venbu-game.previous.log"){
+   skipped.push(name.to_string_lossy().into_owned());continue;
+  }
+  let p=if lower=="mods"{chosen.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||entry.path())}else{entry.path()};
+  copy(&p,&stage.join(&name),0,&mut n,&mut bytes,&mut skipped)?;
+ }
+ // Preserve original version-set tree when importing a selected nested mod folder,
+ // without making other incompatible sets active.
+ if chosen.is_some(){
+  copy(&src.join("mods"),&stage.join("venbu-imported-mod-sets"),0,&mut n,&mut bytes,&mut skipped)?;
+ }
+ // Keep the report out of the game config, and preserve the original source.
+ let report=format!("Imported files: {n}\\nBytes: {bytes}\\nExcluded entries (first 1000, filenames): {}\\nNested exclusions: credentials, executable files, logs and session locks.\\nRuntime libraries/assets are recreated by Venbu.\\n",skipped.join(", "));
+ fs::write(stage.join("venbu-import-report.txt"),report.replace("\\n","\n"))?;
+ if dst.exists(){return Err(invalid("Folder importu już istnieje"))}fs::rename(&stage,&dst)?;Ok((n,dst.clone()))})();
  if result.is_err(){let _=fs::remove_dir_all(&stage);}result
  };run().map_err(|e|e.to_string())
 }
@@ -64,3 +81,16 @@ pub fn previous_imports(root:&Path)->Vec<PathBuf>{let mut out=Vec::new();if let 
 #[cfg(test)]mod integration_tests{use super::*;#[test]fn imported_mods_visible_and_pack_merge(){use std::io::Write;let root=std::env::temp_dir().join(format!("venbu-import-mods-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));let source=root.join("other");fs::create_dir_all(source.join("mods")).unwrap();let jar=|p:&Path,id:&str|{let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();};jar(&source.join("mods/imported.jar"),"imported");let (_,dst)=import(&source.join("mods"),&root.join("imports")).unwrap();assert_eq!(crate::mod_library::scan(&dst).unwrap().len(),1);assert_eq!(previous_imports(&root.join("imports")),vec![dst.clone()]);let stage=root.join("stage");fs::create_dir(&stage).unwrap();jar(&stage.join("fps.jar"),"fps");crate::mod_library::install_new(&stage,&dst.join("mods"),&[stage.join("fps.jar")]).unwrap();let rows=crate::mod_library::scan(&dst).unwrap();assert_eq!(rows.len(),2);assert!(rows.iter().all(|r|r.enabled));fs::remove_dir_all(root).unwrap();}}
 
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn incomplete_staging_is_not_discovered(){let d=tempfile::tempdir().unwrap();let stage=d.path().join(".import-stage-test");fs::create_dir_all(stage.join("mods")).unwrap();fs::write(stage.join("mods/a.jar"),b"partial").unwrap();assert!(previous_imports(d.path()).is_empty());let complete=d.path().join("import-complete");fs::rename(stage,&complete).unwrap();assert_eq!(previous_imports(d.path()),vec![complete.canonicalize().unwrap()]);}#[test]fn deep_mod_folder_and_session_lock(){let root=std::env::temp_dir().join(format!("venbu-polish-import-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));let game=root.join("game");let chosen=game.join("mods/a/b/c/d/e/f");fs::create_dir_all(&chosen).unwrap();fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(chosen.join("a.jar"),b"mod").unwrap();fs::write(game.join("mods/other.jar"),b"other").unwrap();fs::write(game.join("saves/world/session.lock"),b"lock").unwrap();let (_,dst)=import(&chosen,&root.join("imports")).unwrap();assert!(dst.join("mods/a.jar").is_file());assert!(!dst.join("mods/other.jar").exists());assert!(!dst.join("saves/world/session.lock").exists());fs::remove_dir_all(root).unwrap();}}
+
+#[cfg(test)]mod full_import_tests{use super::*;
+ #[test]fn settings_packs_unknown_game_data_and_versions(){
+  let d=tempfile::tempdir().unwrap();let game=d.path().join("game");
+  for sub in ["mods/1.21.4/deep","resourcepacks/folder/assets","shaderpacks","config/custom","versions/1.21.4","journeymap/data","replay_recordings","libraries","saves/world"]{fs::create_dir_all(game.join(sub)).unwrap();}
+  let values=[("options.txt","fov:0.6\nkey_key.jump:key.keyboard.space\nresourcePacks:[\"file/test.zip\"]\n"),("optionsof.txt","ofFogType:1"),("optionsshaders.txt","shaderPack:test.zip"),("resourcepacks/test.zip","pack"),("resourcepacks/folder/assets/test.png","texture"),("shaderpacks/test.zip","shader"),("config/custom/value.json","{}"),("versions/1.21.4/1.21.4.json","{}"),("mods/1.21.4/deep/mod.jar","mod"),("journeymap/data/map","map"),("replay_recordings/demo.mcpr","replay"),("servers.dat","server")];
+  for (p,s) in values{fs::write(game.join(p),s).unwrap();}
+  fs::write(game.join("launcher_accounts.json"),"secret").unwrap();fs::write(game.join("libraries/cache.jar"),"cache").unwrap();fs::write(game.join("saves/world/session.lock"),"lock").unwrap();
+  let (_,dst)=import(&game,&d.path().join("imports")).unwrap();
+  for (p,s) in values{assert_eq!(fs::read(dst.join(p)).unwrap(),s.as_bytes(),"{p}");}
+  assert!(!dst.join("launcher_accounts.json").exists());assert!(!dst.join("libraries").exists());assert!(!dst.join("saves/world/session.lock").exists());assert!(dst.join("venbu-import-report.txt").exists());
+ }
+}

@@ -34,9 +34,9 @@ pub fn describe(path:&Path)->R<ModFile>{
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
 fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&ModFile>)->R<()>{
- if depth>40{return Err("Przekroczono limit 40 poziomów folderów modów".into())}
+ if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}
  if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
- for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 150 000 wpisów w folderze mods".into())}*budget-=1;
+ for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 500 000 wpisów w folderze mods".into())}*budget-=1;
   let path=e.path();let name=e.file_name().to_string_lossy().into_owned();
   let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};
   if meta.is_dir(){if recursive{walk(&path,true,depth+1,budget,rows,previous)?;}continue}
@@ -49,9 +49,16 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool,previous:&[ModFile])->R<Vec<ModFile>>{
- let root=dir.join("mods");match fs::symlink_metadata(&root){Ok(_)=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),Err(e)=>return Err(e.into())}
+ let root=dir.join("mods");
  let previous:HashMap<&Path,&ModFile>=previous.iter().map(|m|(m.path.as_path(),m)).collect();
- let mut rows=Vec::new();let mut budget=150000;walk(&root,recursive,0,&mut budget,&mut rows,&previous)?;
+ let mut rows=Vec::new();let mut budget=500000;
+ match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,0,&mut budget,&mut rows,&previous)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ if recursive&&dir.is_dir(){
+  // Retain visibility of archived version sets after activation; these are not runtime mods.
+  for e in fs::read_dir(dir)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();let p=e.path();
+   if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,0,&mut budget,&mut rows,&previous)?;}
+  }
+ }
  rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
 }
 pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false,&[])}
@@ -157,3 +164,5 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
 }
 
 #[cfg(test)] mod polish_tests{use super::*;#[test]fn missing_and_invalid_mod_directory(){let p=std::env::temp_dir().join(format!("venbu-polish-scan-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir(&p).unwrap();assert!(scan_all(&p).unwrap().is_empty());fs::write(p.join("mods"),b"not a directory").unwrap();assert!(scan_all(&p).is_err());fs::remove_dir_all(p).unwrap();}}
+
+#[cfg(test)]mod archived_library_tests{use super::*;#[test]fn archived_sets_visible_not_active(){let d=tempfile::tempdir().unwrap();let p=d.path().join("venbu-mod-sets-123/1.21.4");fs::create_dir_all(&p).unwrap();fs::write(p.join("old.jar"),"test").unwrap();assert_eq!(scan_all(d.path()).unwrap().len(),1);assert!(scan(d.path()).unwrap().is_empty());assert!(crate::mod_sets::folders_from_rows(d.path(),&scan_all(d.path()).unwrap()).is_empty());}}

@@ -350,7 +350,7 @@ pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();let stage=dir.join(format!(".venbu-mods-{stamp}"));fs::create_dir(&stage)?;
  let result=(||->R<String>{
   let mut files=Vec::new();let mut skipped=Vec::new();let mut existing=0;
-  for slug in ["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","dynamic-fps"]{
+  for slug in ["sodium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","badoptimizations","moreculling","dynamic-fps"]{
    let versions=match project_versions(&c,slug,mc,loader){Ok(v)=>v,Err(e)=>{skipped.push(format!("{slug}: {e}"));continue}};
    if let Some(old)=versions.first().and_then(|v|v["project_id"].as_str()).and_then(|p|selected.get(p)){if compatible(old,mc,loader){existing+=1;}else{skipped.push(format!("{slug}: niezgodna wersja obecnego moda"));}continue}
    let mut installed=false;let mut reason=String::from("brak zgodnego wydania");
@@ -445,7 +445,7 @@ fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-0.9.1.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-0.9.2.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let Some(parent)=exe.parent()else{return Ok(())};
  let name=format!("venbu-core-{mc}.jar");
