@@ -104,7 +104,7 @@ impl LibraryView{
   let mut seen=BTreeSet::new();let mut names=BTreeSet::new();let mut chosen=Vec::new();
   for i in candidates{let m=&rows[i];
    if m.ids.is_empty(){let name=disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase();if !names.insert(name){continue}}
-   else{if m.ids.iter().any(|id|seen.contains(&id.to_ascii_lowercase())){continue}seen.extend(m.ids.iter().map(|id|id.to_ascii_lowercase()));}
+   else{if m.ids.iter().any(|id|seen.contains(&id.to_ascii_lowercase()))&&!(is_root_mod(dir,m)&&m.enabled){continue}seen.extend(m.ids.iter().map(|id|id.to_ascii_lowercase()));}
    chosen.push(i);
   }
   chosen.sort_unstable();
@@ -379,3 +379,5 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
   assert_eq!(scan_all(p).unwrap().len(),427);
  }
 }
+
+#[cfg(test)]mod active_duplicate_tests{use super::*;#[test]fn active_duplicates_remain_visible_for_repair(){let d=tempfile::tempdir().unwrap();for name in ["a.jar","b.jar"]{let path=d.path().join("mods").join(name);fs::create_dir_all(path.parent().unwrap()).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"id":"same","depends":{"minecraft":"1.21.4"}}"#).unwrap();z.finish().unwrap();}let rows=std::sync::Arc::new(scan_live_cached(d.path(),&[]).unwrap());let view=LibraryView::current_only(rows,d.path(),"",0,"1.21.4",None);assert_eq!(view.on,2);assert_eq!(view.visible.len(),2);}}
