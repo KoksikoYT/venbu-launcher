@@ -370,3 +370,202 @@ pub fn import_ready(source:&Path,root:&Path,mc:&str)->Result<ImportOutcome,Strin
   assert_eq!(result.loader,Some("fabric"));assert!(result.path.join("mods/example.jar").is_file());assert!(result.path.join("resourcepacks/PvP/pack.mcmeta").is_file());assert!(result.path.join("saves/world/level.dat").is_file());assert!(original.is_file());assert!(result.notes.iter().any(|n|n.contains("Aktywowano")));
  }
 }
+
+// Merge a user-confirmed list into one new owned instance. All work happens in
+// temporary directories beside the final destination; the source games are read only.
+pub fn merge_ready(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str)->Result<ImportOutcome,String>{
+ use std::collections::{BTreeMap,BTreeSet};
+ use crate::mod_library as lib;
+ let run=||->io::Result<ImportOutcome>{
+  if sources.len()<2||sources.len()>64{return Err(invalid("Wybierz od 2 do 64 instancji."))}
+  if !plain_component(mc){return Err(invalid("Nieprawidłowa wersja Minecraft"))}
+  fs::create_dir_all(root)?;if !safe_meta(root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog importów"))}
+  let root=root.canonicalize()?;
+  let mut unique=Vec::new();
+  for src in sources{
+   let src=game_root(src,mc)?;
+   if root.starts_with(&src)||src.starts_with(&root){return Err(invalid("Folder źródłowy i importów nie mogą się zawierać"))}
+   if !unique.contains(&src){unique.push(src);}
+  }
+  if unique.len()<2{return Err(invalid("Wykryto tylko jedną unikalną instancję."))}
+  let work=tempfile::Builder::new().prefix(".merge-work-").tempdir_in(&root)?;
+  let stage=work.path().join("merged");fs::create_dir(&stage)?;
+  let normalized=work.path().join("sources");fs::create_dir(&normalized)?;
+  let mut files=0usize;let mut bytes=0u64;let mut skipped=Vec::new();let mut report=Vec::new();
+  let mut ids=BTreeSet::<String>::new();let mut names=BTreeSet::<String>::new();
+  let mut active=0usize;let mut archived=0usize;let mut packs=0usize;let mut worlds=0usize;
+  let mut loader:Option<&'static str>=None;let mut all_packs=Vec::<String>::new();let mut incompatible=Vec::<String>::new();
+  let mut options=BTreeMap::<String,String>::new();let mut order=Vec::<String>::new();let mut option_extras=Vec::<String>::new();
+  for (index,source) in unique.iter().enumerate(){
+   let number=index+1;
+   let imported=import_ready(source,&normalized,mc).map_err(|e|invalid(&format!("Instancja {number}: {e}")))?;
+   let game=imported.path;
+   report.push(format!("Źródło {number}: {}",source.display()));
+   report.extend(imported.notes);
+   let archive=stage.join("venbu-merge-conflicts").join(format!("source-{number:02}"));
+   let rows=lib::scan_all(&game).map_err(|e|invalid(&format!("Odczyt modów: {e}")))?;
+   // Prefer primary instance's detected loader; otherwise adopt the first
+   // unambiguous source with active mods. Mixed loaders use the chosen target.
+   if loader.is_none(){
+    loader=imported.loader.or_else(||{
+     let candidates=rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!lib::foreign_launcher(m)&&lib::version_compatibility(m,mc)!=Some(false));
+     ["fabric","quilt","forge","neoforge"].into_iter().find(|l|*l==preferred_loader&&candidates.clone().any(|m|lib::supports(m,l)))
+      .or_else(||["fabric","quilt","forge","neoforge"].into_iter().find(|l|candidates.clone().any(|m|lib::supports(m,l))))
+    });
+   }
+   fs::create_dir_all(stage.join("mods"))?;
+   // Root mods win over nested candidates. Retain every rejected file outside
+   // the runtime mods directory rather than replacing an existing working JAR.
+   let mut rows=rows;rows.sort_by_key(|m|(!lib::is_root_mod(&game,m),!m.enabled,m.path.clone()));
+   for m in rows{
+    let key=lib::disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase();
+    let root_mod=lib::is_root_mod(&game,&m);
+    let version_ok=if root_mod{lib::version_compatibility(&m,mc)!=Some(false)}else{lib::version_matches(&game,&m,mc)};
+    let compatible=m.error.is_none()&&!lib::foreign_launcher(&m)&&!m.ids.contains("venbu_core")&&version_ok&&loader.is_some_and(|l|lib::supports(&m,l));
+    let conflict=names.contains(&key)||!m.ids.is_disjoint(&ids);
+    if m.enabled&&compatible&&!conflict{
+     let target=stage.join("mods").join(&m.name);
+     copy(&m.path,&target,0,&mut files,&mut bytes,&mut skipped)?;
+     names.insert(key);ids.extend(m.ids.iter().cloned());active+=1;
+    }else if !m.enabled&&compatible&&!conflict{
+     // Disabled source mods remain disabled. They do not occupy active IDs.
+     let target=stage.join("mods").join(&m.name);
+     if !target.exists(){copy(&m.path,&target,0,&mut files,&mut bytes,&mut skipped)?;}
+     else{merge_archive_file(&m.path,&archive,&game,&mut files,&mut bytes,&mut skipped)?;archived+=1;}
+    }else{
+     merge_archive_file(&m.path,&archive,&game,&mut files,&mut bytes,&mut skipped)?;archived+=1;
+     report.push(format!("Mod poza aktywnym zestawem: {} ({})",m.name,if conflict{"duplikat nazwy/ID"}else{"wersja, modloader, metadane lub komponent launchera"}));
+    }
+   }
+   // Treat packs/worlds as indivisible items: never merge two worlds' region
+   // files or overwrite a different pack sharing a filename.
+   let mut pack_map=BTreeMap::<String,String>::new();
+   for category in ["resourcepacks","shaderpacks","saves"]{
+    let src=game.join(category);if !safe_meta(&src).is_ok_and(|m|m.is_dir()){continue}
+    let dst=stage.join(category);fs::create_dir_all(&dst)?;
+    let mut entries=fs::read_dir(&src)?.collect::<Result<Vec<_>,_>>()?;entries.sort_by_key(|e|e.file_name());
+    for entry in entries{
+     let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();
+     if excluded(&name)||!plain_component(&name){continue}
+     let Ok(meta)=safe_meta(&path)else{continue};
+     if category=="resourcepacks"&&!pack_entry(&path){merge_archive_file(&path,&archive,&game,&mut files,&mut bytes,&mut skipped)?;continue}
+     if category=="saves"&&!meta.is_dir(){merge_archive_file(&path,&archive,&game,&mut files,&mut bytes,&mut skipped)?;continue}
+     let mut target=dst.join(&name);
+     if target.exists(){
+      if meta.is_file()&&same_file(&path,&target)?{
+       if category=="resourcepacks"{pack_map.insert(name.clone(),name.clone());}continue
+      }
+      target=merge_unique(&dst,&name,number)?;
+      report.push(format!("Zachowano osobno {} / {} jako {}",category,name,target.file_name().unwrap_or_default().to_string_lossy()));
+     }
+     copy(&path,&target,0,&mut files,&mut bytes,&mut skipped)?;
+     if category=="resourcepacks"&&pack_entry(&target){pack_map.insert(name,target.file_name().unwrap_or_default().to_string_lossy().into_owned());packs+=1;}
+     if category=="saves"{worlds+=1;}
+    }
+   }
+   // Union active pack references, remapping renamed conflicting packs.
+   if let Some(text)=read_options(&game.join("options.txt"))?{
+    for (key,output) in [("resourcePacks",&mut all_packs),("incompatibleResourcePacks",&mut incompatible)]{
+     if let Some(value)=option_value(&text,key){
+      if let Ok(list)=serde_json::from_str::<Vec<String>>(value){
+       for name in list{
+        let name=if let Some(relative)=name.strip_prefix("file/"){
+         let base=relative.rsplit(['/', '\\']).next().unwrap_or("");
+         match pack_map.get(base){Some(mapped)=>format!("file/{mapped}"),None=>continue}
+        }else{name};
+        if !output.contains(&name){output.push(name);}
+       }
+      }
+     }
+    }
+    for line in text.lines(){
+     if let Some((k,v))=line.split_once(':'){
+      if k=="resourcePacks"||k=="incompatibleResourcePacks"{continue}
+      if !options.contains_key(k){order.push(k.to_owned());options.insert(k.to_owned(),v.to_owned());}
+     }else if index==0{option_extras.push(line.to_owned());}
+    }
+    // Preserve each original options file separately for recovery.
+    merge_archive_file(&game.join("options.txt"),&archive,&game,&mut files,&mut bytes,&mut skipped)?;
+   }
+   // Configs and other allowlisted data: primary wins per conflicting path;
+   // unique files from every instance are included, alternatives kept for review.
+   for category in ROOTS.iter().copied().filter(|n|!matches!(*n,"mods"|"resourcepacks"|"shaderpacks"|"saves"|"options.txt")){
+    let src=game.join(category);
+    if safe_meta(&src).is_ok(){merge_tree(&src,&stage.join(category),&archive,&game,0,&mut files,&mut bytes,&mut skipped,&mut report)?;}
+   }
+   // Preserve original import report when available without treating it as game data.
+   if let Ok(text)=fs::read_to_string(game.join("venbu-import-report.txt")){report.push(text);}
+   fs::remove_dir_all(&game)?;
+  }
+  if !options.is_empty()||!all_packs.is_empty()||!incompatible.is_empty()||!option_extras.is_empty(){
+   let mut lines=option_extras;for key in order{lines.push(format!("{key}:{}",options[&key]));}
+   lines.push(format!("resourcePacks:{}",serde_json::to_string(&all_packs).map_err(io::Error::other)?));
+   lines.push(format!("incompatibleResourcePacks:{}",serde_json::to_string(&incompatible).map_err(io::Error::other)?));
+   fs::write(stage.join("options.txt"),lines.join("\n")+"\n")?;
+  }
+  if files==0{return Err(invalid("Nie znaleziono plików do scalenia"))}
+  let notes=vec![format!("Połączono {} instancji. Aktywne mody: {active}, paczki zasobów: {packs}, światy: {worlds}.",unique.len()),format!("Mody wyłączone z powodu konfliktów lub zgodności: {archived}. Priorytet ustawień: pierwsza wybrana instancja. Alternatywy: venbu-merge-conflicts."),"Sprawdź zależności i zgodność modów przed uruchomieniem. Oryginały nie zostały zmienione.".to_owned()];
+  report.splice(0..0,notes.iter().cloned());
+  report.push(format!("Pominięte wpisy: {}",skipped.join(", ")));
+  fs::write(stage.join("venbu-import-report.txt"),report.join("\n"))?;
+  let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+  let final_path=root.join(format!("import-{}-{stamp}",std::process::id()));
+  if final_path.exists(){return Err(invalid("Folder docelowy już istnieje"))}
+  fs::rename(&stage,&final_path)?;
+  Ok(ImportOutcome{files,path:final_path,loader,notes})
+ };run().map_err(|e|e.to_string())
+}
+fn same_file(a:&Path,b:&Path)->io::Result<bool>{
+ let ma=safe_meta(a)?;let mb=safe_meta(b)?;if !ma.is_file()||!mb.is_file()||ma.len()!=mb.len(){return Ok(false)}
+ use std::io::Read;let mut a=fs::File::open(a)?;let mut b=fs::File::open(b)?;let mut x=[0u8;65536];let mut y=[0u8;65536];let mut left=ma.len();
+ while left>0{let n=left.min(x.len() as u64)as usize;a.read_exact(&mut x[..n])?;b.read_exact(&mut y[..n])?;if x[..n]!=y[..n]{return Ok(false)}left-=n as u64;}
+ Ok(true)
+}
+fn merge_unique(dst:&Path,name:&str,index:usize)->io::Result<PathBuf>{
+ let p=Path::new(name);let stem=p.file_stem().unwrap_or_default().to_string_lossy();let ext=p.extension().map(|e|format!(".{}",e.to_string_lossy())).unwrap_or_default();
+ for n in 1..=1000{let candidate=dst.join(format!("{stem}-import-{index}-{n}{ext}"));if !candidate.exists(){return Ok(candidate)}}
+ Err(invalid("Za dużo konfliktów nazw"))
+}
+fn merge_archive_file(src:&Path,archive:&Path,game:&Path,files:&mut usize,bytes:&mut u64,skipped:&mut Vec<String>)->io::Result<()>{
+ let relative=src.strip_prefix(game).map_err(|_|invalid("Nieprawidłowa ścieżka archiwum"))?;
+ let mut target=archive.join(relative);
+ if target.exists(){target=merge_unique(target.parent().ok_or_else(||invalid("Nieprawidłowy folder"))?,target.file_name().unwrap_or_default().to_string_lossy().as_ref(),1)?;}
+ if let Some(parent)=target.parent(){fs::create_dir_all(parent)?;}
+ copy(src,&target,0,files,bytes,skipped)
+}
+fn merge_tree(src:&Path,dst:&Path,archive:&Path,game:&Path,depth:u8,files:&mut usize,bytes:&mut u64,skipped:&mut Vec<String>,report:&mut Vec<String>)->io::Result<()>{
+ if depth>64{return Err(invalid("Za głęboka struktura plików"))}
+ if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){return Ok(())}
+ let meta=match safe_meta(src){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::InvalidInput=>return Ok(()),Err(e)=>return Err(e)};
+ match fs::symlink_metadata(dst){
+  Err(e) if e.kind()==io::ErrorKind::NotFound=>{if let Some(parent)=dst.parent(){fs::create_dir_all(parent)?;}copy(src,dst,depth,files,bytes,skipped)},
+  Err(e)=>Err(e),
+  Ok(old) if meta.is_dir()&&old.is_dir()=>{for entry in fs::read_dir(src)?{let entry=entry?;merge_tree(&entry.path(),&dst.join(entry.file_name()),archive,game,depth+1,files,bytes,skipped,report)?;}Ok(())},
+  Ok(old) if meta.is_file()&&old.is_file()&&same_file(src,dst)?=>Ok(()),
+  Ok(_)=>{report.push(format!("Konflikt ustawień: {} — zachowano priorytet pierwszego źródła",src.strip_prefix(game).unwrap_or(src).display()));merge_archive_file(src,archive,game,files,bytes,skipped)}
+ }
+}
+#[cfg(test)]mod merge_tests{
+ use super::*;use std::io::Write;
+ fn jar(p:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1","depends":{"minecraft":"1.21.4"}})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn combines_packs_mods_worlds_and_settings_without_overwriting_sources(){
+  let d=tempfile::tempdir().unwrap();let a=d.path().join("a");let b=d.path().join("b");
+  for src in [&a,&b]{fs::create_dir_all(src.join("mods")).unwrap();fs::create_dir_all(src.join("resourcepacks/PvP")).unwrap();fs::create_dir_all(src.join("saves/world")).unwrap();fs::create_dir_all(src.join("config")).unwrap();fs::write(src.join("resourcepacks/PvP/pack.mcmeta"),b"{}").unwrap();}
+  fs::write(a.join("saves/world/level.dat"),b"first").unwrap();fs::write(b.join("saves/world/level.dat"),b"second").unwrap();
+  fs::write(a.join("config/shared.json"),b"first").unwrap();fs::write(b.join("config/shared.json"),b"second").unwrap();fs::write(b.join("config/extra.json"),b"extra").unwrap();
+  fs::write(a.join("options.txt"),b"resourcePacks:[\"file/PvP\"]\nfov:70\n").unwrap();fs::write(b.join("options.txt"),b"resourcePacks:[\"file/PvP\"]\nfov:90\nkey_key.jump:key.keyboard.space\n").unwrap();
+  jar(&a.join("mods/one.jar"),"one");jar(&b.join("mods/two.jar"),"two");jar(&b.join("mods/duplicate.jar"),"one");
+  let o=merge_ready(&[a.clone(),b.clone()],&d.path().join("imports"),"1.21.4","fabric").unwrap();
+  assert_eq!(o.loader,Some("fabric"));assert!(o.path.join("mods/one.jar").is_file());assert!(o.path.join("mods/two.jar").is_file());assert!(!o.path.join("mods/duplicate.jar").exists());
+  assert!(o.path.join("venbu-merge-conflicts/source-02/mods/duplicate.jar").is_file());
+  assert_eq!(fs::read(o.path.join("config/shared.json")).unwrap(),b"first");assert_eq!(fs::read(o.path.join("config/extra.json")).unwrap(),b"extra");
+  assert!(o.path.join("saves/world-import-2-1/level.dat").is_file());
+  let text=fs::read_to_string(o.path.join("options.txt")).unwrap();assert!(text.contains("fov:70"));assert!(text.contains("key_key.jump"));assert!(text.contains("file/PvP-import-2-1"));
+  assert!(a.join("mods/one.jar").is_file()&&b.join("mods/duplicate.jar").is_file());
+  assert_eq!(fs::read_dir(d.path().join("imports")).unwrap().count(),1);
+ }
+ #[test]fn duplicate_sources_and_failed_source_do_not_publish_partial_merge(){
+  let d=tempfile::tempdir().unwrap();let a=d.path().join("a");fs::create_dir_all(a.join("mods")).unwrap();jar(&a.join("mods/a.jar"),"a");
+  let root=d.path().join("imports");assert!(merge_ready(&[a.clone(),a.clone()],&root,"1.21.4","fabric").is_err());assert!(merge_ready(&[a,d.path().join("missing")],&root,"1.21.4","fabric").is_err());assert_eq!(fs::read_dir(root).unwrap().count(),0);
+ }
+}
