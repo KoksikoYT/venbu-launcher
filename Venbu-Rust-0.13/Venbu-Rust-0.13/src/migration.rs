@@ -18,23 +18,47 @@ fn safe_meta(p:&Path)->io::Result<fs::Metadata>{
 fn looks_like_game(p:&Path)->bool{
  safe_meta(p).is_ok_and(|m|m.is_dir())&&ROOTS.iter().any(|n|safe_meta(&p.join(n)).is_ok())
 }
-fn game_root(src:&Path)->io::Result<PathBuf>{
+fn context(error:io::Error,operation:&str,path:&Path)->io::Error{
+ io::Error::new(error.kind(),format!("{operation}: {}: {error}",path.display()))
+}
+fn discover_game_roots(src:&Path,mc:&str)->io::Result<Vec<PathBuf>>{
+ let mut found=Vec::new();let mut queue=vec![(src.to_owned(),0usize)];let mut visited=0;
+ while let Some((p,depth))=queue.pop(){
+  if depth>4||!safe_meta(&p).is_ok_and(|m|m.is_dir()){continue}
+  if looks_like_game(&p){found.push(p);continue}
+  for entry in fs::read_dir(&p).map_err(|e|context(e,"Odczyt folderu launchera",&p))?{
+   let e=entry?;visited+=1;if visited>4096{return Err(invalid("Za dużo katalogów; wybierz konkretny folder gry"))}
+   let name=e.file_name();let n=name.to_string_lossy().to_ascii_lowercase();
+   if excluded(&n)||matches!(n.as_str(),"assets"|"libraries"|"natives"|"runtime"|"java"|"jre"|"cache"|"logs"|"saves"|"mods"|"config"|"resourcepacks"|"shaderpacks"|"screenshots"){continue}
+   if version_folder(&n).is_some_and(|v|v!=mc){continue}
+   if safe_meta(&e.path()).is_ok_and(|m|m.is_dir()){queue.push((e.path(),depth+1));}
+  }
+ }
+ found.sort();found.dedup();Ok(found)
+}
+fn game_root(src:&Path,mc:&str)->io::Result<PathBuf>{
  if !safe_meta(src)?.is_dir(){return Err(invalid("Wybierz folder gry"))}
  if src.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("mods")){if let Some(parent)=src.parent(){if looks_like_game(parent){return parent.canonicalize()}}}
  if looks_like_game(src){return src.canonicalize()}
  let candidates=[".minecraft","minecraft","game","instance","legacy-profile","legacy-profile/minecraft"].into_iter().map(|n|src.join(n)).filter(|p|looks_like_game(p)).collect::<Vec<_>>();
- match candidates.as_slice(){[p]=>p.canonicalize(),[]=>Err(invalid("Nie znaleziono danych gry. Wybierz folder zawierający saves, mods lub options.txt.")),_=>Err(invalid("Znaleziono kilka instancji. Wybierz konkretny folder gry."))}
+ let mut candidates=candidates;
+ if candidates.is_empty(){candidates=discover_game_roots(src,mc)?;}
+ if candidates.len()>1{
+  let matching=candidates.iter().filter(|p|p.strip_prefix(src).ok().is_some_and(|r|r.components().any(|c|c.as_os_str().to_str().and_then(version_folder)==Some(mc)))).cloned().collect::<Vec<_>>();
+  if matching.len()==1{candidates=matching;}
+ }
+ match candidates.as_slice(){[p]=>p.canonicalize(),[]=>Err(invalid("Nie znaleziono danych gry. Wybierz folder otwierany przez Minecraft w Opcje > Paczki zasobów, następnie cofnij się o jeden poziom.")),_=>Err(invalid(&format!("Znaleziono kilka instancji; wybierz konkretny folder gry: {}",candidates.iter().take(6).map(|p|p.display().to_string()).collect::<Vec<_>>().join("; "))))}
 }
 fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64,skipped:&mut Vec<String>)->io::Result<()>{
  if excluded(&src.file_name().unwrap_or_default().to_string_lossy()){if skipped.len()<1000{skipped.push(src.file_name().unwrap_or_default().to_string_lossy().into_owned());}return Ok(())}
  if depth>64{return Err(invalid("Za głęboka struktura plików"))}
- let m=safe_meta(src)?;
- if m.is_dir(){fs::create_dir(dst)?;for e in fs::read_dir(src)?{let e=e?;copy(&e.path(),&dst.join(e.file_name()),depth+1,files,bytes,skipped)?;}}
+ let m=match safe_meta(src){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::InvalidInput=>{if skipped.len()<1000{skipped.push(format!("Pominięto dowiązanie: {}",src.file_name().unwrap_or_default().to_string_lossy()));}return Ok(())},Err(e)=>return Err(context(e,"Odczyt metadanych",src))};
+ if m.is_dir(){fs::create_dir(dst).map_err(|e|context(e,"Tworzenie folderu",dst))?;for e in fs::read_dir(src).map_err(|e|context(e,"Odczyt folderu",src))?{let e=e?;copy(&e.path(),&dst.join(e.file_name()),depth+1,files,bytes,skipped)?;}}
  else if m.is_file(){
  if *files>=MAX_FILES||m.len()>MAX_BYTES.saturating_sub(*bytes){return Err(invalid("Przekroczono limit importu (128 GiB / 500 000 plików)"))}
- let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
- let limit=MAX_BYTES.saturating_sub(*bytes).min(m.len());let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
- if n!=m.len()||n>limit||safe_meta(src)?.modified().ok()!=m.modified().ok(){return Err(invalid("Plik zmienił się podczas importu"))}
+ let mut input=fs::File::open(src).map_err(|e|context(e,"Otwieranie pliku źródłowego",src))?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst).map_err(|e|context(e,"Tworzenie pliku docelowego",dst))?;
+ let limit=MAX_BYTES.saturating_sub(*bytes).min(m.len());let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output).map_err(|e|context(e,"Kopiowanie pliku",src))?;
+ if n!=m.len()||n>limit||safe_meta(src)?.modified().ok()!=m.modified().ok(){return Err(invalid(&format!("Plik zmienił się podczas importu: {}. Zamknij poprzedni launcher i Minecraft.",src.display())))}
  *files+=1;*bytes+=n;
  }else{return Err(invalid("Nieobsługiwany typ pliku"))}Ok(())
 }
@@ -170,19 +194,21 @@ pub fn repair_packs(source:&Path,game:&Path,mc:&str)->Result<String,String>{
 #[cfg(test)]pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{import_version(src,root,"1.21.4")}
 pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),String>{
  let run=||->io::Result<(usize,PathBuf)>{
+ fs::create_dir_all(root).map_err(|e|context(e,"Tworzenie katalogu importów Venbu",root))?;
+ if !safe_meta(root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog importów Venbu"))}
  // A selected version-specific subfolder under mods is also a valid import source.
  let chosen=if safe_meta(src).is_ok_and(|m|m.is_dir()){
   let mut selected=None;
   for ancestor in src.ancestors().skip(1).take(40){
-   if !safe_meta(ancestor).is_ok_and(|m|m.is_dir()){return Err(invalid("Nieprawidłowy folder nadrzędny importu"))}
+   if !safe_meta(ancestor).is_ok_and(|m|m.is_dir()){break}
    if ancestor.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("mods")){
     if let Some(parent)=ancestor.parent(){if looks_like_game(parent){selected=Some((parent.canonicalize()?,src.canonicalize()?));}}break;
    }
   }selected
  }else{None};
- let src=if let Some((game,_))=&chosen{game.clone()}else{game_root(src)?};fs::create_dir_all(root)?;safe_meta(root)?;let root=root.canonicalize()?;
+ let src=if let Some((game,_))=&chosen{game.clone()}else{game_root(src,mc).map_err(|e|context(e,"Wybór instancji źródłowej",src))?};safe_meta(root)?;let root=root.canonicalize()?;
  if root.starts_with(&src)||src.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
- let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{}-{stamp}",std::process::id()));let stage=root.join(format!(".import-stage-{}-{stamp}",std::process::id()));fs::create_dir(&stage)?;
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();let dst=root.join(format!("import-{}-{stamp}",std::process::id()));let stage=root.join(format!(".import-stage-{}-{stamp}",std::process::id()));fs::create_dir(&stage).map_err(|e|context(e,"Tworzenie tymczasowej instancji",&stage))?;
  let result=(||->io::Result<(usize,PathBuf)>{let mut n=0;let mut bytes=0;let mut skipped=Vec::new();
  for entry in fs::read_dir(&src)?{
   let entry=entry?;let name=entry.file_name();let lower=name.to_string_lossy().to_ascii_lowercase();
@@ -203,7 +229,8 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
  for source in pack_sources(&src,selected,&version){extra_packs+=merge_pack_tree(&source,&stage.join("resourcepacks"),&version,&mut n,&mut bytes,&mut skipped)?;}
  // Only normalize options when a valid pack was recovered or the source uses
  // a version-specific options file. Root-level ordinary imports stay byte exact.
- if extra_packs>0||selected.is_some(){if let Some(options)=version_options(&src,selected,&version)?{write_pack_options(&stage,&options,false)?;}}
+ if extra_packs>0||selected.is_some(){match version_options(&src,selected,&version).and_then(|options|match options{Some(text)=>write_pack_options(&stage,&text,false),None=>Ok(false)}){Ok(_)=>{},Err(e)=>skipped.push(format!("Nie udało się odtworzyć aktywacji paczek: {e}"))}}
+ if n==0{return Err(invalid("Nie znaleziono plików gry do skopiowania."))}
  let disabled=crate::mod_library::disable_foreign_launcher(&stage).map_err(|e|invalid(&format!("Nie udało się odłączyć moda poprzedniego launchera: {e}")))?;
  for name in disabled{skipped.push(format!("Wyłączono (zachowano plik): {name}"));}
  // Keep the report out of the game config, and preserve the original source.
@@ -278,5 +305,15 @@ pub fn previous_imports(root:&Path)->Vec<PathBuf>{let mut out=Vec::new();if let 
   assert!(pack_entry(&dst.join("resourcepacks/PvP")));
   assert!(fs::read_to_string(dst.join("options.txt")).unwrap().contains("fov:0.9\nresourcePacks:[\"file/PvP\"]"));
   assert!(fs::read_dir(&dst).unwrap().filter_map(Result::ok).any(|e|e.file_name().to_string_lossy().starts_with("venbu-options-before-packs-")&&fs::read_to_string(e.path()).unwrap()==before));
+ }
+}
+
+#[cfg(test)]mod fresh_import_tests{use super::*;
+ #[test]fn locate_versioned_game_under_launcher_on_fresh_install(){
+  let d=tempfile::tempdir().unwrap();let src=d.path().join(".ogulniega");let game=src.join("profiles/1.21.4/client");fs::create_dir_all(game.join("mods")).unwrap();fs::write(game.join("options.txt"),b"fov:0.6").unwrap();let other=src.join("profiles/1.21.3/client");fs::create_dir_all(other.join("mods")).unwrap();fs::write(other.join("options.txt"),b"other").unwrap();
+  let root=d.path().join("fresh/Venbu/imports");let(n,instance)=import_version(&src,&root,"1.21.4").unwrap();assert_eq!(n,1);assert_eq!(fs::read(instance.join("options.txt")).unwrap(),b"fov:0.6");assert!(instance.join("mods").is_dir());
+ }
+ #[test]fn invalid_source_creates_import_root_and_reports_reason(){
+  let d=tempfile::tempdir().unwrap();let src=d.path().join("empty");fs::create_dir(&src).unwrap();let root=d.path().join("fresh/imports");let err=import_version(&src,&root,"1.21.4").unwrap_err();assert!(err.contains("Nie znaleziono danych gry"));assert!(root.is_dir());assert_eq!(fs::read_dir(root).unwrap().count(),0);
  }
 }
