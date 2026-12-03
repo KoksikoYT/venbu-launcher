@@ -19,8 +19,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: '47207865153'
-      EXPECTED_SHA: '7d4969adbd64beb08f667268108854c6bd8b41cd'
+      RUN_ID: '47215933402'
+      EXPECTED_SHA: '0a05bf3e9a26d59b463fa5502c92404d11811843'
       TAG: v2.7.9
     steps:
       - name: Gate publication on the exact CI run and all eight successful jobs
@@ -40,13 +40,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47207865153
+          run-id: 47215933402
           name: venbu-release-ready
           path: release-ready
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47207865153
+          run-id: 47215933402
           name: venbu-windows-installer
           path: installer
       - name: Validate release assets and publish matching draft
