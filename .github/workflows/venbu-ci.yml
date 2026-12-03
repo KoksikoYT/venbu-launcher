@@ -248,6 +248,10 @@ jobs:
           name: venbu-multi-version-windows-x64
           path: package/
           if-no-files-found: error
+      - name: Smoke test durable update and two restarts at original EXE path
+        run: |
+          $p=Start-Process -FilePath (Resolve-Path package/venbu-launcher.exe) -ArgumentList '--update-persistence-self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) {throw 'Persistent update smoke test failed'}
       - name: Create release-ready ZIP and checksum
         run: |
           New-Item -ItemType Directory -Force release-ready | Out-Null
