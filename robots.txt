@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://mrvengance.github.io/venbu-launcher/sitemap.xml
