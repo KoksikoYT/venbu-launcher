@@ -57,7 +57,7 @@ jobs:
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.5.1.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.2.jar)) { throw 'Required Core JAR missing' }
           if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
       - name: Smoke test universal JVM diagnostics
         run: |
@@ -132,7 +132,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.1.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.2.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -191,7 +191,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.1.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.2.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -200,7 +200,7 @@ jobs:
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','SpriteLookupMixin','ParticleSpriteMixin','OcclusionManager')) {
+            foreach ($class in @('CrashReportMixin','RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','SpriteLookupMixin','ParticleSpriteMixin','OcclusionManager')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }
@@ -311,43 +311,3 @@ jobs:
           path: candidate-evidence/
           if-no-files-found: error
 
-  publish-272-update:
-    # Explicit, one-version authorization. Never publish from PRs or other branches.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop/2.7.2' && github.repository == 'MrVengance/venbu-launcher'
-    needs: [build, core-matrix, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    defaults:
-      run:
-        shell: bash
-        working-directory: .
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: venbu-release-ready
-          path: release-ready
-      - name: Validate exact release candidate
-        run: |
-          set -euo pipefail
-          grep -qx 'version = "2.7.2"' Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.toml
-          cd release-ready
-          sha256sum --check venbu-windows-x64.zip.sha256
-          unzip -t venbu-windows-x64.zip
-      - name: Publish explicitly authorized update after successful CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag=v2.7.2
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite it."
-            exit 1
-          fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Venbu 2.7.2" --notes "User-authorized update candidate. Windows CI passed; Minecraft runtime, account approval and publisher signing remain unverified. Includes current-version-only mods, removal of Discord integration, and improved game-window startup checks." release-ready/venbu-windows-x64.zip release-ready/venbu-windows-x64.zip.sha256
-          expected="sha256:$(sha256sum release-ready/venbu-windows-x64.zip | cut -d' ' -f1)"
-          actual="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.name == "venbu-windows-x64.zip" and .state == "uploaded") | .digest')"
-          test "$actual" = "$expected"
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' | grep -qx "$tag"
