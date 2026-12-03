@@ -212,3 +212,8 @@ Project owner reports successful hands-on tests of GPU timing, debug HUD caching
 - Smart Background: fivefold longer work polling interval while window unfocused, suspend periodic mod-folder scans while unfocused (initial/missing views still load); RPC already sleeps when disabled. No OS priority or process changes.
 - UI 2.0: home header shows game version, loader and actual capability tier, status bar includes all active operations, adjusted animation time. No wholesale replacement of existing layout. Rendering and game runtime still require manual testing.
 - All roadmap items have an initial implementation; public release remains on hold. No measured FPS gains claimed.
+
+## 2.7.2 — user testing fixes
+- Removed the all-version folder picker and back navigation in MODY. Current-only scope is always derived from selected Minecraft version; other files remain untouched. Regression tests cover shared imported directories, version switching, broad metadata, disabled mods, conflicting folder metadata and cached group invalidation.
+- Added right-hand Discord Rich Presence instructions and official Developer Portal link for obtaining Application ID (not personal user ID or secret).
+- Added stable updater regression case for 2.7.1 to 2.7.2; production endpoint still requires a public stable release with the verified Windows ZIP asset. No public release authorized or published in this change. Live upgrade and Windows UI remain to be tested.
