@@ -141,3 +141,9 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 ## 2.0.1 candidate
 - Device authorization opens a validated Microsoft HTTPS address in the system browser; separate sign-in panel, code copy, reopen and cancel. No credential persistence, no entitlement bypass. Device-code entry remains necessary; PKCE/loopback not enabled without a registered redirect.
 - Eight persistent UI languages, English default. Main labels translated; technical diagnostics and some dynamic status strings remain original. Improved type scale, spacing and contrast. Native GUI and live OAuth verification remain release gates.
+
+## 2.1.0 candidate
+- Modrinth search, staged install and required dependency resolution; individual compatible updates retain the previous JAR. Local audit warns about possibly missing top-level dependencies. Unknown or embedded dependencies can produce advisory findings.
+- Optional Windows-user DPAPI session storage; up to eight accounts, expiry and online profile verification, no refresh tokens. Instance isolation is optional. First-run guide, known-launcher discovery, zoom, animated navigation, asset-count progress and eight-language main controls.
+- Crash classification, portable game settings export to user-selected folder, verified updater self-test before switching, existing official-file repair. CPU thread-time telemetry and settings-aware learning context. This is not a GPU utilization measurement.
+- Real cloud service integration, Discord application registration/RPC, downloaded project icons, GPU timers, new rendering/task scheduler, and adaptive GC switching are not implemented. Existing Smart Chunks remains opt-in; actual gameplay, DPAPI, updater handover and GUI require native tests. No public release authorized by CI.

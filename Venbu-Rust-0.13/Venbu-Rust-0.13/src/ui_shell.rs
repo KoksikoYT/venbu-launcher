@@ -17,7 +17,9 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
    ui.add_space(20.);
    for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
     let active=app.tab==i;
-    let button=egui::Button::new(egui::RichText::new(*name).size(14.).strong().color(if active{egui::Color32::from_rgb(14,14,12)}else{egui::Color32::from_rgb(230,232,236)})).fill(if active{GOLD}else{SURFACE});
+    let amount=ctx.animate_bool(egui::Id::new(("nav-highlight",i)),active);
+    let fill=egui::Color32::from_rgb((25.+230.*amount) as u8,(28.+176.*amount) as u8,(34.*(1.-amount)) as u8);
+    let button=egui::Button::new(egui::RichText::new(*name).size(14.).strong().color(if active{egui::Color32::from_rgb(14,14,12)}else{egui::Color32::from_rgb(230,232,236)})).fill(fill);
     if ui.add_sized([108.,40.],button).clicked(){app.tab=i;}
    }
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
@@ -30,9 +32,11 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(SURFACE).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
  let busy=app.work.is_some()||app.rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
+ if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{} / {} assets",done,total));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(100).collect()};
  ui.label(&summary).on_hover_text(tr(&app.status));
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
+ }
  });
  if let Some(error) = &app.settings_error {
      ui.colored_label(GOLD,tr(error));

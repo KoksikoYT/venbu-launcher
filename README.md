@@ -55,3 +55,6 @@ Frame timing quantile selection avoids sorting the slow tail; chunk upload admis
 
 ### 2.0.1
 English by default; change language in Settings. Microsoft sign-in automatically opens the browser and displays the device code, copy/reopen/cancel controls. Microsoft still requires entering the device code. Technical diagnostics may not be localized.
+
+### 2.1.0 candidate
+Browse Modrinth from the active mod version, install dependencies and update identified projects with backups. Settings offers per-version instances, optional DPAPI account storage and interface scale. Tools include dependency diagnostics and portable settings export. Core 1.1.0 measures client-thread CPU time where supported; it does not measure GPU load. Asset validation displays completed counts. Public release remains gated on runtime tests and official authentication approval.

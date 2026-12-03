@@ -21,3 +21,6 @@ For a launch blocked by a known duplicate or exact version mismatch, disable the
 
 ## Interface language and browser sign-in
 Select English, Polish, German, French, Spanish, Italian, Portuguese or Turkish in Settings. Language is saved immediately. Sign in opens the official Microsoft verification page; copy the displayed code into that page and complete sign-in. The launcher waits asynchronously, verifies the Minecraft profile and supports cancellation. No passwords are entered in Venbu.
+
+## 2.1 candidate
+Use Browse Modrinth in the active version's Mods screen. Search filters by game version and loader. Install includes required dependencies; Update installed requires an identified existing project and preserves its old JAR. Close Minecraft before mod changes. Dependency audit is advisory for embedded dependencies. Settings can remember short-lived sessions with Windows DPAPI (off by default), isolate version folders, and scale the GUI. A portable settings backup can be exported into an existing user-managed synchronized folder; no account tokens are exported. Updates are verified and self-tested before launching the new executable.

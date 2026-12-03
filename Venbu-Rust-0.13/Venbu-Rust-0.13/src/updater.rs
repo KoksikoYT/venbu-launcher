@@ -173,3 +173,14 @@ pub fn reverify_prepared(update:&Update,downloads:&Path,root:&Path)->R<PathBuf>{
  let dst=root.join(&update.tag);verify_prepared(snapshot,&dst)?;
  Ok(dst.join("venbu-launcher.exe"))
 }
+
+pub fn self_test_prepared(path:&Path)->R<()>{
+ if !plain_meta(path)?.is_file(){return Err("Invalid prepared launcher".into())}
+ let mut child=std::process::Command::new(path).arg("--self-test").current_dir(path.parent().ok_or("No package directory")?).spawn()?;
+ let deadline=std::time::Instant::now()+Duration::from_secs(30);
+ loop{
+  if let Some(status)=child.try_wait()?{return if status.success(){Ok(())}else{Err("New launcher self-test failed; current version preserved".into())}}
+  if std::time::Instant::now()>=deadline{let _=child.kill();let _=child.wait();return Err("New launcher self-test timed out; current version preserved".into())}
+  std::thread::sleep(Duration::from_millis(100));
+ }
+}

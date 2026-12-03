@@ -1,7 +1,7 @@
 use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,HashMap}};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 #[derive(Debug,Clone)]
-pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub error:Option<String>,stamp:Option<(u64,std::time::SystemTime)>}
+pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub required: BTreeSet<String>,pub error:Option<String>,stamp:Option<(u64,std::time::SystemTime)>}
 pub fn disabled_base(name:&str)->Option<&str>{
  let lower=name.to_ascii_lowercase();
  for suffix in [".disabled",".off",".disable",".inactive"]{if lower.ends_with(suffix){let b=&name[..name.len()-suffix.len()];if b.to_ascii_lowercase().ends_with(".jar"){return Some(b)}}}
@@ -22,14 +22,14 @@ pub fn describe(path:&Path)->R<ModFile>{
  let name=path.file_name().and_then(|n|n.to_str()).ok_or("Nieprawidłowa nazwa moda")?.to_owned();
  let meta=plain(path)?;if !meta.is_file(){return Err("Mod nie jest zwykłym plikiem".into())}let before=file_stamp(&meta);
  let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;
- let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();let mut mc_rules=Vec::new();
- if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;read_mc_rules(&v["depends"]["minecraft"],&mut mc_rules);if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
- if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;for dep in v["quilt_loader"]["depends"].as_array().into_iter().flatten(){if dep["id"]=="minecraft"{read_mc_rules(&dep["versions"],&mut mc_rules);}}if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
+ let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();let mut mc_rules=Vec::new();let mut required=BTreeSet::new();
+ if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;read_mc_rules(&v["depends"]["minecraft"],&mut mc_rules);if let Some(deps)=v["depends"].as_object(){required.extend(deps.keys().filter(|k|k.len()<=128).cloned());}if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
+ if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;for dep in v["quilt_loader"]["depends"].as_array().into_iter().flatten(){if dep["id"]=="minecraft"{read_mc_rules(&dep["versions"],&mut mc_rules);}else if dep["optional"]!=true{if let Some(id)=dep["id"].as_str(){required.insert(id.to_owned());}}}if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
  for (file,loader) in [("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
-  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(deps)=v.get("dependencies").and_then(|x|x.as_table()){for list in deps.values().filter_map(|x|x.as_array()){for dep in list{if dep.get("modId").and_then(|x|x.as_str())==Some("minecraft"){if let Some(range)=dep.get("versionRange").and_then(|x|x.as_str()){mc_rules.push(range.to_owned());}}}}}if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
+  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(deps)=v.get("dependencies").and_then(|x|x.as_table()){for list in deps.values().filter_map(|x|x.as_array()){for dep in list{if dep.get("mandatory").and_then(|x|x.as_bool())==Some(true)||dep.get("type").and_then(|x|x.as_str())==Some("required"){if let Some(id)=dep.get("modId").and_then(|x|x.as_str()){required.insert(id.to_owned());}}if dep.get("modId").and_then(|x|x.as_str())==Some("minecraft"){if let Some(range)=dep.get("versionRange").and_then(|x|x.as_str()){mc_rules.push(range.to_owned());}}}}}if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
  }
  let after=plain(path).ok().filter(|m|m.is_file()).and_then(|m|file_stamp(&m));let stamp=before.filter(|s|Some(*s)==after);
- Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders,mc_rules,stamp})
+ Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders,mc_rules,required,stamp})
 }
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
@@ -45,7 +45,7 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
   if let Some(old)=previous.get(path.as_path()){
    if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){rows.push((**old).clone());continue}
   }
-  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),error:Some(e.to_string()),stamp:None})}
+  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),stamp:None})}
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool,previous:&[ModFile])->R<Vec<ModFile>>{
@@ -284,4 +284,16 @@ pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
  for (name,rule) in [("a","1.21.1"),("b","unknown"),("c","1.21.4")]{let mut z=zip::ZipWriter::new(fs::File::create(p.join(format!("{name}.jar"))).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":name,"depends":{"minecraft":rule}})).unwrap()).unwrap();z.finish().unwrap();}
  let issues=preflight(d.path(),"1.21.4","fabric").unwrap();assert_eq!(issues.len(),1);assert!(issues[0].contains("a.jar"));
  }
+}
+
+pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
+ let rows=scan(dir)?;
+ let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();
+ for builtin in ["minecraft","java","fabricloader","quilt_loader","forge","neoforge"]{provided.insert(builtin.into());}
+ let mut findings=preflight(dir,mc,loader)?;
+ for m in rows.iter().filter(|m|m.enabled){
+  for id in m.required.difference(&provided){findings.push(format!("{}: possible missing dependency {id} (may be embedded)",m.name));}
+ }
+ if findings.is_empty(){Ok("No known conflicts or missing top-level dependencies.".into())}
+ else{findings.truncate(100);Ok(findings.join("\n"))}
 }

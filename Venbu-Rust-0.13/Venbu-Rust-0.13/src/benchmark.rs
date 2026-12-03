@@ -4,13 +4,13 @@ type R<T>=Result<T,Box<dyn std::error::Error>>;
 const MAX_LOG:u64=8*1024*1024;
 const MAX_SAMPLES:usize=2000;
 #[derive(Clone,Debug)]pub struct Report{pub current:Vec<(f64,f64)>,pub previous:Vec<(f64,f64)>,pub summary:String}
-#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>}
+#[derive(Clone,Copy,Debug)]struct Sample{fps:f64,p95:f64,low:f64,low01:f64,heap:f64,gc:f64,target:f64,level:f64,modules:Option<u8>,stutters:Option<u64>,max_frame:Option<f64>,render_wall:Option<f64>,frames:Option<f64>,nanos:Option<f64>,client_cpu:Option<f64>}
 fn sample(line:&str)->Option<Sample>{
  let (_,fields)=line.split_once("VENBU_METRICS ")?;
- let mut v=[None;14];
- for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),_=>continue};
- let n:f64=x.parse().ok()?;if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
- Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.)})
+ let mut v=[None;15];
+ for field in fields.split_ascii_whitespace(){let Some((k,x))=field.split_once('=')else{continue};let(i,max)=match k{"fps"=>(0,100000.),"p95_ms"=>(1,2000.),"low1_fps"=>(2,100000.),"low01_fps"=>(3,100000.),"heap_mib"=>(4,1048576.),"gc_ms"=>(5,3600000.),"target"=>(6,360.),"level"=>(7,2.),"modules"=>(8,15.),"stutters"=>(9,10000000.),"max_frame_ms"=>(10,2000.),"render_wall_ms"=>(11,2000.),"frames"=>(12,100000000.),"window_ns"=>(13,100000000000.),"client_cpu_pct"=>(14,100.),_=>continue};
+ let n:f64=x.parse().ok()?;if i==14&&n == -1.{continue}if !n.is_finite()||n<0.||n>max||v[i].is_some(){return None}v[i]=Some(n);}
+ Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14]})
 }
 fn load(path:&Path)->R<Vec<Sample>>{
  let mut f=fs::File::open(path)?;let len=f.metadata()?.len();f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG)))?;
@@ -32,6 +32,7 @@ pub fn report(dir:&Path)->Result<Report,String>{
  if let Some(max)=data.iter().filter_map(|s|s.max_frame).reduce(f64::max){let stutters:u64=data.iter().filter_map(|s|s.stutters).sum();summary.push_str(&format!("\nSkoki > 2× budżet: {stutters} · najdłuższa klatka: {max:.2} ms (z zachowanych okien)"));}
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}
  if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));if old>0.{summary.push_str(&format!("\nRóżnica FPS z zachowanych okien: {:+.1}%",100.*(new/old-1.)));}}
+ if let Some(cpu)=data.iter().rev().find_map(|s|s.client_cpu){summary.push_str(&format!("\nClient thread CPU time: {cpu:.1}% of wall time (not GPU load)."));}
  summary.push_str("\nPorównuj te same ustawienia, trasę i wersję gry; to próbki okien, nie kontrolowany benchmark.");
  let series=|d:&[Sample]|d.iter().map(|s|(s.fps,s.p95)).collect::<Vec<_>>();
  Ok(Report{current:series(&data),previous:series(&previous),summary})
