@@ -4,9 +4,11 @@ pub struct Plan {pub ram:u32,pub initial:u32,pub collector:&'static str}
 pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Plan {
  let target=match mods {0..=25=>4,26..=80=>5,81..=160=>6,161..=300=>8,_=>10};
  let available=available.min(total);
- let reserve=if total>=24{4}else{2};
+ // Protect OS headroom on larger machines as well, without overallocating heap.
+ let reserve=(total/8).clamp(2,8);
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
- let ram=manual.unwrap_or(target).clamp(2,cap);
+ let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
+ let ram=manual.unwrap_or(auto_target).clamp(2,cap);
  Plan{ram,initial:if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
 pub fn memory()->(u32,u32){
@@ -36,7 +38,7 @@ pub fn audit(dir:&Path)->Vec<String>{
  }
  for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues
 }
-#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,8);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
+#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,9);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
 
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
@@ -109,3 +111,17 @@ pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,fram
 #[cfg(test)]mod mandatory_core_tests{use super::*;#[test]fn mandatory_policy(){let old:CoreSettings=serde_json::from_str(r#"{"modules":0,"metrics":false,"safe_mode":true,"recover_start":false,"learn_modules":false}"#).unwrap();assert_ne!(old,CoreSettings::managed());let c=CoreSettings::managed();assert_eq!(c.modules,15);assert!(c.metrics&&c.learn_modules&&c.recover_start&&c.smart_gc&&!c.safe_mode);assert!(core_supported("1.21.4",true));assert!(!core_supported("1.21.5",true));assert!(!core_supported("1.21.4",false));}}
 
 #[cfg(test)]mod confirmed_core_features_tests{use super::*;#[test]fn managed_features_are_automatic_and_recovery_safe(){let c=CoreSettings::managed();let flags=c.flags(0);assert_eq!(flags[4],"-Dvenbu.smartChunks=true");assert_eq!(flags[5],"-Dvenbu.gpuTiming=true");assert_eq!(flags[6],"-Dvenbu.experimentalHudCache=true");let balanced=c.flags(2);assert_eq!(balanced[4],"-Dvenbu.smartChunks=false");assert_eq!(balanced[6],"-Dvenbu.experimentalHudCache=false");let mut safe=c;safe.safe_mode=true;let flags=safe.flags(0);for i in [0,1,3,4,5,6]{assert!(flags[i].ends_with("=false"));}}}
+
+// Require recent repeated acceptance. The newest window can revoke a previous preference.
+pub fn consensus_from_log(path:&Path,key:&str)->u8{
+ use std::io::{BufRead,Read,Seek,SeekFrom};
+ let Ok(mut f)=fs::File::open(path)else{return 0};let mut first=String::new();
+ if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return 0}
+ let Ok(meta)=f.metadata()else{return 0};if f.seek(SeekFrom::Start(meta.len().saturating_sub(2*1024*1024))).is_err(){return 0}
+ let mut bytes=Vec::new();if f.take(2*1024*1024).read_to_end(&mut bytes).is_err(){return 0}
+ let text=String::from_utf8_lossy(&bytes);let mut masks=text.lines().rev().filter(|l|l.starts_with("VENBU_METRICS ")).filter_map(|line|line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|n|*n<=15))).take(8);
+ let Some(latest)=masks.next()else{return 0};let mut counts=[0u8;4];
+ for m in masks{for i in 0..4{if m&(1<<i)!=0{counts[i]+=1}}}
+ (0..4).fold(0,|mask,i|if latest&(1<<i)!=0&&counts[i]>=2{mask|(1<<i)}else{mask})
+}
+#[cfg(test)]mod consensus_tests{use super::*;#[test]fn repeated_evidence_and_revocation(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=12\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);assert_eq!(consensus_from_log(&p,"wrong"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}#[test]fn headroom(){assert_eq!(plan(64,12,400,None,false).ram,4);assert_eq!(plan(32,24,180,Some(6),false).ram,6);}}
