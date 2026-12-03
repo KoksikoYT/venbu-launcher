@@ -9,11 +9,21 @@ pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
  egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(12).show(ui,|ui|{ui.set_min_width(ui.available_width());body(ui);});
 }
 pub fn navigation(app:&mut App,ctx:&egui::Context){
- egui::SidePanel::left("nav").resizable(false).exact_width(184.).frame(egui::Frame::new().fill(egui::Color32::from_rgb(20,21,24)).inner_margin(14)).show(ctx,|ui|{
- ui.horizontal(|ui|{ui.image((app.logo.id(),egui::vec2(48.,48.)));ui.vertical(|ui|{ui.label(egui::RichText::new("VENBU").size(23.).strong().color(GOLD));ui.label(egui::RichText::new("LAUNCHER").size(10.).color(MUTED));});});
- ui.add_space(20.);ui.label(egui::RichText::new("MENU").size(11.).color(MUTED).strong());
- for(i,name)in ["Graj","Mody","Ustawienia","Narzędzia","Aktualizacje"].iter().enumerate(){ui.add_space(4.);let active=app.tab==i;let b=egui::Button::new(egui::RichText::new(*name).strong().size(15.).color(if active{egui::Color32::from_rgb(14,14,12)}else{egui::Color32::from_rgb(230,229,219)})).fill(if active{GOLD}else{SURFACE});if ui.add_sized([ui.available_width(),44.],b).clicked(){app.tab=i;}}
- ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION")," · testowa")).size(11.).color(MUTED));ui.separator();ui.label(egui::RichText::new(app.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano")).strong().color(if app.account.is_some(){GREEN}else{MUTED}));ui.label(egui::RichText::new("KONTO").size(10.).color(MUTED));});
+ egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(egui::Color32::from_rgb(20,21,24)).inner_margin(10)).show(ctx,|ui|{
+  ui.horizontal(|ui|{
+   ui.image((app.logo.id(),egui::vec2(36.,36.)));
+   ui.label(egui::RichText::new("VENBU").size(22.).strong().color(GOLD));
+   ui.add_space(20.);
+   for(i,name)in ["Graj","Mody","Ustawienia","Narzędzia","Aktualizacje"].iter().enumerate(){
+    let active=app.tab==i;
+    let button=egui::Button::new(egui::RichText::new(*name).size(14.).strong().color(if active{egui::Color32::from_rgb(14,14,12)}else{egui::Color32::from_rgb(230,232,236)})).fill(if active{GOLD}else{SURFACE});
+    if ui.add_sized([95.,38.],button).clicked(){app.tab=i;}
+   }
+   ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+    ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(11.).color(MUTED));
+    ui.label(egui::RichText::new(app.account.as_ref().map(|a|a.name.as_str()).unwrap_or("Nie zalogowano")).strong().color(if app.account.is_some(){GREEN}else{MUTED}));
+   });
+  });
  });
 }
 pub fn status(app:&mut App,ctx:&egui::Context){

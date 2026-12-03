@@ -1,7 +1,7 @@
 use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,HashMap}};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 #[derive(Debug,Clone)]
-pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub error:Option<String>,stamp:Option<(u64,std::time::SystemTime)>}
+pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub error:Option<String>,stamp:Option<(u64,std::time::SystemTime)>}
 pub fn disabled_base(name:&str)->Option<&str>{
  let lower=name.to_ascii_lowercase();
  for suffix in [".disabled",".off",".disable",".inactive"]{if lower.ends_with(suffix){let b=&name[..name.len()-suffix.len()];if b.to_ascii_lowercase().ends_with(".jar"){return Some(b)}}}
@@ -22,14 +22,14 @@ pub fn describe(path:&Path)->R<ModFile>{
  let name=path.file_name().and_then(|n|n.to_str()).ok_or("Nieprawidłowa nazwa moda")?.to_owned();
  let meta=plain(path)?;if !meta.is_file(){return Err("Mod nie jest zwykłym plikiem".into())}let before=file_stamp(&meta);
  let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;
- let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();
- if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
- if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
+ let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();let mut mc_rules=Vec::new();
+ if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;read_mc_rules(&v["depends"]["minecraft"],&mut mc_rules);if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
+ if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;for dep in v["quilt_loader"]["depends"].as_array().into_iter().flatten(){if dep["id"]=="minecraft"{read_mc_rules(&dep["versions"],&mut mc_rules);}}if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
  for (file,loader) in [("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
-  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
+  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(deps)=v.get("dependencies").and_then(|x|x.as_table()){for list in deps.values().filter_map(|x|x.as_array()){for dep in list{if dep.get("modId").and_then(|x|x.as_str())==Some("minecraft"){if let Some(range)=dep.get("versionRange").and_then(|x|x.as_str()){mc_rules.push(range.to_owned());}}}}}if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
  }
  let after=plain(path).ok().filter(|m|m.is_file()).and_then(|m|file_stamp(&m));let stamp=before.filter(|s|Some(*s)==after);
- Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders,stamp})
+ Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders,mc_rules,stamp})
 }
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
@@ -45,7 +45,7 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
   if let Some(old)=previous.get(path.as_path()){
    if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){rows.push((**old).clone());continue}
   }
-  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),error:Some(e.to_string()),stamp:None})}
+  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),error:Some(e.to_string()),stamp:None})}
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool,previous:&[ModFile])->R<Vec<ModFile>>{
@@ -73,6 +73,9 @@ pub struct LibraryView{
  root:PathBuf,
  query:String,
  filter:usize,
+ scope:Option<String>,
+ current:String,
+ pub groups:Vec<(String,usize)>,
  pub visible:Vec<usize>,
  pub on:usize,
  pub off:usize,
@@ -80,20 +83,103 @@ pub struct LibraryView{
 }
 impl LibraryView{
  pub fn new(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->Self{
+  Self::scoped(rows,dir,query,filter,None,"")
+ }
+ pub fn scoped(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str)->Self{
   let root=dir.join("mods");
+  let groups=if current.is_empty(){vec![]}else{version_folders(dir,&rows,current)};
   let mut on=0;let mut off=0;let mut visible=Vec::with_capacity(rows.len());
   for (index,m) in rows.iter().enumerate(){
+   if scope.is_some_and(|v|!in_version_folder(dir,m,v,&groups)){continue}
    let direct=m.path.parent()==Some(root.as_path());
    if direct{if m.enabled{on+=1}else{off+=1}}
    let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
    if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(index);}
   }
-  let loader=detected_loader(rows.iter().filter(|m|m.path.parent()==Some(root.as_path())));
-  Self{rows,root,query:query.to_owned(),filter,visible,on,off,loader}
+  let loader=detected_loader(rows.iter().filter(|m|m.path.parent()==Some(root.as_path())&&scope.is_none_or(|v|in_version_folder(dir,m,v,&groups))));
+  Self{rows,root,query:query.to_owned(),filter,scope:scope.map(str::to_owned),current:current.to_owned(),groups,visible,on,off,loader}
  }
  pub fn matches(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize)->bool{
-  std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter
+  self.matches_scoped(rows,dir,query,filter,None,"")
  }
+ pub fn matches_scoped(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str)->bool{
+  std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter&&self.scope.as_deref()==scope&&self.current==current
+ }
+}
+// Conservative local compatibility; unsupported syntax is unknown, not compatible.
+pub const UNKNOWN_VERSION:&str="Nieustalona wersja";
+fn read_mc_rules(v:&serde_json::Value,out:&mut Vec<String>){
+ if let Some(s)=v.as_str(){if s.len()<=256{out.push(s.to_owned());}}
+ else if let Some(a)=v.as_array(){for s in a.iter().take(32).filter_map(|v|v.as_str()){if s.len()<=256{out.push(s.to_owned());}}}
+}
+fn numeric_version(s:&str)->Option<[u32;3]>{
+ let mut result=[0;3];let mut n=0;
+ for x in s.split('.') {if n>=3||x.is_empty()||!x.bytes().all(|b|b.is_ascii_digit()){return None}result[n]=x.parse().ok()?;n+=1;}
+ if n<2||result[0]!=1{return None}Some(result)
+}
+fn exact_version(s:&str)->bool{numeric_version(s).is_some()}
+fn version_rule(rule:&str,mc:&str)->Option<bool>{
+ let rule=rule.trim();
+ if rule==mc||rule.strip_prefix("=")==Some(mc){return Some(true)}
+ let mcnum=numeric_version(mc)?;
+ if rule=="*"{return Some(true)}
+ if rule.starts_with('[')||rule.starts_with('('){
+  if !(rule.ends_with(']')||rule.ends_with(')')){return None}
+  let body=&rule[1..rule.len()-1];
+  if let Some((lo,hi))=body.split_once(','){
+   if hi.contains(','){return None}
+   let low=if lo.trim().is_empty(){true}else{let v=numeric_version(lo.trim())?;if rule.starts_with('['){mcnum>=v}else{mcnum>v}};
+   let high=if hi.trim().is_empty(){true}else{let v=numeric_version(hi.trim())?;if rule.ends_with(']'){mcnum<=v}else{mcnum<v}};
+   return Some(low&&high)
+  }
+  return if rule.starts_with('[')&&rule.ends_with(']'){Some(mcnum==numeric_version(body)?)}else{None}
+ }
+ if rule.contains("||"){let mut known=false;let mut unknown=false;for r in rule.split("||"){match version_rule(r,mc){Some(true)=>return Some(true),Some(false)=>known=true,None=>unknown=true}}return if known&&!unknown{Some(false)}else{None}}
+ let mut any=false;let mut passed=true;
+ for t in rule.split_ascii_whitespace(){
+  any=true;
+  let (op,raw)=[">=","<=",">","<","=","~","^"].into_iter().find_map(|op|t.strip_prefix(op).map(|s|(op,s))).unwrap_or(("=",t));
+  if raw.ends_with(".x")||raw.ends_with(".*"){let prefix=raw.rsplit_once('.')?.0;passed&=mc==prefix||mc.strip_prefix(prefix).is_some_and(|s|s.starts_with('.'));continue}
+  let v=numeric_version(raw)?;
+  passed&=match op{">="=>mcnum>=v,"<="=>mcnum<=v,">"=>mcnum>v,"<"=>mcnum<v,"~"=>mcnum>=v&&mcnum[..2]==v[..2],"^"=>mcnum>=v&&mcnum[0]==v[0],_=>mcnum==v};
+ }
+ any.then_some(passed)
+}
+pub fn version_compatibility(m:&ModFile,mc:&str)->Option<bool>{
+ if m.mc_rules.is_empty(){return None}
+ let mut unknown=false;
+ for rule in &m.mc_rules{match version_rule(rule,mc){Some(true)=>return Some(true),Some(false)=>{},None=>unknown=true}}
+ if unknown{None}else{Some(false)}
+}
+fn version_tokens(s:&str)->impl Iterator<Item=&str>{s.split(|c:char|!c.is_ascii_digit()&&c!='.').map(|s|s.trim_matches('.')).filter(|s|exact_version(s))}
+fn path_version(dir:&Path,m:&ModFile)->Option<String>{
+ let rel=m.path.strip_prefix(dir).ok()?;
+ // Ignore the filename and archive timestamp: only version directory labels count.
+ for c in rel.parent()?.components().skip(1){let name=c.as_os_str().to_string_lossy();if let Some(v)=version_tokens(&name).next(){return Some(v.to_owned());};}
+ None
+}
+pub fn version_matches(dir:&Path,m:&ModFile,mc:&str)->bool{
+ if let Some(v)=path_version(dir,m){return v==mc&&version_compatibility(m,mc)!=Some(false)}
+ version_compatibility(m,mc)==Some(true)
+}
+pub fn version_folders(dir:&Path,rows:&[ModFile],current:&str)->Vec<(String,usize)>{
+ let mut versions=BTreeSet::from([current.to_owned()]);
+ for m in rows{
+  if let Some(v)=path_version(dir,m){versions.insert(v);}
+  for rule in &m.mc_rules{let rule=rule.trim();let exact=rule.trim_start_matches('=').trim_start_matches('[').trim_end_matches(']');if exact_version(exact){versions.insert(exact.to_owned());}}
+ }
+ let mut groups=Vec::new();let mut matched=vec![false;rows.len()];
+ for version in versions.into_iter().rev(){let mut n=0;for (i,m) in rows.iter().enumerate(){if version_matches(dir,m,&version){n+=1;matched[i]=true;}}if n>0||version==current{groups.push((version,n));}}
+ let n=matched.iter().filter(|v|!**v).count();if n>0{groups.push((UNKNOWN_VERSION.into(),n));}groups
+}
+pub fn in_version_folder(dir:&Path,m:&ModFile,version:&str,groups:&[(String,usize)])->bool{
+ if version==UNKNOWN_VERSION{!groups.iter().filter(|(v,_)|v!=UNKNOWN_VERSION).any(|(v,_)|version_matches(dir,m,v))}
+ else{version_matches(dir,m,version)}
+}
+#[cfg(test)]mod version_tests{use super::*;
+ #[test]fn ranges(){assert_eq!(version_rule(">=1.21.2 <1.21.5","1.21.4"),Some(true));assert_eq!(version_rule("1.21.1","1.21.4"),Some(false));assert_eq!(version_rule("[1.21.2,1.21.5)","1.21.5"),Some(false));assert_eq!(version_rule("1.21.x","1.21.4"),Some(true));assert_eq!(version_rule("something","1.21.4"),None);}
+ #[test]fn folders_are_isolated(){let d=tempfile::tempdir().unwrap();let game=d.path();let mut rows=Vec::new();for (p,rule) in [("mods/1.21.4/a.jar","1.21.4"),("mods/1.20.6/b.jar","1.20.6"),("mods/c.jar","1.21.4"),("mods/d.jar","unknown")]{let path=game.join(p);fs::create_dir_all(path.parent().unwrap()).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(&path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":"example","depends":{"minecraft":rule}})).unwrap()).unwrap();z.finish().unwrap();rows.push(describe(&path).unwrap());}
+ let groups=version_folders(game,&rows,"1.21.4");assert_eq!(groups.iter().find(|(v,_)|v=="1.21.4").unwrap().1,2);assert_eq!(groups.iter().find(|(v,_)|v=="1.20.6").unwrap().1,1);assert_eq!(groups.iter().find(|(v,_)|v==UNKNOWN_VERSION).unwrap().1,1);assert!(!in_version_folder(game,&rows[1],"1.21.4",&groups));}
 }
 pub fn supports(m:&ModFile,loader:&str)->bool{m.loaders.contains(loader)||(loader=="quilt"&&m.loaders.contains("fabric"))}
 pub fn detected_loader<'a,I>(rows:I)->Option<&'static str> where I:IntoIterator<Item=&'a ModFile>,I::IntoIter:Clone{
@@ -106,9 +192,11 @@ pub fn detected_loader<'a,I>(rows:I)->Option<&'static str> where I:IntoIterator<
  if possibilities.len()==2&&possibilities.contains("fabric")&&possibilities.contains("quilt"){return Some("fabric")}
  None
 }
-pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{
+pub fn enable_compatible(dir:&Path,loader:&str)->R<String>{enable_matching(dir,loader,None)}
+pub fn enable_compatible_version(dir:&Path,loader:&str,mc:&str)->R<String>{enable_matching(dir,loader,Some(mc))}
+fn enable_matching(dir:&Path,loader:&str,mc:Option<&str>)->R<String>{
  let rows=scan(dir)?;let mut occupied:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();let mut done=0;let mut skipped=0;
- for m in rows.iter().filter(|m|!m.enabled){if m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
+ for m in rows.iter().filter(|m|!m.enabled){if mc.is_some_and(|v|!version_matches(dir,m,v))||m.error.is_some()||!supports(m,loader)||m.ids.iter().any(|id|occupied.contains(id)){skipped+=1;continue}
   match crate::instances::toggle_mod(dir,&m.path){Ok(_)=>{occupied.extend(m.ids.iter().cloned());done+=1},Err(_)=>skipped+=1}
  }Ok(format!("Włączono {done} modów; pominięto {skipped} (duplikaty, inny loader lub błędne metadane). Sprawdź zgodność wersji Minecraft."))
 }

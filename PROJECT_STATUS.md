@@ -1,4 +1,4 @@
-# Venbu Launcher 1.9.2 — stan projektu
+# Venbu Launcher 1.9.3 — stan projektu
 
 **1 grudnia 2026 r.** · Gałąź robocza `develop/1.0-polish` · Docelowa platforma Windows x64
 
@@ -123,3 +123,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Responsive mod card pagination; restyled shell and compact controls.
 - Broader data migration (128 GiB / 500,000 files / 64 levels), explicit exclusions, report, preserved FOV and graphics settings, nested version groups and visible archives.
 - Core 0.9.2: sustained spike pressure, two measured trial windows, stutter-aware acceptance, weak world reference, chunk upload budget only under pressure. Optional FPS pack candidates: BadOptimizations and MoreCulling through existing resolver. No arbitrary replacement of existing mods or version metadata execution.
+
+## 1.9.3 — isolated mod version navigation
+- Version folders replace the entire content on entry; back arrow, no main-page scroll, persistent top navigation.
+- Metadata-aware version grouping with conservative fallback to unknown; current-version-only toggles and bulk enable. No automatic runtime mod migration on browsing.

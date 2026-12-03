@@ -46,3 +46,6 @@ Core 0.9.1 includes an experimental singleplayer upload budget, learned trial or
 
 ### 1.9.2 candidate
 The MODY workspace uses responsive paginated mod cards instead of nested page scrolling. Imports copy complete regular game data including resource packs, shader packs, settings, mod configuration, nested mods and custom game data. Runtime assets and libraries are recreated, credentials and executable helpers excluded. Imported graphics settings are not automatically overwritten. Core 0.9.2 reacts to persistent stutters, verifies two full measurement windows after settling and rolls back ineffective modules; FPS pack additionally considers BadOptimizations and MoreCulling only when compatible and conflict-free.
+
+### 1.9.3 candidate
+The MODY workspace opens the selected Minecraft version directly. Back navigates to version folder cards; selecting a folder replaces the content instead of expanding a list. A persistent top navigation bar is shared across tabs. Version grouping uses local metadata and directory names, with an explicit unknown-version group. Browsing another version does not switch the active game version or enable its mods.
