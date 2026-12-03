@@ -471,8 +471,7 @@ fn restore_fps_mods(dir:&Path,mc:&str,loader:&str)->R<()>{
 pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
  if loader=="vanilla"{return Ok("Vanilla: brak zgodnego modloadera dla paczki FPS".into())}
  prepare_mod_sets(dir,mc)?;
- let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
- if !disabled.is_empty(){progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));}
+
  let cache=dir.join("venbu-fps-pack.state");
  let key=fps_fingerprint(dir,mc,loader)?;
  if fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
@@ -493,8 +492,7 @@ pub fn install_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
 fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:bool)->R<String>{
  if loader=="vanilla"{return Err("Select a mod loader first".into())}
  prepare_mod_sets(dir,mc)?;
- let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
- if !disabled.is_empty(){progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));}
+
  use crate::mod_library as lib;
  let c=client()?;let dst=dir.join("mods");fs::create_dir_all(&dst)?;
  let rows=lib::scan(dir)?;
@@ -559,8 +557,13 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
  if a.is_some(){
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
- let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
- if !disabled.is_empty(){progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));}
+
+  let foreign=crate::mod_library::scan(dir)?.iter().any(|m|m.enabled&&crate::mod_library::foreign_launcher(m));
+  if foreign{
+   if !crate::mod_sets::owned_import(dir,&crate::base().join("imports")){return Err("Wykryto integrację poprzedniego launchera. Zaimportuj jego folder do Venbu lub samodzielnie wyłącz ten mod w swojej instancji. Oryginał nie został zmieniony.".into())}
+   let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
+   progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));
+  }
   let loader=if neo{"neoforge"}else if forge{"forge"}else if use_quilt{"quilt"}else if use_fabric{"fabric"}else{"vanilla"};
   let issues=crate::mod_library::preflight(dir,mc,loader)?;
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
