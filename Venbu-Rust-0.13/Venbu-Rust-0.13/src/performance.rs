@@ -69,8 +69,12 @@ pub fn hardware_summary()->String{
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
 pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
-impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true,smart_gc:false,gpu_timing:false}}}
+impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:false,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:false}}}
+pub const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
+pub fn core_supported(mc:&str,fabric:bool)->bool{fabric&&CORE_TARGETS.contains(&mc)}
 impl CoreSettings{
+ // Persisted settings from previous versions cannot disable managed Core modules.
+ pub fn managed()->Self{Self::default()}
  pub fn flags(self,profile:usize)->[String;6]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
    format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
@@ -100,3 +104,5 @@ pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,fram
  enabled&&matched&&major>=21&&ram>=6&&cpus>=8&&frames>=1000&&elapsed_ms>=30000&&gc_ms<=elapsed_ms&&gc_ms as f64/elapsed_ms as f64>=0.05&&p95.is_finite()&&p95>=12.
 }
 #[cfg(test)]mod smart_gc_tests{use super::*;#[test]fn conservative_gc_policy(){assert!(recommend_zgc(21,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(17,8,12,true,true,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,false,2000,60000,3600,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,90000,20.));assert!(!recommend_zgc(21,8,12,true,true,2000,60000,500,20.));}}
+
+#[cfg(test)]mod mandatory_core_tests{use super::*;#[test]fn mandatory_policy(){let old:CoreSettings=serde_json::from_str(r#"{"modules":0,"metrics":false,"safe_mode":true,"recover_start":false,"learn_modules":false}"#).unwrap();assert_ne!(old,CoreSettings::managed());let c=CoreSettings::managed();assert_eq!(c.modules,15);assert!(c.metrics&&c.learn_modules&&c.recover_start&&c.smart_gc&&!c.safe_mode);assert!(core_supported("1.21.4",true));assert!(!core_supported("1.21.5",true));assert!(!core_supported("1.21.4",false));}}
