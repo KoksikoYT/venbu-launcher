@@ -4,7 +4,7 @@ const TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  let mut z=zip::ZipArchive::new(input)?;
  let meta:serde_json::Value={let f=z.by_name("fabric.mod.json")?;serde_json::from_reader(f.take(1024*1024))?};
- if meta["id"]!="venbu_core"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
+ if meta["id"]!="venbu_core"||meta["version"]!="1.3.0"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
  for class in ["RenderMixin","DebugHudMixin","AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","ChunkUploadMixin","WorldRenderScopeMixin","CoreMixinPlugin"]{
   let name=format!("pl/venbu/core/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;
   if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core class".into())}
