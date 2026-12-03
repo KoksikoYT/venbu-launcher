@@ -17,6 +17,7 @@ public abstract class RenderMixin {
  @Unique private final boolean venbu$alternateRenderer=FabricLoader.getInstance().isModLoaded("sodium")||FabricLoader.getInstance().isModLoaded("embeddium");
  @Unique private final int venbu$allowed=Integer.getInteger("venbu.modules",ModulePolicy.ALL)&(venbu$alternateRenderer?ModulePolicy.ALL&~ModulePolicy.CHUNKS:ModulePolicy.ALL);
  @Unique private final ModulePolicy venbu$policy=new ModulePolicy(venbu$allowed,Integer.getInteger("venbu.preferred",0));
+ @Unique private final PerformanceCoordinator venbu$coordinator=new PerformanceCoordinator();
  @Unique private final FrameController venbu$controller=new FrameController(venbu$metrics);
  @Unique private final OptionOverride<ParticlesMode> venbu$particles=new OptionOverride<>();
  @Unique private final OptionOverride<Boolean> venbu$shadows=new OptionOverride<>();
@@ -44,7 +45,7 @@ public abstract class RenderMixin {
   boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(worldChanged||active!=venbu$wasActive){
    venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
-   venbu$seenWindow=0;venbu$policy.reset();venbu$targetPoll=0;venbu$baseline=now;
+   venbu$seenWindow=0;venbu$policy.reset();venbu$coordinator.reset();if(venbu$smartChunks)ChunkUploadBudget.reset();venbu$targetPoll=0;venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active){venbu$memory.gcMillis();venbu$lastCpu=venbu$cpuTime();}
   }
@@ -55,7 +56,7 @@ public abstract class RenderMixin {
   }
   int level=venbu$controller.sample(now,active,venbu$effectiveTarget);
   if(!venbu$controller.ready&&venbu$seenWindow!=0){
-   venbu$seenWindow=0;venbu$policy.reset();venbu$baseline=now;
+   venbu$seenWindow=0;venbu$policy.reset();venbu$coordinator.reset();if(venbu$smartChunks)ChunkUploadBudget.reset();venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active){venbu$memory.gcMillis();venbu$lastCpu=venbu$cpuTime();}
   }
@@ -82,10 +83,14 @@ public abstract class RenderMixin {
    Runtime r=Runtime.getRuntime();long gc=venbu$memory.gcMillis();long used=r.totalMemory()-r.freeMemory(),max=r.maxMemory();
    double renderMs=venbu$renderCount==0?0:venbu$renderTotal/(1e6*venbu$renderCount);
    long cpu=venbu$cpuTime();double cpuBusy=cpu>=0&&venbu$lastCpu>=0&&cpu>=venbu$lastCpu&&elapsed>0?Math.min(100.0,(cpu-venbu$lastCpu)/(elapsed*10000.0)):-1;venbu$lastCpu=cpu;
-   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,venbu$gpu==null?-1:venbu$gpu.consume()));
+   double gpuMs=venbu$gpu==null?-1:venbu$gpu.consume();
+   double stutterRate=venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames;
+   int bottleneck=venbu$coordinator.update(venbu$controller.fps,venbu$controller.p95,cpuBusy,gpuMs,stutterRate,gc,elapsed,used,max,venbu$effectiveTarget);
+   venbu$policy.prioritize(venbu$coordinator.priorityMask(venbu$alternateRenderer));
+   venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck));
    venbu$renderTotal=venbu$renderCount=0;
   }
-  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$controller.p95:0);
+  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0);
   if(venbu$gpu!=null)venbu$gpu.begin(active);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
