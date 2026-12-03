@@ -1,55 +1,88 @@
 use crate::App;
 use crate::i18n::tr;
 use eframe::egui;
-pub const GOLD:egui::Color32=egui::Color32::from_rgb(255,204,0);
-pub const MUTED:egui::Color32=egui::Color32::from_rgb(170,178,191);
-pub const GREEN:egui::Color32=egui::Color32::from_rgb(132,207,157);
-const SURFACE:egui::Color32=egui::Color32::from_rgb(25,28,34);
-const BORDER:egui::Color32=egui::Color32::from_rgb(48,53,62);
+pub const GOLD:egui::Color32=egui::Color32::from_rgb(255,195,22);
+pub const MUTED:egui::Color32=egui::Color32::from_rgb(172,174,181);
+pub const GREEN:egui::Color32=egui::Color32::from_rgb(125,206,141);
+const SURFACE:egui::Color32=egui::Color32::from_rgb(25,26,29);
+const BORDER:egui::Color32=egui::Color32::from_rgb(56,58,63);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
- egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(10).show(ui,|ui|{ui.set_min_width(ui.available_width());body(ui);});
+ let width=(ui.available_width()-30.).max(40.);
+ egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(14).show(ui,|ui|{ui.set_width(width);body(ui);});
+}
+pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFormat)->egui::TextureHandle{
+ use base64::Engine;
+ let bytes=base64::engine::general_purpose::STANDARD.decode(encoded.trim()).expect("Embedded UI artwork must be valid base64");
+ let decoded=image::load_from_memory_with_format(&bytes,format).expect("Embedded UI artwork must decode").to_rgba8();
+ ctx.load_texture(label,egui::ColorImage::from_rgba_unmultiplied([decoded.width() as usize,decoded.height() as usize],decoded.as_raw()),egui::TextureOptions::LINEAR)
+}
+pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,selected:bool,enabled:bool)->egui::Response{
+ let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
+ let p=ui.painter_at(rect);
+ let fill=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{if response.hovered(){egui::Color32::from_rgb(255,211,65)}else{GOLD}}else if response.hovered(){egui::Color32::from_rgb(48,49,53)}else{egui::Color32::from_rgb(32,33,36)};
+ let ink=if !enabled{MUTED}else if selected{egui::Color32::from_rgb(17,17,14)}else{egui::Color32::from_rgb(239,240,243)};
+ p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{GOLD}else{BORDER}),egui::StrokeKind::Inside);
+ if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{GOLD},18.);}
+ let text=if icon==usize::MAX{rect.center()}else{rect.center()+egui::vec2(9.,0.)};
+ p.text(text,egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(15.),ink);response
+}
+pub fn draw_icon(p:&egui::Painter,c:egui::Pos2,kind:usize,color:egui::Color32,size:f32){
+ let s=size/20.;let q=|x:f32,y:f32|c+egui::vec2(x*s,y*s);
+ let stroke=egui::Stroke::new(1.7,color);
+ let line=|pts:&[(f32,f32)]|{p.add(egui::Shape::line(pts.iter().map(|(x,y)|q(*x,*y)).collect(),stroke));};
+ match kind{
+  0=>{p.add(egui::Shape::convex_polygon(vec![q(-6.,-9.),q(9.,0.),q(-6.,9.)],color,egui::Stroke::NONE));},
+  1=>{line(&[(-8.,-6.),(0.,-10.),(8.,-6.),(8.,5.),(0.,10.),(-8.,5.),(-8.,-6.),(0.,-2.),(8.,-6.)]);line(&[(0.,-2.),(0.,10.)]);},
+  2=>{p.circle_stroke(c,5.5*s,stroke);for i in 0..8{let a=i as f32*std::f32::consts::TAU/8.;line(&[(a.cos()*7.,a.sin()*7.),(a.cos()*10.,a.sin()*10.)]);}},
+  3=>{line(&[(-8.,-8.),(8.,8.)]);line(&[(-8.,8.),(5.,-5.),(3.,-9.),(9.,-9.),(9.,-3.),(5.,-5.)]);},
+  4=>{p.circle_stroke(c,8.*s,stroke);line(&[(3.,-9.),(9.,-9.),(9.,-3.)]);line(&[(-3.,9.),(-9.,9.),(-9.,3.)]);},
+  5=>{line(&[(-8.,7.),(-8.,-5.),(-2.,-5.),(0.,-8.),(8.,-8.),(8.,7.),(-8.,7.)]);},
+  6=>{line(&[(0.,-9.),(0.,4.),(-5.,-1.)]);line(&[(0.,4.),(5.,-1.)]);line(&[(-9.,3.),(-9.,9.),(9.,9.),(9.,3.)]);},
+  7=>{p.circle_stroke(c,8.*s,stroke);line(&[(0.,0.),(0.,-5.)]);line(&[(0.,0.),(4.,2.)]);},
+  8=>{p.circle_stroke(q(0.,-5.),4.*s,stroke);line(&[(-8.,9.),(-8.,5.),(-4.,2.),(4.,2.),(8.,5.),(8.,9.)]);},
+  _=>{line(&[(-8.,7.),(-8.,2.),(-4.,2.),(-4.,7.)]);line(&[(-2.,7.),(-2.,-3.),(2.,-3.),(2.,7.)]);line(&[(4.,7.),(4.,-8.),(8.,-8.),(8.,7.)]);}
+ }
 }
 pub fn navigation(app:&mut App,ctx:&egui::Context){
- egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(egui::Color32::from_rgb(19,20,23)).stroke(egui::Stroke::new(1.,BORDER)).inner_margin(10)).show(ctx,|ui|{
+ egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(egui::Color32::from_rgb(17,18,20)).inner_margin(14).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
   ui.horizontal(|ui|{
-   ui.image((app.logo.id(),egui::vec2(38.,38.)));
-   ui.label(egui::RichText::new("VENBU").size(23.).strong().color(egui::Color32::WHITE));
-   ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(12.).color(MUTED));
+   ui.image((app.logo.id(),egui::vec2(46.,46.)));
+   ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
+   ui.add_space(8.);ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(13.).color(MUTED));
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     let ready=app.can_play();
-    let btn=egui::Button::new(egui::RichText::new(format!("▶  {}",tr("GRAJ"))).size(18.).strong().color(if ready{egui::Color32::from_rgb(14,14,12)}else{MUTED})).fill(if ready{GOLD}else{egui::Color32::from_rgb(45,46,49)}).min_size(egui::vec2(140.,40.));
-    if ui.add_enabled(ready,btn).on_disabled_hover_text(if app.account.is_none(){tr("Zaloguj się do Microsoft, aby zagrać.")}else{tr("W TOKU")}).clicked(){app.play();}
+    if button(ui,tr("GRAJ"),0,164.,48.,true,ready).on_hover_text(if ready{tr("GRAJ")}else{tr("Zaloguj się do Microsoft, aby zagrać.")}).clicked(){app.play();}
     let nick=app.account.as_ref().map(|a|a.name.as_str()).unwrap_or(tr("Nie zalogowano")).to_owned();
-    if ui.add_sized([155.,36.],egui::Button::new(egui::RichText::new(&nick).size(14.).strong().color(if app.account.is_some(){GREEN}else{MUTED}))).on_hover_text(tr("Twoje konto")).clicked(){app.tab=0;app.dashboard.page=2;}
+    let nick_short=nick.chars().take(24).collect::<String>();
+    if button(ui,&nick_short,8,194.,44.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}
    });
   });
  });
 }
 pub fn sidebar(app:&mut App,ctx:&egui::Context){
- egui::SidePanel::left("venbu-sidebar").resizable(false).exact_width(176.).frame(egui::Frame::new().fill(egui::Color32::from_rgb(19,20,23)).inner_margin(10).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
-  ui.add_space(6.);
-  for(i,(symbol,name))in [("▶",tr("Graj")),("▦",tr("Mody")),("⚙",tr("Ustawienia")),("◇",tr("Narzędzia")),("↻",tr("Aktualizacje"))].iter().enumerate(){
-   let active=app.tab==i;let fill=if active{GOLD}else{egui::Color32::TRANSPARENT};
-   let text=if active{egui::Color32::from_rgb(18,18,14)}else{egui::Color32::from_rgb(225,229,234)};
-   if ui.add_sized([ui.available_width(),42.],egui::Button::new(egui::RichText::new(format!("{symbol}   {name}")).size(15.).strong().color(text)).fill(fill).stroke(egui::Stroke::NONE)).clicked(){app.tab=i;}
-   ui.add_space(3.);
+ egui::SidePanel::left("venbu-sidebar").resizable(false).exact_width(212.).frame(egui::Frame::new().fill(egui::Color32::from_rgb(18,19,21)).inner_margin(12).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
+  ui.add_space(12.);
+  for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
+   let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),49.),egui::Sense::click());let p=ui.painter_at(rect);
+   let active=app.tab==i;let color=if active{egui::Color32::from_rgb(20,19,15)}else{egui::Color32::from_rgb(224,225,230)};
+   if active||response.hovered(){p.rect_filled(rect,9.,if active{GOLD}else{egui::Color32::from_rgb(39,40,43)});}
+   draw_icon(&p,egui::pos2(rect.left()+25.,rect.center().y),i,color,22.);
+   p.text(egui::pos2(rect.left()+48.,rect.center().y),egui::Align2::LEFT_CENTER,*name,egui::FontId::proportional(17.),color);
+   if response.clicked(){app.tab=i;}
+   ui.add_space(5.);
   }
-  ui.separator();
-  ui.label(egui::RichText::new("MINECRAFT JAVA").size(10.).strong().color(MUTED));
-  let name=app.cfg.label(&app.cfg.active());
-  ui.add(egui::Label::new(egui::RichText::new(name).size(14.).strong()).truncate());
-  if ui.add_sized([ui.available_width(),32.],egui::Button::new(tr("Zmień instancję"))).clicked(){app.tab=0;app.dashboard.page=1;}
   ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT),|ui|{
-   ui.label(egui::RichText::new("VENBU  /  JAVA EDITION").size(10.).color(MUTED));
-   let(rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),74.),egui::Sense::hover());
-   let p=ui.painter_at(rect);let x=rect.center().x;let y=rect.top();
-   p.line_segment([egui::pos2(x-54.,y+6.),egui::pos2(x,y+64.)],egui::Stroke::new(10.,egui::Color32::from_rgb(49,42,19)));
-   p.line_segment([egui::pos2(x,y+64.),egui::pos2(x+54.,y+6.)],egui::Stroke::new(10.,egui::Color32::from_rgb(49,42,19)));
+   ui.label(egui::RichText::new("VENBU / JAVA EDITION").size(11.).color(MUTED));
+   let(rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),180.),egui::Sense::hover());let p=ui.painter_at(rect);let x=rect.center().x;let y=rect.top();
+   let shape=vec![egui::pos2(x-105.,y+18.),egui::pos2(x-53.,y+18.),egui::pos2(x,y+113.),egui::pos2(x+60.,y+1.),egui::pos2(x+105.,y+1.),egui::pos2(x,y+177.)];
+   p.add(egui::Shape::convex_polygon(vec![shape[0],shape[1],shape[2],shape[5]],egui::Color32::from_rgb(37,34,25),egui::Stroke::NONE));
+   p.add(egui::Shape::convex_polygon(vec![shape[2],shape[3],shape[4],shape[5]],egui::Color32::from_rgb(49,40,20),egui::Stroke::new(0.7,egui::Color32::from_rgb(100,77,25))));
   });
  });
 }
 pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
- ui.horizontal_wrapped(|ui|{for (i,label) in labels.iter().enumerate(){if ui.selectable_label(*page==i,*label).clicked(){*page=i;}}});ui.separator();ui.add_space(4.);
+ let width=((ui.available_width()-ui.spacing().item_spacing.x*labels.len().saturating_sub(1) as f32)/labels.len().max(1) as f32).min(245.);
+ ui.horizontal(|ui|{for (i,label) in labels.iter().enumerate(){if button(ui,label,usize::MAX,width,40.,*page==i,true).clicked(){*page=i;}}});ui.add_space(9.);
 }
 pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,usize){
  let per=per.max(1);let pages=len.div_ceil(per).max(1);*page=(*page).min(pages-1);
@@ -79,38 +112,42 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  }
 }
 pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>(tr("Graj"),"Minecraft Java Edition"),1=>(tr("Mody"),tr("Biblioteka modów")),2=>(tr("Ustawienia"),tr("Dostosuj launcher do siebie")),3=>(tr("Narzędzia"),tr("Kopie zapasowe i naprawa gry")),_=>(tr("Aktualizacje"),tr("Zarządzaj wersją Venbu"))};ui.horizontal(|ui|{ui.label(egui::RichText::new(title).size(23.).strong());ui.label(egui::RichText::new(sub).size(12.).color(MUTED));});ui.add_space(4.);}
-pub fn hero(ui:&mut egui::Ui,logo:&egui::TextureHandle,mc:&str,loader:&str,mapped:bool){
- let width=ui.available_width();let (rect,_)=ui.allocate_exact_size(egui::vec2(width,120.),egui::Sense::hover());
- let p=ui.painter_at(rect);p.rect_filled(rect,12.,egui::Color32::from_rgb(26,27,31));
- // Original, low-detail block landscape. No external image or screenshot of a GUI.
- let landscape=egui::Rect::from_min_max(egui::pos2(rect.left()+rect.width()*0.57,rect.top()+1.),egui::pos2(rect.right()-1.,rect.bottom()-1.));
+pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
+ let width=ui.available_width();let (rect,_)=ui.allocate_exact_size(egui::vec2(width,207.),egui::Sense::hover());
+ let p=ui.painter_at(rect);p.rect_filled(rect,12.,egui::Color32::from_rgb(26,27,30));
+ let landscape=egui::Rect::from_min_max(egui::pos2(rect.left()+rect.width()*0.43,rect.top()+1.),egui::pos2(rect.right()-1.,rect.bottom()-1.));
  let paint=ui.painter().with_clip_rect(landscape);
- let color=|r,g,b|egui::Color32::from_rgb(r,g,b);
- for i in 0..24{
-  let t=i as f32/24.;let c=color((44.+40.*t)as u8,(39.+23.*t)as u8,(50.+5.*t)as u8);
-  let y=landscape.top()+landscape.height()*t;
-  paint.rect_filled(egui::Rect::from_min_size(egui::pos2(landscape.left(),y),egui::vec2(landscape.width(),landscape.height()/24.+1.)),0.,c);
+ let image_aspect=600./205.;
+ let visible=landscape.width()/landscape.height()/image_aspect;
+ let uv=if visible<=1.{egui::Rect::from_min_max(egui::pos2((1.-visible)*0.5,0.),egui::pos2((1.+visible)*0.5,1.))}else{egui::Rect::from_min_max(egui::pos2(0.,(1.-1./visible)*0.5),egui::pos2(1.,(1.+1./visible)*0.5))};
+ paint.image(app.hero_art.id(),landscape,uv,egui::Color32::WHITE);
+ for i in 0..44{
+  let t=i as f32/44.;let x=landscape.left()+landscape.width()*t*0.68;
+  paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,landscape.top()),egui::pos2(x+landscape.width()*0.68/44.+1.,landscape.bottom())),0.,egui::Color32::from_rgba_unmultiplied(26,27,30,(255.*(1.-t).powf(1.2))as u8));
  }
- let sun=egui::Rect::from_center_size(egui::pos2(landscape.left()+landscape.width()*0.71,landscape.top()+35.),egui::vec2(26.,26.));
- paint.rect_filled(sun,2.,color(239,185,87));
- for layer in 0..3{
-  for col in 0..18{
-   let step=landscape.width()/18.;let base=landscape.top()+48.+layer as f32*22.;
-   let height=((col*7+layer*11)%8)as f32*4.;
-   let r=egui::Rect::from_min_max(egui::pos2(landscape.left()+step*col as f32,base-height),egui::pos2(landscape.left()+step*(col+1)as f32+1.,landscape.bottom()));
-   paint.rect_filled(r,0.,[color(65,62,69),color(43,54,49),color(29,38,33)][layer]);
-  }
+ let image_rect=egui::Rect::from_min_size(rect.left_top()+egui::vec2(23.,23.),egui::vec2(94.,94.));
+ p.image(app.grass_art.id(),image_rect,egui::Rect::from_min_max(egui::pos2(0.,0.),egui::pos2(1.,1.)),egui::Color32::WHITE);
+ p.line_segment([egui::pos2(rect.left()+132.,rect.top()+25.),egui::pos2(rect.left()+132.,rect.top()+113.)],egui::Stroke::new(1.,BORDER));
+ let title=format!("Minecraft {}",app.cfg.mc);
+ let x=rect.left()+150.;let font=if title.len()>35{24.}else{36.};
+ let galley=p.layout(title,egui::FontId::proportional(font),egui::Color32::WHITE,(rect.width()*0.65-150.).max(220.));
+ p.galley(egui::pos2(x,rect.top()+23.),galley,egui::Color32::WHITE);
+ let loader_rect=egui::Rect::from_min_size(egui::pos2(x,rect.top()+85.),egui::vec2(116.,30.));
+ p.rect_filled(loader_rect,13.,egui::Color32::from_rgb(37,38,42));p.rect_stroke(loader_rect,13.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);p.text(loader_rect.center(),egui::Align2::CENTER_CENTER,loader,egui::FontId::proportional(14.),egui::Color32::WHITE);
+ let core_rect=egui::Rect::from_min_size(egui::pos2(x+126.,rect.top()+85.),egui::vec2(203.,30.));
+ p.rect_filled(core_rect,13.,egui::Color32::from_rgba_unmultiplied(20,20,20,230));p.rect_stroke(core_rect,13.,egui::Stroke::new(1.,GOLD),egui::StrokeKind::Inside);
+ p.text(core_rect.center(),egui::Align2::CENTER_CENTER,if mapped{"Venbu Core · obsługiwany"}else{"Universal Core · JVM"},egui::FontId::proportional(13.),GOLD);
+ let gap=12.;let w=(rect.width()-36.-gap*3.)/4.;
+ let active=app.cfg.active();
+ let mods=app.dashboard.mod_count_label(&active);
+ let values=[("FPS Pack",if loader=="Vanilla"{"Vanilla"}else{"Przy starcie"}.to_owned(),9),("RAM",if app.cfg.smart_ram{"Auto".to_owned()}else{format!("{} GB",app.cfg.ram)},1),("Mody",mods,1),("Auto Update",if app.cfg.auto_prepare_updates{"Auto"}else{"Ręcznie"}.to_owned(),4)];
+ for(i,(key,value,icon))in values.into_iter().enumerate(){
+  let chip=egui::Rect::from_min_size(egui::pos2(rect.left()+18.+i as f32*(w+gap),rect.bottom()-59.),egui::vec2(w,42.));
+  p.rect_filled(chip,9.,egui::Color32::from_rgba_unmultiplied(29,30,33,239));p.rect_stroke(chip,9.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);
+  draw_icon(&p,egui::pos2(chip.left()+22.,chip.center().y),icon,egui::Color32::WHITE,18.);
+  p.text(egui::pos2(chip.left()+39.,chip.center().y),egui::Align2::LEFT_CENTER,key,egui::FontId::proportional(13.),MUTED);
+  p.text(egui::pos2(chip.right()-12.,chip.center().y),egui::Align2::RIGHT_CENTER,value,egui::FontId::proportional(14.),GOLD);
  }
- for i in 0..15{
-  let x=landscape.left()+landscape.width()*i as f32/15.;
-  paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,landscape.top()),egui::pos2(x+landscape.width()/15.+1.,landscape.bottom())),0.,egui::Color32::from_black_alpha((165.*(1.-i as f32/15.))as u8));
- }
- let image_rect=egui::Rect::from_min_size(rect.left_top()+egui::vec2(17.,19.),egui::vec2(62.,62.));
- p.image(logo.id(),image_rect,egui::Rect::from_min_max(egui::pos2(0.,0.),egui::pos2(1.,1.)),egui::Color32::WHITE);
- let x=rect.left()+94.;
- p.text(egui::pos2(x,rect.top()+14.),egui::Align2::LEFT_TOP,format!("Minecraft {mc}"),egui::FontId::proportional(27.),egui::Color32::WHITE);
- p.text(egui::pos2(x,rect.top()+51.),egui::Align2::LEFT_TOP,format!("Java Edition  ·  {loader}"),egui::FontId::proportional(15.),MUTED);
- p.text(egui::pos2(x,rect.top()+79.),egui::Align2::LEFT_TOP,if mapped{"VENBU CORE  /  Obsługiwana wersja"}else{"UNIVERSAL CORE  /  Diagnostyka JVM"},egui::FontId::proportional(13.),GOLD);
  p.rect_stroke(rect,12.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
