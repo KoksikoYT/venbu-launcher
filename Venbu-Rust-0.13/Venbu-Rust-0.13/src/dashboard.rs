@@ -194,13 +194,13 @@ impl App{
    heading(ui,"Import z launchera","Przenieś swoje mody, paczki zasobów, światy i ustawienia.");
    let idle=self.import_idle()&&self.dashboard.scan.is_none();
    let step=if self.rx.is_some(){3}else if self.dashboard.scan.is_some(){2}else if self.dashboard.result.is_some(){3}else{1};
-   let gap=ui.spacing().item_spacing.x;let w=(ui.available_width()-gap*2.)/3.;ui.horizontal(|ui|{for (i,label) in ["Wybierz launcher","Skanowanie","Wynik"].iter().enumerate(){let _=ui_shell::button(ui,&format!("{}  {label}",i+1),usize::MAX,w,32.,step==i+1,false);}});
+   let gap=ui.spacing().item_spacing.x;let w=(ui.available_width()-gap*2.)/3.;ui.horizontal(|ui|{for (i,label) in ["Wybierz launcher","Skanowanie","Wynik"].iter().enumerate(){let (rect,_)=ui.allocate_exact_size(egui::vec2(w,32.),egui::Sense::hover());let p=ui.painter_at(rect);p.circle_filled(egui::pos2(rect.left()+15.,rect.center().y),12.,if step==i+1{GOLD}else{Color32::from_rgb(50,52,55)});p.text(egui::pos2(rect.left()+15.,rect.center().y),egui::Align2::CENTER_CENTER,(i+1).to_string(),egui::FontId::proportional(13.),if step==i+1{Color32::BLACK}else{MUTED});p.text(egui::pos2(rect.left()+35.,rect.center().y),egui::Align2::LEFT_CENTER,*label,egui::FontId::proportional(13.),if step==i+1{GOLD}else{MUTED});}});
    ui.add_space(4.);let w=(ui.available_width()-gap*3.)/4.;
    for group in discovery::Launcher::ALL.chunks(4){ui.horizontal(|ui|{for &launcher in group{let selected=self.dashboard.selected_launcher==Some(launcher);let (rect,res)=ui.allocate_exact_size(egui::vec2(w,72.),if idle{egui::Sense::click()}else{egui::Sense::hover()});let p=ui.painter_at(rect);p.rect_filled(rect,9.,if selected{Color32::from_rgb(46,39,23)}else{Color32::from_rgb(31,32,35)});p.rect_stroke(rect,9.,egui::Stroke::new(if selected{1.8}else{1.},if selected{GOLD}else{Color32::from_rgb(57,59,64)}),egui::StrokeKind::Inside);ui_shell::draw_icon(&p,egui::pos2(rect.center().x,rect.top()+24.),if launcher==discovery::Launcher::Custom{5}else{1},if selected{GOLD}else{Color32::WHITE},24.);p.text(egui::pos2(rect.center().x,rect.bottom()-15.),egui::Align2::CENTER_CENTER,tr(launcher.label()),egui::FontId::proportional(13.),if selected{GOLD}else{Color32::WHITE});if res.clicked(){self.scan_launcher(launcher,ctx);}}});}
    ui.add_space(6.);
    if self.dashboard.scan.is_some(){
     ui.horizontal(|ui|{ui.spinner();ui.label(RichText::new("Wyszukiwanie folderów gry…").color(GOLD).strong());});
-    ui.label("Sprawdzamy typowe lokalizacje i lokalne dyski. Nie odczytujemy danych kont.");ui.add(egui::ProgressBar::new(0.35).animate(true).text("Skanowanie…"));
+    ui.label("Sprawdzamy typowe lokalizacje i lokalne dyski. Nie odczytujemy danych kont.");ui.label(RichText::new("Skanowanie w toku · liczba plików nie jest jeszcze znana").size(12.).color(MUTED));
    }else if self.rx.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("Trwa kopiowanie wybranej instancji…");});}
    else if let Some(error)=&self.dashboard.error{ui.colored_label(GOLD,error);}
    else if self.dashboard.result.is_none(){ui.label(RichText::new("Wybierz launcher. Venbu sam wyszuka jego foldery.").color(MUTED));}
@@ -227,26 +227,36 @@ impl App{
  }
 }
 
+
 #[cfg(test)]mod gui_tests{
  use super::*;
- #[test]fn render_dashboard_and_import_pages_at_supported_layout_sizes(){
+ #[test]fn render_every_main_page_at_supported_layout_sizes(){
   let dir=tempfile::tempdir().unwrap();
   let instance=dir.path().join("test-game");std::fs::create_dir_all(instance.join("mods")).unwrap();
   let ctx=egui::Context::default();super::super::configure_theme(&ctx);
   let mut cfg=Config::default();cfg.language=super::super::i18n::Language::Pl;cfg.instance=instance.clone();cfg.onboarding_done=true;
   let mut app=super::super::create_app(&ctx,cfg,vec![],String::new(),None,None);
+  app.folder_cache=Some((Instant::now(),vec![instance.clone(),dir.path().join("very-long-example-import-folder-name")]));
   app.dashboard.result=Some(discovery::Discovery{candidates:vec![discovery::Candidate{source:instance.clone(),mods:12,packs:2,worlds:1,settings:true},discovery::Candidate{source:dir.path().join("very-long-example-import-folder-name"),mods:2,packs:0,worlds:0,settings:false}],limited:false});
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
-  for(width,height)in [(1280.,800.),(1440.,900.)]{
-   for page in 0..4{
-    app.dashboard.page=page;
+  app.dashboard.stats=Some((instance.clone(),Instant::now(),Stats{mods:84,report:None}));
+  app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
+  for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.)]{
+   for(tab,sub)in [(0,0),(0,1),(0,2),(0,3),(1,0),(2,0),(2,1),(2,2),(3,0),(3,1),(3,2),(4,0)]{
+    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.tools_page=sub;
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
     let output=ctx.run(input,|ctx|{
      super::super::i18n::set(app.cfg.language);
      ui_shell::navigation(&mut app,ctx);ui_shell::status(&mut app,ctx);ui_shell::sidebar(&mut app,ctx);
-     egui::CentralPanel::default().show(ctx,|ui|{app.dashboard(ui,ctx);});
+     egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(18)).show(ctx,|ui|{
+      let limit=ui.max_rect();
+      app.render_page(ui,ctx,false,Duration::from_secs(1));
+      let used=ui.min_rect();
+      assert!(used.right()<=limit.right()+3.,"tab {tab} / {sub}: horizontal overflow at {width}x{height}: {:?} vs {:?}",used,limit);
+      assert!(used.bottom()<=limit.bottom()+3.,"tab {tab} / {sub}: vertical overflow at {width}x{height}: {:?} vs {:?}",used,limit);
+     });
     });
-    assert!(!output.shapes.is_empty(),"page {page}");
+    assert!(!output.shapes.is_empty(),"tab {tab}/{sub}");
     assert!(ctx.style().visuals.dark_mode);
    }
   }
