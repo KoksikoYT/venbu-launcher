@@ -559,7 +559,7 @@ fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.3.0.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.4.0.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let parent=exe.parent().ok_or("Brak folderu launchera")?;
  let name=format!("venbu-core-{mc}.jar");
