@@ -162,3 +162,9 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Optional Discord IPC, local desktop client only, user-supplied application ID or build-time VENBU_DISCORD_CLIENT_ID. No account or server details shared. Off by default; presence ends when launcher exits. Official Venbu application registration remains required for branded presence.
 - Update supervisor reverifies staged package, waits for current UI to exit and starts candidate with a private temporary readiness marker. Candidate must acknowledge within 35 seconds; otherwise previous launcher is restarted. Only the candidate launcher process can be terminated. No permanent shortcut redirect or rollback after successful initial handover. Requires both versions to support handover for end-to-end testing.
 - Expanded translations for operation statuses and new controls; raw technical errors remain untranslated.
+
+## 2.4.2 — handover stability candidate
+- Supervisor waits up to 30 seconds for the previous UI to release the shared-state mutex, without a blocking duplicate-instance dialog. Ordinary launches retain the four-second timeout.
+- Rollback handles a child exiting naturally between the final process check and termination attempt.
+- Disabled Discord IPC blocks on configuration changes instead of waking every ten seconds.
+- Development candidate only; public release remains on hold pending hands-on Windows tests and benchmark evidence.
