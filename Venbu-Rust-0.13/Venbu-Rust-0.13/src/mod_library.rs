@@ -13,6 +13,28 @@ pub fn managed_fps(m:&ModFile)->bool{m.name.to_ascii_lowercase().starts_with("ve
 // Do not modify or relabel third-party launcher code. Identify only known
 // launcher-specific mod IDs; filenames alone are not proof of identity.
 pub fn foreign_launcher(m:&ModFile)->bool{m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"ogulniega-mod"|"ogulniega_mod"))}
+
+pub const FOREIGN_LAUNCHER_MESSAGE:&str="Wykryto integrację poprzedniego launchera";
+pub fn foreign_launcher_paths(dir:&Path)->R<Vec<PathBuf>>{
+ Ok(scan(dir)?.into_iter().filter(|m|m.enabled&&foreign_launcher(m)).map(|m|m.path).collect())
+}
+pub fn foreign_launcher_help(dir:&Path,paths:&[PathBuf])->String{
+ let mut message=format!("{FOREIGN_LAUNCHER_MESSAGE} — Minecraft nie został uruchomiony.\n\nFolder mods: {}\n\nWyłącz następujące pliki:",dir.join("mods").display());
+ for path in paths{message.push_str(&format!("\n• {}",path.file_name().unwrap_or_default().to_string_lossy()));}
+ message.push_str("\n\n1. Zamknij Minecraft i poprzedni launcher.\n2. Kliknij „Wyłącz wykryte mody” lub „Otwórz folder mods”.\n3. Przy ręcznej naprawie dopisz .disabled do pełnej nazwy każdego wymienionego pliku .jar (np. mod.jar.disabled).\n4. Kliknij GRAJ ponownie.\n\nNie usuwaj pozostałych modów. Wyłączenie zachowuje pliki i zmienia wyłącznie ich nazwy. Jeśli folder jest współdzielony z innym launcherem, użyj importu do nowej instancji Venbu, aby pozostawić oryginał bez zmian.");
+ message
+}
+#[cfg(test)]mod foreign_help_tests{
+ use super::*;
+ #[test]fn help_contains_exact_filename_and_folder(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("mods/actual-integration-1.2.jar");
+  let help=foreign_launcher_help(d.path(),&[path]);
+  assert!(help.contains("actual-integration-1.2.jar"));
+  assert!(help.contains(d.path().join("mods").to_string_lossy().as_ref()));
+  assert!(help.contains("mod.jar.disabled"));
+  assert!(help.contains("GRAJ"));
+ }
+}
 pub fn disable_foreign_launcher(dir:&Path)->R<Vec<String>>{
  let rows=scan(dir)?;let mut disabled=Vec::new();
  for m in rows.iter().filter(|m|m.enabled&&foreign_launcher(m)){
