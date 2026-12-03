@@ -672,7 +672,7 @@ fn rotate_game_log(current:&Path,previous:&Path)->R<()>{
 #[cfg(test)]mod device_ui_tests{use super::*;#[test]fn verification_url_and_code(){let d=serde_json::json!({"verification_uri":"https://www.microsoft.com/link","user_code":"ABCD-EFGH"});assert_eq!(device_login_info(&d).unwrap().code,"ABCD-EFGH");for url in ["http://microsoft.com/link","https://microsoft.com.example.org/link","https://microsoft.com@evil.example/link","file:///test"]{assert!(device_login_info(&serde_json::json!({"verification_uri":url,"user_code":"ABCD"})).is_err())}assert!(device_login_info(&serde_json::json!({"verification_uri":"https://microsoft.com/link","user_code":"bad code!"})).is_err());}}
 
 #[derive(Clone,Debug)]
-pub struct ModSearchHit{pub project:String,pub title:String,pub author:String,pub description:String,pub downloads:u64}
+pub struct ModSearchHit{pub project:String,pub title:String,pub author:String,pub description:String,pub downloads:u64, pub icon_url:Option<String>, pub icon_rgba:Option<Vec<u8>>}
 pub fn search_mods(query:&str,mc:&str,loader:&str,offset:usize)->R<Vec<ModSearchHit>>{
  if loader=="vanilla"{return Err("Select a mod loader first".into())}
  if query.len()>256||offset>1000{return Err("Search limit exceeded".into())}
@@ -681,14 +681,23 @@ pub fn search_mods(query:&str,mc:&str,loader:&str,offset:usize)->R<Vec<ModSearch
  url.query_pairs_mut().append_pair("query",query).append_pair("facets",&facets).append_pair("limit","12").append_pair("offset",&offset.to_string());
  let mut bytes=Vec::new();c.get(url).send()?.error_for_status()?.take(2*1024*1024+1).read_to_end(&mut bytes)?;if bytes.len()>2*1024*1024{return Err("Search response too large".into())}
  let v:Value=serde_json::from_slice(&bytes)?;
- parse_search_hits(&v)
+ let mut hits=parse_search_hits(&v)?;
+ // Optional icons: use only the Modrinth CDN, no redirects, short timeouts.
+ let icons=reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(2)).timeout(std::time::Duration::from_secs(4)).redirect(reqwest::redirect::Policy::none()).build()?;
+ std::thread::scope(|scope|{
+  for batch in hits.chunks_mut(4){
+   let mut tasks=Vec::new();for hit in batch{let icons=&icons;tasks.push(scope.spawn(move||{hit.icon_rgba=hit.icon_url.as_deref().and_then(|u|thumbnail(icons,u).ok());}));}
+   for task in tasks{let _=task.join();}
+  }
+ });
+ Ok(hits)
 }
 fn parse_search_hits(v:&Value)->R<Vec<ModSearchHit>>{
  let mut hits=Vec::new();
  for h in v["hits"].as_array().ok_or("Invalid Modrinth search response")?.iter().take(12){
   let project=s(&h["project_id"])?;if project.is_empty()||project.len()>80||!project.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){continue}
   let bounded=|k:&str,n:usize|h[k].as_str().unwrap_or("").chars().filter(|c|!c.is_control()).take(n).collect::<String>();
-  hits.push(ModSearchHit{project:project.into(),title:bounded("title",100),author:bounded("author",60),description:bounded("description",240),downloads:h["downloads"].as_u64().unwrap_or(0)});
+  hits.push(ModSearchHit{project:project.into(),title:bounded("title",100),author:bounded("author",60),description:bounded("description",240),downloads:h["downloads"].as_u64().unwrap_or(0),icon_url:h["icon_url"].as_str().filter(|u|valid_icon_url(u)).map(str::to_owned),icon_rgba:None});
  }Ok(hits)
 }
 #[cfg(test)]mod search_tests{use super::*;#[test]fn safe_search_results(){let v=serde_json::json!({"hits":[{"project_id":"Abc123","title":"Sodium","description":"Example"},{"project_id":"../bad","title":"Bad"}]});let hits=parse_search_hits(&v).unwrap();assert_eq!(hits.len(),1);assert_eq!(hits[0].title,"Sodium");}}
@@ -745,3 +754,20 @@ pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  }
  Ok(format!("Updated project {project}. Old JAR saved at {}",old_path.display()))
 }
+
+fn valid_icon_url(raw:&str)->bool{
+ if raw.len()>2048{return false}
+ reqwest::Url::parse(raw).is_ok_and(|u|u.scheme()=="https"&&u.host_str()==Some("cdn.modrinth.com")&&u.username().is_empty()&&u.password().is_none()&&u.port().is_none())
+}
+fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
+ if !valid_icon_url(url){return Err("Invalid icon URL".into())}
+ let mut bytes=Vec::new();c.get(url).send()?.error_for_status()?.take(512*1024+1).read_to_end(&mut bytes)?;
+ if bytes.len()>512*1024{return Err("Icon too large".into())}
+ // Read PNG dimensions before decoding to bound memory, including malformed files.
+ if bytes.len()<24||&bytes[..8]!=b"\x89PNG\r\n\x1a\n"||&bytes[12..16]!=b"IHDR"{return Err("Unsupported icon format".into())}
+ let w=u32::from_be_bytes(bytes[16..20].try_into()?);let h=u32::from_be_bytes(bytes[20..24].try_into()?);
+ if w==0||h==0||w>1024||h>1024{return Err("Icon dimensions exceed limit".into())}
+ let decoded=image::load_from_memory_with_format(&bytes,image::ImageFormat::Png)?;
+ Ok(decoded.resize_exact(48,48,image::imageops::FilterType::Triangle).into_rgba8().into_raw())
+}
+#[cfg(test)]mod icon_tests{use super::*;#[test]fn cdn_only(){assert!(valid_icon_url("https://cdn.modrinth.com/data/a/icon.png"));for u in ["http://cdn.modrinth.com/a","https://cdn.modrinth.com.evil.example/a","https://cdn.modrinth.com@evil.example/a","file:///tmp/icon.png"]{assert!(!valid_icon_url(u))}}}

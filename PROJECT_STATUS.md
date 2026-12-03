@@ -147,3 +147,7 @@ Kolejne zadania prowadzimy na `develop/1.0-polish`. Po każdym zakończonym zada
 - Optional Windows-user DPAPI session storage; up to eight accounts, expiry and online profile verification, no refresh tokens. Instance isolation is optional. First-run guide, known-launcher discovery, zoom, animated navigation, asset-count progress and eight-language main controls.
 - Crash classification, portable game settings export to user-selected folder, verified updater self-test before switching, existing official-file repair. CPU thread-time telemetry and settings-aware learning context. This is not a GPU utilization measurement.
 - Real cloud service integration, Discord application registration/RPC, downloaded project icons, GPU timers, new rendering/task scheduler, and adaptive GC switching are not implemented. Existing Smart Chunks remains opt-in; actual gameplay, DPAPI, updater handover and GUI require native tests. No public release authorized by CI.
+
+## 2.1.1 candidate
+- Bounded PNG thumbnails from Modrinth CDN only, downloaded off the GUI thread with redirects disabled; fallback icon for unsupported images.
+- Portable settings restore validates all inputs before publishing and retains previous settings, with rollback attempt on errors. No cloud provider or account data transferred.
