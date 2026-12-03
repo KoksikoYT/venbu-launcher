@@ -19,8 +19,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      RUN_ID: '47189121791'
-      EXPECTED_SHA: '1dbd81dc90aeaedc113095f7d3921201ca00eb9e'
+      RUN_ID: '47190739283'
+      EXPECTED_SHA: '2b0ad1953616884c1a7e6772dda474ffa4fca66a'
       TAG: v2.7.7
     steps:
       - name: Gate publication on the exact CI run and all eight successful jobs
@@ -40,13 +40,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47189121791
+          run-id: 47190739283
           name: venbu-release-ready
           path: release-ready
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47189121791
+          run-id: 47190739283
           name: venbu-windows-installer
           path: installer
       - name: Validate release assets and publish matching draft
@@ -72,7 +72,8 @@ jobs:
           - Improve fresh-install discovery of game folders and creation of import directories.
           - Show explicit import results and path-specific error messages.
           - Keep imported Ogulniega launcher-specific integration disabled without deleting its original files.
-          - Includes previous resource pack and launcher return improvements.
+          - Hide the launcher while playing and restore its original session after game exit when configured.
+          - Includes previous resource pack improvements.
           - Actual import compatibility on affected PCs still needs confirmation.
           
           Download **Venbu-Setup-2.7.7-x64.exe** for Windows x64. Existing Venbu installations can use Auto Update.
