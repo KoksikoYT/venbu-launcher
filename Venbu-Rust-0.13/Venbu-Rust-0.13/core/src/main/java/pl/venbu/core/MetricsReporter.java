@@ -15,10 +15,10 @@ public final class MetricsReporter {
  public MetricsReporter(){worker.allowCoreThreadTimeOut(true);}
  public record Sample(double fps,double p95,double low,double low01,long heap,long gc,boolean pressure,int gcPressure,
    int target,int level,long frames,long nanos,int retained,long elapsed,int mask,int rejected,int trial,long stutters,double maxFrame,
-   boolean alternateRenderer,double renderWallMs,int learned,double clientCpuBusy,double gpuMs,int bottleneck){}
+   boolean alternateRenderer,double renderWallMs,int learned,double clientCpuBusy,double gpuMs,int bottleneck,int vramTotalMiB,int vramFreeMiB){}
  public void publish(Sample s){
   worker.execute(()->System.out.printf(Locale.ROOT,
-    "VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d frames=%d window_ns=%d retained=%d gc_window_ms=%d modules=%d rejected=%d trial=%d stutters=%d max_frame_ms=%.2f alternate_renderer=%b render_wall_ms=%.3f learned=%d client_cpu_pct=%.2f gpu_sample_ms=%.3f bottleneck=%d dropped=%d%n",
-    s.fps(),s.p95(),s.low(),s.low01(),s.heap(),s.gc(),s.pressure(),s.gcPressure(),s.target(),s.level(),s.frames(),s.nanos(),s.retained(),s.elapsed(),s.mask(),s.rejected(),s.trial(),s.stutters(),s.maxFrame(),s.alternateRenderer(),s.renderWallMs(),s.learned(),s.clientCpuBusy(),s.gpuMs(),s.bottleneck(),dropped.getAndSet(0)));
+    "VENBU_METRICS fps=%.1f p95_ms=%.2f low1_fps=%.1f low01_fps=%.1f heap_mib=%d gc_ms=%d memory_pressure=%b gc_pressure=%d target=%d level=%d frames=%d window_ns=%d retained=%d gc_window_ms=%d modules=%d rejected=%d trial=%d stutters=%d max_frame_ms=%.2f alternate_renderer=%b render_wall_ms=%.3f learned=%d client_cpu_pct=%.2f gpu_sample_ms=%.3f bottleneck=%d vram_total_mib=%d vram_free_mib=%d dropped=%d%n",
+    s.fps(),s.p95(),s.low(),s.low01(),s.heap(),s.gc(),s.pressure(),s.gcPressure(),s.target(),s.level(),s.frames(),s.nanos(),s.retained(),s.elapsed(),s.mask(),s.rejected(),s.trial(),s.stutters(),s.maxFrame(),s.alternateRenderer(),s.renderWallMs(),s.learned(),s.clientCpuBusy(),s.gpuMs(),s.bottleneck(),s.vramTotalMiB(),s.vramFreeMiB(),dropped.getAndSet(0)));
  }
 }
