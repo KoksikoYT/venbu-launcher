@@ -243,3 +243,156 @@ pub fn supervise(args:&[String])->R<()>{
 #[cfg(test)]mod handover_tests{use super::*;#[test]fn ack_validation(){assert!(valid_ack("handover-ABC123"));for id in ["../bad","handover-../bad","handover-","handover-foo/bar"]{assert!(!valid_ack(id))}let d=tempfile::tempdir().unwrap();assert!(!ready(d.path()));fs::write(d.path().join("ready"),b"bad").unwrap();assert!(!ready(d.path()));fs::write(d.path().join("ready"),b"ready-v1").unwrap();assert!(ready(d.path()));}}
 
 #[cfg(test)]mod update_271_272_tests{use super::*;#[test]fn stable_update_detects_newer_not_old_or_prerelease(){let mut release=serde_json::json!({"tag_name":"v2.7.2","draft":false,"prerelease":false,"assets":[{"name":ASSET,"browser_download_url":format!("{DOWNLOAD_ROOT}v2.7.2/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]});assert_eq!(parse_release(&release,"2.7.1").unwrap().unwrap().tag,"v2.7.2");assert!(parse_release(&release,"2.7.2").unwrap().is_none());assert!(parse_release(&release,"2.8.0").unwrap().is_none());release["draft"]=true.into();assert!(parse_release(&release,"2.7.1").is_err());release["draft"]=false.into();release["prerelease"]=true.into();assert!(parse_release(&release,"2.7.1").is_err());}}
+
+ 
+// The installed EXE is the durable entry point. The old supervisor may be
+// running it, so the acknowledged child commits only after it becomes writable.
+// Version-specific Core directories are staged before the EXE changes; a failed
+// replacement therefore leaves the old launcher and its Core untouched.
+const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
+pub fn core_directory(exe:&Path)->R<PathBuf>{
+ let parent=exe.parent().ok_or("Missing launcher directory")?;
+ let specific=parent.join(concat!("core-versions-v",env!("CARGO_PKG_VERSION")));
+ match fs::symlink_metadata(&specific){
+  Ok(_)=>{if !plain_meta(&specific)?.is_dir(){return Err("Invalid versioned Core directory".into())}Ok(specific)},
+  Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(parent.join("core-versions")),
+  Err(e)=>Err(e.into()),
+ }
+}
+#[derive(Clone,Debug,serde::Serialize,serde::Deserialize)]
+pub struct InstallAnchor{path:PathBuf,digest:String}
+fn exe_digest(path:&Path)->R<String>{
+ let meta=plain_meta(path)?;
+ if !meta.is_file()||meta.len()>MAX_UNPACKED{return Err("Invalid launcher executable".into())}
+ let mut file=fs::File::open(path)?;let mut magic=[0;2];file.read_exact(&mut magic)?;
+ if magic!=*b"MZ"{return Err("Not a launcher executable".into())}
+ file.rewind()?;let mut hasher=Sha256::new();std::io::copy(&mut file,&mut hasher)?;Ok(format!("{:x}",hasher.finalize()))
+}
+fn anchor_for(path:&Path)->R<InstallAnchor>{
+ if path.file_name().and_then(|s|s.to_str()).is_none_or(|s|!s.eq_ignore_ascii_case("venbu-launcher.exe")){return Err("Unexpected installed launcher filename".into())}
+ let parent=path.parent().ok_or("Missing installation directory")?;
+ if !plain_meta(parent)?.is_dir(){return Err("Invalid installation directory".into())}
+ let digest=exe_digest(path)?;let path=path.canonicalize()?;
+ Ok(InstallAnchor{path,digest})
+}
+fn anchor_receipt(root:&Path)->PathBuf{root.join("update-install-anchor.json")}
+fn read_anchor(root:&Path)->R<InstallAnchor>{
+ let p=anchor_receipt(root);if !plain_meta(&p)?.is_file(){return Err("Invalid installation receipt".into())}
+ let a:InstallAnchor=serde_json::from_reader(fs::File::open(p)?.take(16384))?;
+ let actual=anchor_for(&a.path)?;if actual.digest!=a.digest{return Err("Installed launcher changed since last update".into())}Ok(actual)
+}
+fn write_anchor(root:&Path,a:&InstallAnchor)->R<()>{
+ fs::create_dir_all(root)?;let mut f=tempfile::NamedTempFile::new_in(root)?;
+ serde_json::to_writer(&mut f,a)?;f.as_file().sync_all()?;f.persist(anchor_receipt(root))?;Ok(())
+}
+#[cfg(windows)]
+fn parent_executable()->R<PathBuf>{
+ use std::{ffi::c_void,os::windows::ffi::OsStringExt};
+ #[repr(C)]struct Entry{size:u32,usage:u32,pid:u32,heap:usize,module:u32,threads:u32,parent:u32,priority:i32,flags:u32,name:[u16;260]}
+ #[link(name="kernel32")]extern "system"{
+  fn CreateToolhelp32Snapshot(flags:u32,pid:u32)->*mut c_void;
+  fn Process32FirstW(snapshot:*mut c_void,entry:*mut Entry)->i32;
+  fn Process32NextW(snapshot:*mut c_void,entry:*mut Entry)->i32;
+  fn OpenProcess(access:u32,inherit:i32,pid:u32)->*mut c_void;
+  fn QueryFullProcessImageNameW(process:*mut c_void,flags:u32,name:*mut u16,size:*mut u32)->i32;
+  fn CloseHandle(handle:*mut c_void)->i32;
+ }
+ struct Handle(*mut c_void);impl Drop for Handle{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
+ let snap=unsafe{CreateToolhelp32Snapshot(2,0)};
+ if snap as isize == -1{return Err(std::io::Error::last_os_error().into())}
+ let snap=Handle(snap);let mut entry:Entry=unsafe{std::mem::zeroed()};entry.size=std::mem::size_of::<Entry>() as u32;
+ let mut ok=unsafe{Process32FirstW(snap.0,&mut entry)};let mut parent=0;
+ while ok!=0{if entry.pid==std::process::id(){parent=entry.parent;break}ok=unsafe{Process32NextW(snap.0,&mut entry)};}
+ if parent==0{return Err("Missing update supervisor process".into())}
+ let handle=unsafe{OpenProcess(0x1000,0,parent)};if handle.is_null(){return Err(std::io::Error::last_os_error().into())}
+ let handle=Handle(handle);let mut name=vec![0u16;32768];let mut len=name.len() as u32;
+ if unsafe{QueryFullProcessImageNameW(handle.0,0,name.as_mut_ptr(),&mut len)}==0{return Err(std::io::Error::last_os_error().into())}
+ Ok(PathBuf::from(std::ffi::OsString::from_wide(&name[..len as usize])))
+}
+#[cfg(not(windows))]fn parent_executable()->R<PathBuf>{Err("Windows update required".into())}
+fn candidate_directory(root:&Path,exe:&Path)->R<PathBuf>{
+ let dir=root.join("launcher-versions").join(concat!("v",env!("CARGO_PKG_VERSION")));
+ if !plain_meta(&dir)?.is_dir(){return Err("Invalid prepared update directory".into())}
+ let expected=dir.join("venbu-launcher.exe").canonicalize()?;
+ if exe.canonicalize()?!=expected{return Err("Not the verified update child".into())}Ok(dir)
+}
+pub fn capture_install_anchor()->R<InstallAnchor>{
+ let root=crate::base();candidate_directory(&root,&std::env::current_exe()?)?;
+ let parent=parent_executable()?;let anchor=anchor_for(&parent)?;
+ let versions=root.join("launcher-versions").canonicalize()?;
+ if anchor.path.starts_with(&versions){
+  // Old side-by-side installations may not have a durable receipt yet.
+  // Never guess or overwrite an unrelated executable: use installer repair.
+  read_anchor(&root)
+ }else{Ok(anchor)}
+}
+fn check_core_tree(source:&Path,dest:&Path)->R<()>{
+ if !plain_meta(source)?.is_dir()||!plain_meta(dest)?.is_dir(){return Err("Invalid Core directory".into())}
+ for mc in CORE_TARGETS{let name=format!("venbu-core-{mc}.jar");let a=source.join(&name);let b=dest.join(&name);
+  if !plain_meta(&a)?.is_file()||!plain_meta(&b)?.is_file()||fs::metadata(&a)?.len()>32*1024*1024||fs::metadata(&a)?.len()!=fs::metadata(&b)?.len()||fs::read(a)?!=fs::read(b)?{return Err("Versioned Core copy differs from update".into())}
+ }
+ if fs::read_dir(dest)?.count()!=CORE_TARGETS.len(){return Err("Unexpected file in versioned Core directory".into())}
+ Ok(())
+}
+fn stage_core_tree(source:&Path,parent:&Path,tag:&str)->R<()>{
+ let target=parent.join(format!("core-versions-{tag}"));
+ if target.exists(){return check_core_tree(source,&target)}
+ let tmp=tempfile::Builder::new().prefix(".venbu-core-").tempdir_in(parent)?;
+ for mc in CORE_TARGETS{let name=format!("venbu-core-{mc}.jar");let src=source.join(&name);
+  if !plain_meta(&src)?.is_file()||fs::metadata(&src)?.len()>32*1024*1024{return Err("Invalid update Core".into())}
+  let mut out=fs::File::create(tmp.path().join(name))?;std::io::copy(&mut fs::File::open(src)?,&mut out)?;out.sync_all()?;
+ }
+ check_core_tree(source,tmp.path())?;fs::rename(tmp.path(),&target)?;Ok(())
+}
+fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration)->R<InstallAnchor>{
+ if version(tag).is_none()||!tag.starts_with('v'){return Err("Invalid update version".into())}
+ let src=source.join("venbu-launcher.exe");let digest=exe_digest(&src)?;
+ let current=anchor_for(&anchor.path)?;
+ if current.digest!=anchor.digest&&current.digest!=digest{return Err("Installed launcher was changed; refusing to overwrite".into())}
+ let parent=current.path.parent().ok_or("Missing installation directory")?;
+ stage_core_tree(&source.join("core-versions"),parent,tag)?;
+ if current.digest==digest{return Ok(current)}
+ let mut replacement=tempfile::Builder::new().prefix(".venbu-update-exe-").tempfile_in(parent)?;
+ std::io::copy(&mut fs::File::open(&src)?,&mut replacement)?;replacement.as_file().sync_all()?;
+ if exe_digest(replacement.path())?!=digest{return Err("Staged executable checksum mismatch".into())}
+ let deadline=std::time::Instant::now()+wait;
+ loop{
+  if exe_digest(&current.path)?!=anchor.digest{return Err("Installed launcher changed during update".into())}
+  match replacement.persist(&current.path){
+   Ok(_)=>break,
+   Err(e)=>{if std::time::Instant::now()>=deadline{return Err(format!("Nie udało się podmienić zainstalowanego EXE: {}",e.error).into())}replacement=e.file;std::thread::sleep(Duration::from_millis(250));}
+  }
+ }
+ let updated=anchor_for(&current.path)?;if updated.digest!=digest{return Err("Installed executable checksum mismatch".into())}Ok(updated)
+}
+pub fn commit_installed_update(anchor:InstallAnchor)->R<String>{
+ let root=crate::base();let dir=candidate_directory(&root,&std::env::current_exe()?)?;
+ let tag=concat!("v",env!("CARGO_PKG_VERSION"));
+ let archive=root.join("updates").join(format!("venbu-{tag}-windows-x64.zip"));
+ // Legacy supervisors already checked the release digest and self-tested this
+ // child. Revalidate every staged file against the same cached archive.
+ if !plain_meta(&archive)?.is_file()||fs::metadata(&archive)?.len()>LIMIT{return Err("Invalid cached update archive".into())}
+ verify_prepared(fs::File::open(archive)?,&dir)?;
+ let updated=commit_anchor(&dir,&anchor,tag,Duration::from_secs(20))?;
+ write_anchor(&root,&updated)?;
+ Ok(format!("Aktualizacja {} zainstalowana trwale. Dotychczasowy skrót uruchomi tę wersję.",env!("CARGO_PKG_VERSION")))
+}
+// Packaging CI executes the real installed binary after replacing an isolated
+// old installation. No production settings, account files or shortcuts touched.
+pub fn persistence_self_test()->R<()>{
+ let exe=std::env::current_exe()?;let source=exe.parent().ok_or("Missing package")?;
+ let d=tempfile::tempdir()?;let parent=d.path().join("installed");fs::create_dir(&parent)?;
+ let old=parent.join("venbu-launcher.exe");fs::write(&old,b"MZold-test-installation")?;
+ let settings=d.path().join("settings.json");fs::write(&settings,b"unchanged")?;
+ let a=anchor_for(&old)?;let updated=commit_anchor(source,&a,concat!("v",env!("CARGO_PKG_VERSION")),Duration::ZERO)?;
+ if updated.digest!=exe_digest(&exe)?||fs::read(&settings)?!=b"unchanged"{return Err("Persistence self-test failed".into())}
+ self_test_prepared(&old)?;self_test_prepared(&old)?;
+ Ok(())
+}
+#[cfg(test)]mod durable_install_tests{
+ use super::*;
+ fn fixture(d:&Path)->(PathBuf,PathBuf){let source=d.join("candidate");let installed=d.join("installed");fs::create_dir_all(source.join("core-versions")).unwrap();fs::create_dir(&installed).unwrap();fs::write(source.join("venbu-launcher.exe"),b"MZnew").unwrap();fs::write(installed.join("venbu-launcher.exe"),b"MZold").unwrap();for mc in CORE_TARGETS{fs::write(source.join("core-versions").join(format!("venbu-core-{mc}.jar")),mc).unwrap();} (source,installed)}
+ #[test]fn stable_exe_survives_reopen_and_preserves_old_core(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());fs::create_dir(i.join("core-versions")).unwrap();fs::write(i.join("core-versions/old.jar"),b"old").unwrap();let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();let b=commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).unwrap();assert_eq!(fs::read(&a.path).unwrap(),b"MZnew");assert_eq!(fs::read(i.join("core-versions/old.jar")).unwrap(),b"old");assert_eq!(fs::read(i.join("core-versions-v2.7.3/venbu-core-1.21.4.jar")).unwrap(),b"1.21.4");write_anchor(d.path(),&b).unwrap();assert_eq!(read_anchor(d.path()).unwrap().digest,b.digest);assert_eq!(commit_anchor(&s,&b,"v2.7.3",Duration::ZERO).unwrap().digest,b.digest);}
+ #[test]fn invalid_candidate_preserves_installed_exe(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::remove_file(s.join("core-versions/venbu-core-1.21.4.jar")).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZold");}
+ #[test]fn refuses_changed_anchor(){let d=tempfile::tempdir().unwrap();let(s,i)=fixture(d.path());let a=anchor_for(&i.join("venbu-launcher.exe")).unwrap();fs::write(&a.path,b"MZchanged").unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO).is_err());assert_eq!(fs::read(&a.path).unwrap(),b"MZchanged");}
+}
