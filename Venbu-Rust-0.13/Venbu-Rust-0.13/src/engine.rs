@@ -558,9 +558,9 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
 
-  let foreign=crate::mod_library::scan(dir)?.iter().any(|m|m.enabled&&crate::mod_library::foreign_launcher(m));
-  if foreign{
-   if !crate::mod_sets::owned_import(dir,&crate::base().join("imports")){return Err("Wykryto integrację poprzedniego launchera. Zaimportuj jego folder do Venbu lub samodzielnie wyłącz ten mod w swojej instancji. Oryginał nie został zmieniony.".into())}
+  let foreign=crate::mod_library::foreign_launcher_paths(dir)?;
+  if !foreign.is_empty(){
+   if !crate::mod_sets::owned_import(dir,&crate::base().join("imports")){return Err(crate::mod_library::foreign_launcher_help(dir,&foreign).into())}
    let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
    progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));
   }
