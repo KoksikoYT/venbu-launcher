@@ -4,7 +4,8 @@ package pl.venbu.core;
 public final class ModulePolicy {
  public static final int PARTICLES=1,SHADOWS=2,CHUNKS=4,ENTITIES=8,ALL=15;
  private final int allowed;
- private int preferred;
+ private int preferred,contextPriority;
+ public void prioritize(int mask){contextPriority=mask&allowed;}
  private int learned;
  private int chosen,rejected,trial,age;
  private int lastWanted;
@@ -46,10 +47,11 @@ public final class ModulePolicy {
   int remaining=wanted&~(chosen|rejected);
   if(remaining!=0){
    int prioritized=remaining&(learned|preferred);
+   if(prioritized==0)prioritized=remaining&contextPriority;
    trial=Integer.lowestOneBit(prioritized!=0?prioritized:remaining);
    chosen|=trial;baselineFps=fps;baselineP95=p95;baselineStutter=stutterRate;age=0;
   }
   return chosen;
  }
- public void reset(){chosen=rejected=trial=age=lastWanted=0;settling=false;baselineFps=baselineP95=baselineStutter=trialFps=trialP95=trialStutter=0;}
+ public void reset(){chosen=rejected=trial=age=lastWanted=contextPriority=0;settling=false;baselineFps=baselineP95=baselineStutter=trialFps=trialP95=trialStutter=0;}
 }
