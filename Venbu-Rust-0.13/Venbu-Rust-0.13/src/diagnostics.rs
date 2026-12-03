@@ -17,15 +17,25 @@ fn classify(log:&str)->Vec<&'static str>{
  ]{if patterns.iter().any(|p|l.contains(p)){findings.push(msg);}}
  findings
 }
+fn universal_summary(log:&str)->Option<String>{
+ for l in log.lines().rev(){
+  let Some(fields)=l.strip_prefix("VENBU_UNIVERSAL ")else{continue};
+  let val=|name:&str|fields.split_ascii_whitespace().find_map(|field|{let(k,v)=field.split_once('=')?;if k==name{v.parse::<u64>().ok()}else{None}});
+  let (Some(heap),Some(max),Some(gc),Some(window))=(val("heap_mib"),val("max_mib"),val("gc_ms"),val("window_ms"))else{continue};
+  if max==0||heap>max||max>1048576||window>120000||gc>window{continue}
+  return Some(format!("Universal Core (JVM): heap {heap}/{max} MiB, GC {gc} ms / {window} ms; bez pomiarów FPS."))
+ }
+ None
+}
 pub fn inspect(dir:&Path)->Result<String,String>{
  let p=dir.join("venbu-game.log");
  let mut f=fs::File::open(&p).map_err(|e|format!("Brak dostępnego logu gry: {e}"))?;
  let size=f.metadata().map_err(|e|e.to_string())?.len();let start=size.saturating_sub(1024*1024);
  f.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
  let mut bytes=Vec::new();f.take(1024*1024).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
- let findings=classify(&String::from_utf8_lossy(&bytes));
+ let log=String::from_utf8_lossy(&bytes);let findings=classify(&log);
  // Do not display raw log lines, credentials, usernames or server addresses.
- Ok(if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{findings.join("\n")})
+ let mut report=if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{findings.join("\n")};if let Some(s)=universal_summary(&log){report.push_str("\n");report.push_str(&s);}Ok(report)
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn known_errors(){assert_eq!(classify("java.lang.OutOfMemoryError: Java heap space").len(),1);assert_eq!(classify("MixinApplyError and UnsupportedClassVersionError").len(),2);}#[test]fn no_raw_data(){assert!(classify("access_token=secret test name").is_empty());}}
 
@@ -47,3 +57,5 @@ pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
  let(_,path)=report.keep().map_err(|e|e.to_string())?;Ok(format!("Local support report: {}",path.display()))
 }
 #[cfg(test)]mod support_tests{use super::*;#[test]fn never_exports_raw_log(){let d=tempfile::tempdir().unwrap();let g=d.path().join("game");let r=d.path().join("report");fs::create_dir(&g).unwrap();fs::write(g.join("venbu-game.log"),b"OutOfMemoryError access_token=PRIVATE server=example.com").unwrap();support_report(&g,&r).unwrap();let p=fs::read_dir(r).unwrap().next().unwrap().unwrap().path();let text=fs::read_to_string(p).unwrap();assert!(text.contains("JVM"));assert!(!text.contains("PRIVATE"));assert!(!text.contains("example.com"));}}
+
+#[cfg(test)]mod universal_tests{use super::*;#[test]fn bounded_numeric_only(){assert!(universal_summary("VENBU_UNIVERSAL heap_mib=300 max_mib=1024 gc_ms=2 window_ms=20000").unwrap().contains("300/1024"));assert!(universal_summary("VENBU_UNIVERSAL heap_mib=900 max_mib=100 gc_ms=2 window_ms=20000").is_none());assert!(universal_summary("VENBU_UNIVERSAL access_token=PRIVATE").is_none());}}
