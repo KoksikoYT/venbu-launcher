@@ -57,7 +57,8 @@ pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
    let key=lib::disabled_base(&name).unwrap_or(&name).to_ascii_lowercase();
    if names.contains(&key)||m.as_ref().is_some_and(|m|!m.ids.is_disjoint(&ids)){skipped.push(name);continue}
    total=total.checked_add(meta.len()).ok_or("Za duży zestaw")?;if total>16*1024*1024*1024||pending.len()>=2000{return Err("Za duży zestaw modów".into())}
-   let dst=stage.join(&name);let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
+   let staged_name=if lib::active_name(&name)&&m.as_ref().is_some_and(lib::foreign_launcher){format!("{name}.disabled")}else{name.clone()};
+   let dst=stage.join(&staged_name);let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
    let mut input=fs::File::open(&p)?;let copied=std::io::copy(&mut std::io::Read::take(&mut input,meta.len()+1),&mut output)?;
    if copied!=meta.len(){return Err("Plik moda zmienił się podczas kopiowania".into())}output.sync_all()?;
    names.insert(key);if let Some(m)=m{ids.extend(m.ids);}pending.push(dst);
