@@ -74,6 +74,14 @@ pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub p
 impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:true}}}
 pub const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 pub fn core_supported(mc:&str,fabric:bool)->bool{fabric&&CORE_TARGETS.contains(&mc)}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum CoreTier{Mapped,Universal,Legacy}
+pub fn core_tier(mc:&str,fabric:bool,java:u64)->CoreTier{
+ if java>=21&&core_supported(mc,fabric){CoreTier::Mapped}
+ else if java>=8{CoreTier::Universal}else{CoreTier::Legacy}
+}
+pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::from_millis(if focused{150}else{750})}
+#[cfg(test)]mod universal_tier_tests{use super::*;#[test]fn no_mapping_guess(){assert_eq!(core_tier("1.21.4",true,21),CoreTier::Mapped);assert_eq!(core_tier("1.21.5",true,21),CoreTier::Universal);assert_eq!(core_tier("1.8.9",false,8),CoreTier::Universal);assert_eq!(core_tier("1.21.4",false,21),CoreTier::Universal);assert_eq!(core_tier("old",false,7),CoreTier::Legacy);}#[test]fn background_polling(){assert!(poll_interval(false)>poll_interval(true));}}
 impl CoreSettings{
  // Persisted settings from previous versions cannot disable managed Core modules.
  pub fn managed()->Self{Self::default()}
