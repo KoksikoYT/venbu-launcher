@@ -99,6 +99,19 @@ impl App {
   });
   ctx.request_repaint();
  }
+
+ fn begin_merge_import(&mut self,sources:Vec<PathBuf>,ctx:&egui::Context){
+  if !self.import_idle()||sources.len()<2{return}
+  self.reset_mods();self.import_result=None;
+  let dst=base().join("imports");let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
+  let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.import_name=Some(format!("{} · Merge ({})",self.dashboard.import_label(&mc),sources.len()));
+  self.status=format!("Scalanie {} instancji w jedną…",sources.len());
+  let worker_ctx=ctx.clone();std::thread::spawn(move||{
+   let result=migration::merge_ready(&sources,&dst,&mc,loader);
+   let _=tx.send(result);worker_ctx.request_repaint();
+  });
+  ctx.request_repaint();
+ }
  fn can_play(&self)->bool{self.game_exit.is_none()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.as_ref().is_some_and(|a|!a.expired())}
  fn play(&mut self){if !self.can_play(){return} self.save();if self.settings_error.is_some(){return}let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let started=std::time::Instant::now();let mut stage=String::from("Przygotowanie");let r=engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));}).map_err(|e|format!("{stage}: {e}")).and_then(|watch|watch.map(|rx|(format!("Uruchomiono proces gry · przygotowanie i kontrola startu: {:.1} s",started.elapsed().as_secs_f64()),rx)).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));let _=tx.send(Event::GameStarted(r));});}
  fn refresh_catalog(&mut self){if self.catalog_rx.is_some(){return}let(tx,rx)=mpsc::channel();self.catalog_rx=Some(rx);std::thread::spawn(move||{let _=tx.send(engine::versions().map_err(|e|e.to_string()));});}fn update_idle(&self)->bool{self.game_exit.is_none()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.update_check_rx.is_none()}
