@@ -30,6 +30,7 @@ pub fn toggle_mod(dir:&Path,path:&Path)->R<PathBuf>{
  let root=root.canonicalize()?;let src=path.canonicalize()?;
  if src.parent()!=Some(root.as_path()){return Err(invalid("Plik nie należy do aktywnego folderu mods"))}
  let name=src.file_name().and_then(|s|s.to_str()).ok_or_else(||invalid("Nieprawidłowa nazwa"))?;
+ if crate::mod_library::describe(&src).is_ok_and(|m|m.ids.contains("venbu_core")){return Err(invalid("Venbu Core jest zarządzany automatycznie"))}
  let dest=root.join(toggle_name(name)?);
  #[cfg(windows)]
  {move_without_replace(&src,&dest)?;Ok(dest)}
