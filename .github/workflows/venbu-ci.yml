@@ -35,7 +35,7 @@ jobs:
       - name: Standalone Java unit tests
         run: |
           New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
-          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java core/src/main/java/pl/venbu/core/PerformanceCoordinator.java tests/CoordinatorTest.java core/src/main/java/pl/venbu/core/WorkBudget.java core/src/main/java/pl/venbu/core/LastLookup.java tests/LookupTest.java
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java core/src/main/java/pl/venbu/core/PerformanceCoordinator.java tests/CoordinatorTest.java core/src/main/java/pl/venbu/core/WorkBudget.java core/src/main/java/pl/venbu/core/LastLookup.java tests/LookupTest.java core/src/main/java/pl/venbu/core/OcclusionManager.java tests/OcclusionTest.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests FrameTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -51,11 +51,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests LookupTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests OcclusionTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.5.0.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.1.jar)) { throw 'Required Core JAR missing' }
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -125,7 +127,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.0.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.1.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -184,7 +186,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.0.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.1.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -193,7 +195,7 @@ jobs:
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($meta.id -ne 'venbu_core' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
-            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','SpriteLookupMixin','ParticleSpriteMixin')) {
+            foreach ($class in @('RenderMixin','DebugHudMixin','AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','ChunkUploadMixin','WorldRenderScopeMixin','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','SpriteLookupMixin','ParticleSpriteMixin','OcclusionManager')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }
