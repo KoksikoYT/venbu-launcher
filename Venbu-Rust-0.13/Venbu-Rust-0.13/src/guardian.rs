@@ -178,27 +178,37 @@ pub fn clean_partial_cache(runtime:&Path)->R<String>{
 #[cfg(not(windows))]pub fn record_game_process(_: &Child,_:&Path)->R<()>{Ok(())}
 #[cfg(not(windows))]pub fn ensure_game_stopped(_:&Path)->R<()>{Ok(())}
 
-// Restore only the minimized top-level window owned by this exact launcher
-// process. This also wakes Windows' event loop when minimized redraws are paused.
-#[cfg(windows)]pub fn restore_launcher_window(){
+// Hide or restore only the top-level window owned by the exact Venbu process.
+// No foreign window or Minecraft process is affected.
+#[cfg(windows)]fn launcher_visibility(show:bool)->bool{
  use std::ffi::c_void;
  #[link(name="user32")]extern "system"{
   fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,param:isize)->i32;
   fn GetWindowThreadProcessId(window:*mut c_void,pid:*mut u32)->u32;
   fn GetWindowTextW(window:*mut c_void,name:*mut u16,max:i32)->i32;
   fn IsIconic(window:*mut c_void)->i32;
+  fn ShowWindow(window:*mut c_void,command:i32)->i32;
   fn ShowWindowAsync(window:*mut c_void,command:i32)->i32;
  }
- extern "system" fn restore(window:*mut c_void,param:isize)->i32{
-  let mut pid=0;unsafe{
+ struct Query{pid:u32,show:bool,found:bool}
+ extern "system" fn visit(window:*mut c_void,param:isize)->i32{
+  let q=unsafe{&mut *(param as *mut Query)};let mut pid=0;unsafe{
    GetWindowThreadProcessId(window,&mut pid);
-   if pid!=param as u32||IsIconic(window)==0{return 1}
+   if pid!=q.pid{return 1}
    let mut title=[0u16;128];let n=GetWindowTextW(window,title.as_mut_ptr(),title.len() as i32);
-   if n>0&&String::from_utf16_lossy(&title[..n as usize])=="Venbu Launcher"{ShowWindowAsync(window,9);return 0}
+   if n>0&&String::from_utf16_lossy(&title[..n as usize])=="Venbu Launcher"{
+    q.found=true;
+    if q.show{ShowWindowAsync(window,if IsIconic(window)!=0{9}else{5});}
+    else{ShowWindow(window,0);}
+    return 0
+   }
   }1
  }
- unsafe{EnumWindows(restore,std::process::id() as isize);}
+ let mut q=Query{pid:std::process::id(),show,found:false};unsafe{EnumWindows(visit,&mut q as *mut Query as isize);}q.found
 }
+#[cfg(windows)]pub fn hide_launcher_window()->bool{launcher_visibility(false)}
+#[cfg(windows)]pub fn restore_launcher_window(){launcher_visibility(true);}
+#[cfg(not(windows))]pub fn hide_launcher_window()->bool{false}
 #[cfg(not(windows))]pub fn restore_launcher_window(){}
 #[cfg(all(test,windows))]mod game_return_tests{use super::*;
  #[test]fn monitor_signals_exact_game_exit(){for expected in [true,false]{let d=tempfile::tempdir().unwrap();let child=std::process::Command::new("cmd.exe").args(["/D","/C",if expected{"exit /b 0"}else{"exit /b 7"}]).spawn().unwrap();let rx=monitor(child,d.path().to_owned());assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().unwrap(),expected);assert!(d.path().join("venbu-process-status.txt").is_file());}}
