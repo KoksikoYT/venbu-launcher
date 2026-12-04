@@ -77,6 +77,7 @@ pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn reversible_names(){assert_eq!(toggle_name("a.jar").unwrap(),"a.jar.disabled");assert_eq!(toggle_name("a.jar.disabled").unwrap(),"a.jar");assert!(toggle_name("a.exe").is_err());}#[test]fn toggle_preserves_bytes_and_removes_old_name(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let src=mods.join("a.jar");fs::write(&src,b"jar contents").unwrap();let disabled=toggle_mod(d.path(),&src).unwrap();assert!(!src.exists());assert_eq!(fs::read(&disabled).unwrap(),b"jar contents");let restored=toggle_mod(d.path(),&disabled).unwrap();assert!(!disabled.exists());assert_eq!(fs::read(restored).unwrap(),b"jar contents");}#[test]fn toggle_never_overwrites(){let root=std::env::temp_dir().join(format!("venbu-test-{}",stamp()));let dir=root.join("mods");fs::create_dir_all(&dir).unwrap();let a=dir.join("a.jar");let b=dir.join("a.jar.disabled");fs::write(&a,b"first").unwrap();fs::write(&b,b"second").unwrap();assert!(toggle_mod(&root,&a).is_err());assert_eq!(fs::read(&a).unwrap(),b"first");assert_eq!(fs::read(&b).unwrap(),b"second");fs::remove_dir_all(root).unwrap();}}
 
+const SNAPSHOT_ROOTS:[&str;10]=["saves","mods","config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"];
 const SNAPSHOT_MAX:u64=8*1024*1024*1024;
 const SNAPSHOT_FILES:usize=100_000;
 fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->R<()>{
@@ -92,14 +93,33 @@ fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->
  }else{return Err(invalid("Niedozwolony typ pliku"))}Ok(())
 }
 pub fn snapshot(dir:&Path,root:&Path)->R<PathBuf>{
- safe(dir)?;fs::create_dir_all(root)?;safe(root)?;let dir=dir.canonicalize()?;let root=root.canonicalize()?;
+ crate::guardian::ensure_game_stopped(dir).map_err(|e|invalid(&e.to_string()))?;safe(dir)?;fs::create_dir_all(root)?;safe(root)?;let dir=dir.canonicalize()?;let root=root.canonicalize()?;
  if root.starts_with(&dir)||dir.starts_with(&root){return Err(invalid("Foldery nie mogą się zawierać"))}
  let dst=root.join(format!("snapshot-{}-{}",std::process::id(),stamp()));fs::create_dir(&dst)?;
  let result=(||->R<()>{let mut files=0;let mut bytes=0;
- for name in ["saves","mods","config","resourcepacks","shaderpacks","options.txt","servers.dat"]{let src=dir.join(name);if src.exists(){snapshot_copy(&src,&dst.join(name),0,&mut files,&mut bytes)?;}}
- fs::write(dst.join("venbu-snapshot.txt"),format!("Files: {files}\nBytes: {bytes}\nRestore manually with Minecraft closed.\n"))?;Ok(())})();
+ for name in SNAPSHOT_ROOTS{let src=dir.join(name);if src.exists(){snapshot_copy(&src,&dst.join(name),0,&mut files,&mut bytes)?;}}
+ fs::write(dst.join("venbu-snapshot.txt"),format!("Files: {files}\nBytes: {bytes}\nRestore as a new independent instance in Venbu.\n"))?;Ok(())})();
  if result.is_err(){let _=fs::remove_dir_all(&dst);}result?;Ok(dst)
 }
 #[cfg(test)]mod snapshot_tests{use super::*;#[test]fn saves_and_settings(){let root=std::env::temp_dir().join(format!("venbu-snapshot-test-{}",stamp()));let game=root.join("game");fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(game.join("saves/world/level.dat"),b"world").unwrap();fs::write(game.join("saves/world/session.lock"),b"lock").unwrap();fs::write(game.join("accounts.json"),b"private").unwrap();let p=snapshot(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("saves/world/level.dat")).unwrap(),b"world");assert!(!p.join("accounts.json").exists());assert!(!p.join("saves/world/session.lock").exists());fs::remove_dir_all(root).unwrap();}}
 
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn backup_preserves_nested_and_disabled_mods(){let root=std::env::temp_dir().join(format!("venbu-polish-backup-{}",stamp()));let game=root.join("game");let mods=game.join("mods/1.21.4");fs::create_dir_all(&mods).unwrap();fs::write(mods.join("a.JAR.OFF"),b"mod").unwrap();fs::write(mods.join("readme.txt"),b"note").unwrap();let p=backup(&game,&root.join("backups")).unwrap();assert_eq!(fs::read(p.join("mods/1.21.4/a.JAR.OFF")).unwrap(),b"mod");assert!(!p.join("mods/1.21.4/readme.txt").exists());fs::remove_dir_all(root).unwrap();}}
+
+ // Restore to a new instance, never replace the user's working worlds.
+pub fn restore_snapshot(source:&Path,root:&Path)->R<PathBuf>{
+ if !safe(source)?.is_dir()||!safe(&source.join("venbu-snapshot.txt"))?.is_file(){return Err(invalid("Wybierz folder kopii snapshot utworzonej przez Venbu"))}
+ fs::create_dir_all(root)?;if !safe(root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog instancji"))}
+ let source=source.canonicalize()?;let root=root.canonicalize()?;
+ if source.starts_with(&root)||root.starts_with(&source){return Err(invalid("Foldery nie mogą się zawierać"))}
+ let stage=tempfile::Builder::new().prefix(".restore-").tempdir_in(&root)?;
+ let mut files=0;let mut bytes=0;
+ for name in SNAPSHOT_ROOTS{let src=source.join(name);if fs::symlink_metadata(&src).is_ok(){snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?;}}
+ if files==0{return Err(invalid("Kopia jest pusta"))}
+ let dest=root.join(format!("instance-restored-{}-{}",std::process::id(),stamp()));
+ fs::rename(stage.path(),&dest)?;Ok(dest)
+}
+#[cfg(test)]mod restore_snapshot_tests{use super::*;#[test]fn restore_creates_independent_copy(){
+ let d=tempfile::tempdir().unwrap();let game=d.path().join("game");fs::create_dir_all(game.join("saves/world")).unwrap();fs::write(game.join("saves/world/level.dat"),b"before").unwrap();
+ let backup=snapshot(&game,&d.path().join("backups")).unwrap();fs::write(game.join("saves/world/level.dat"),b"after").unwrap();
+ let out=restore_snapshot(&backup,&d.path().join("instances")).unwrap();assert_eq!(fs::read(out.join("saves/world/level.dat")).unwrap(),b"before");assert_eq!(fs::read(game.join("saves/world/level.dat")).unwrap(),b"after");
+}}
