@@ -17,6 +17,11 @@ fn export(path:&Path,c:&Config)->Result<(),String>{
  temp.write_all(&data).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;
  temp.persist_noclobber(path).map_err(|e|e.to_string())?;Ok(())
 }
+fn export_snapshot(dir:&Path,c:&Config)->Result<std::path::PathBuf,String>{
+ if !crate::mod_library::plain(dir).is_ok_and(|m|m.is_dir()){return Err("Select a regular destination folder.".into())}
+ let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+ let path=dir.join(format!("venbu-profile-{stamp}.json"));export(&path,c)?;Ok(path)
+}
 fn import(path:&Path)->Result<Profile,String>{
  if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()&&m.len()<=MAX_PROFILE){return Err("Profile must be a regular JSON file up to 16 KiB.".into())}
  let mut bytes=Vec::new();fs::File::open(path).map_err(|e|e.to_string())?.take(MAX_PROFILE+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
@@ -38,6 +43,37 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,label);}});
   if old!=app.cfg.theme{configure_theme(ctx,app.cfg.theme);app.save();ctx.request_repaint();}
   ui.label("Logo i podstawowe elementy marki pozostają w kolorze Venbu Gold.");
+ });
+ ui.add_space(8.);
+ ui_shell::panel(ui,|ui|{
+  ui.heading("Smart FPS");
+  let old=app.cfg.core.target_fps;
+  egui::ComboBox::from_id_salt("smart-fps-target").selected_text(if old==0{"Auto (monitor)".to_owned()}else{format!("{old} FPS")}).show_ui(ui,|ui|{
+   for target in [0u16,30,60,90,120,144,165,180,240,300,360]{ui.selectable_value(&mut app.cfg.core.target_fps,target,if target==0{"Auto (monitor)".to_owned()}else{format!("{target} FPS")});}
+  });
+  if old!=app.cfg.core.target_fps{app.save();}
+  ui.label("Cel adaptacji Core, nie gwarancja FPS ani zmiana limitu gry. Dotyczy obsługiwanych wersji Fabric w profilu Najwięcej FPS.");
+ });
+ ui.add_space(8.);
+ ui_shell::panel(ui,|ui|{
+  ui.heading("CurseForge");
+  ui.label("Wyszukiwanie przez oficjalne API wymaga zatwierdzonego klucza CURSEFORGE_API_KEY w środowisku uruchomienia. Wyniki bez automatycznego pobierania.");
+  ui.horizontal_wrapped(|ui|{
+   ui.text_edit_singleline(&mut app.curse_query);
+   if ui.add_enabled(app.import_idle(),egui::Button::new("Szukaj w CurseForge")).clicked(){
+    let query=app.curse_query.clone();let mc=app.cfg.mc.clone();let loader=if app.cfg.neo{"neoforge"}else if app.cfg.forge{"forge"}else if app.cfg.quilt{"quilt"}else if app.cfg.fabric{"fabric"}else{"vanilla"};
+    app.operation(ctx,"CurseForge search…",move||crate::curseforge::search(&query,&mc,loader));
+   }
+   if ui.button("Otwórz CurseForge").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://www.curseforge.com/minecraft/mc-mods"));}
+  });
+ });
+ ui.add_space(8.);
+ ui_shell::panel(ui,|ui|{
+  ui.heading("Venbu Cloud · folder synchronizowany");
+  ui.label("Ręczne migawki profilu w wybranym folderze synchronizowanym przez użytkownika. Nie jest to hostowana usługa Venbu Cloud. Odtwarzanie przez Importuj ustawienia.");
+  if ui.button("Zapisz migawkę profilu w folderze").clicked(){
+   if let Some(dir)=rfd::FileDialog::new().pick_folder(){app.status=export_snapshot(&dir,&app.cfg).map(|p|format!("Zapisano migawkę profilu: {}",p.display())).unwrap_or_else(|e|e);app.status_open=true;}
+  }
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{

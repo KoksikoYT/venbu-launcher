@@ -469,7 +469,12 @@ pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
  }
  // Preserve a backup before the first reversible rename.
  if !targets.is_empty(){let p=crate::instances::backup(dir,&crate::base().join("backups"))?;report.push(format!("Kopia przed naprawą: {}",p.display()));}
- for (p,name,reason) in targets{match crate::instances::toggle_mod(dir,&p){Ok(_)=>report.push(format!("Wyłączono {name}: {reason}")),Err(e)=>report.push(format!("Nie udało się wyłączyć {name}: {e}"))}}
+ let mut changed=Vec::new();
+ for (p,name,reason) in targets{match crate::instances::toggle_mod(dir,&p){
+  Ok(path)=>{changed.push(path);report.push(format!("Wyłączono {name}: {reason}"));},
+  Err(e)=>{let mut failures=0;for path in changed.iter().rev(){if crate::instances::toggle_mod(dir,path).is_err(){failures+=1;}}
+   return Err(format!("Smart Repair stopped: {e}; rollback failures: {failures}. {}",report.first().map(String::as_str).unwrap_or("")).into());}
+ }}
  if report.is_empty(){report.push("Nie wykryto jednoznacznych konfliktów możliwych do automatycznej naprawy.".into());}
  report.push(dependency_report(dir,mc,loader)?);
  Ok(report.join("\n"))

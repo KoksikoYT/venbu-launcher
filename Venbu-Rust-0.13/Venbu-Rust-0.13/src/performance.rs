@@ -70,8 +70,8 @@ pub fn hardware_summary()->String{
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
-pub struct CoreSettings{pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
-impl Default for CoreSettings{fn default()->Self{Self{modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:true}}}
+pub struct CoreSettings{pub target_fps:u16,pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
+impl Default for CoreSettings{fn default()->Self{Self{target_fps:0,modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:true}}}
 pub const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 pub fn core_supported(mc:&str,fabric:bool)->bool{fabric&&CORE_TARGETS.contains(&mc)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -135,3 +135,6 @@ pub fn consensus_from_log(path:&Path,key:&str)->u8{
 #[cfg(test)]mod consensus_tests{use super::*;#[test]fn repeated_evidence_and_revocation(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=12\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);assert_eq!(consensus_from_log(&p,"wrong"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}#[test]fn headroom(){assert_eq!(plan(64,12,400,None,false).ram,4);assert_eq!(plan(32,24,180,Some(6),false).ram,6);}}
 
 #[cfg(test)]mod heap_start_tests{use super::*;#[test]fn initial_heap_is_bounded_and_headroom_aware(){assert_eq!(plan(64,48,350,Some(12),false).initial,3);assert_eq!(plan(64,12,350,Some(12),false).initial,1);assert_eq!(plan(32,24,20,None,false).initial,1);}}
+
+pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360)}}
+#[cfg(test)]mod fps_target_tests{use super::*;#[test]fn target_is_auto_or_bounded(){assert_eq!(normalize_target(0),0);assert_eq!(normalize_target(1),30);assert_eq!(normalize_target(999),360);assert_eq!(normalize_target(180),180);}}
