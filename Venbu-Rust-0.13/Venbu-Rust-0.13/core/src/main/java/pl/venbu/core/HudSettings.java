@@ -52,15 +52,16 @@ final class HudSettings {
     double oldX=switch(i){case 0->.5;case 1,6->.98;default->.02;};
     double oldY=switch(i){case 0->-1;case 1->.65;case 2->.02;case 3->.09;case 4->.16;case 5->.24;default->.20;};
     if(Math.abs(w.x-oldX)<.00001&&Math.abs(w.y-oldY)<.00001){w.anchored=true;if(w.scale==1)w.scale=defaultWidget(i).scale;}
-    if(i==0)w.opacity=0;else w.opacity=.22f;
+    if(i==0){w.opacity=0;w.outlines=false;}else w.opacity=.22f;
    }}store.layoutVersion=2;
   }
  }
  static Widget defaultWidget(int i){
-  Widget w=new Widget();w.enabled=i==0||i==2||i==7;
+  Widget w=new Widget();w.enabled=i==0||i==1||i==2||i==7;
   w.anchored=true;w.scale=switch(i){case 0->.72f;case 1->.8f;case 7->.85f;default->.8f;};
   w.opacity=(i==0||i==7)?0f:.22f;
   w.x=.5;w.y=.5;
+  if(i==0)w.outlines=false;
   return w;
  }
  private static Profile defaults(){
