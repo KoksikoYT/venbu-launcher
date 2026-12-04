@@ -109,6 +109,9 @@ fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])
  rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
 }
 pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false,false,&[])}
+// Only reuse successful metadata during the same preparation operation. Changed
+// or newly added JARs are always described again. No persistent trust cache.
+pub fn scan_root_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{scan_impl(dir,false,false,previous)}
 pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,true,&[])}
 // Reuse only successful metadata reads for unchanged paths on passive refresh.
 // Explicit refresh and operations that modify files always perform fresh reads.
@@ -336,7 +339,10 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
 
 pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
  if loader=="vanilla"{return Ok(vec![])}
- let rows=scan(dir)?;
+ Ok(preflight_rows(&scan(dir)?,mc,loader))
+}
+pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
+ if loader=="vanilla"{return vec![]}
  let mut ids=std::collections::BTreeMap::<String,String>::new();
  let mut issues=Vec::new();
  for m in rows.iter().filter(|m|m.enabled){
@@ -349,7 +355,7 @@ pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
   }
   for id in &m.ids{if let Some(old)=ids.insert(id.clone(),m.name.clone()){issues.push(format!("Duplikat ID {id}: {old} oraz {}. Rozwiązanie: zostaw tylko jeden zgodny plik JAR; nie usuwaj obu.",m.name));}}
  }
- Ok(issues)
+ issues
 }
 #[cfg(test)]mod preflight_tests{use super::*;
  #[test]fn blocks_exact_mismatch_but_not_unknown(){
@@ -363,7 +369,7 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  let rows=scan(dir)?;
  let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();
  for builtin in ["minecraft","java","fabricloader","quilt_loader","forge","neoforge"]{provided.insert(builtin.into());}
- let mut findings=preflight(dir,mc,loader)?;
+ let mut findings=preflight_rows(&rows,mc,loader);
  for m in rows.iter().filter(|m|m.enabled){
   for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
  }
@@ -433,5 +439,18 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  #[test]fn disable_exact_id_preserve_bytes_and_skip_bulk_enable(){
   let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let foreign=mods.join("custom.jar");jar(&foreign,"ogulniega-mod");jar(&mods.join("ogulniega-unrelated.jar"),"unrelated");let bytes=fs::read(&foreign).unwrap();
   assert_eq!(disable_foreign_launcher(d.path()).unwrap(),vec!["custom.jar".to_owned()]);assert_eq!(fs::read(mods.join("custom.jar.disabled")).unwrap(),bytes);assert!(mods.join("ogulniega-unrelated.jar").exists());assert!(disable_foreign_launcher(d.path()).unwrap().is_empty());enable_compatible(d.path(),"fabric").unwrap();assert!(!foreign.exists());
+ }
+}
+
+#[cfg(test)]mod fast_scan_tests{
+ use super::*;
+ fn jar(path:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn cached_scan_detects_changed_removed_and_added_jars(){
+  let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();jar(&mods.join("a.jar"),"a");jar(&mods.join("b.jar"),"b");
+  let previous=scan(d.path()).unwrap();
+  fs::remove_file(mods.join("b.jar")).unwrap();jar(&mods.join("a.jar"),"a_longer_replacement_id");jar(&mods.join("c.jar"),"c");
+  let fresh=scan_root_cached(d.path(),&previous).unwrap();
+  let ids=fresh.iter().flat_map(|m|m.ids.iter().cloned()).collect::<BTreeSet<_>>();
+  assert_eq!(ids,["a_longer_replacement_id","c"].into_iter().map(str::to_owned).collect());
  }
 }
