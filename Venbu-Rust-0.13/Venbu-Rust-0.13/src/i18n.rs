@@ -10,6 +10,10 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Co nowego?"=>["What’s new?","Was ist neu?","Quoi de neuf ?","¿Qué hay de nuevo?","Novità","Novidades","Yenilikler"],
+ "Historia aktualizacji"=>["Release history","Versionsverlauf","Historique des versions","Historial de versiones","Cronologia versioni","Histórico de versões","Sürüm geçmişi"],
+ "Pokaż starsze wersje"=>["Show older versions","Ältere Versionen","Versions précédentes","Versiones anteriores","Versioni precedenti","Versões anteriores","Eski sürümler"],
+ "Rozumiem"=>["Got it","Verstanden","Compris","Entendido","Ho capito","Entendi","Anladım"],
  "Przegląd"=>["Overview","Übersicht","Vue d’ensemble","Resumen","Panoramica","Visão geral","Genel bakış"],
  "Instancje"=>["Instances","Instanzen","Instances","Instancias","Istanze","Instâncias","Örnekler"],
  "Wersje i konto"=>["Versions & account","Versionen & Konto","Versions et compte","Versiones y cuenta","Versioni e account","Versões e conta","Sürümler ve hesap"],
