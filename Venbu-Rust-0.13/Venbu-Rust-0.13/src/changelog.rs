@@ -5,7 +5,7 @@ struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'st
 const RELEASES:&[Release]=&[
  Release{version:"2.9.12",title:("Motywy i profile offline","Offline themes and profiles"),notes:&[
  ("Usunięto klienta i backend Venbu Cloud oraz opcje synchronizacji.","Removed Venbu Cloud client, backend and synchronization options."),
- ("Dokładne wersje modów Modrinth z kontrolą SHA-1, podgląd importu i przenośne ustawienia.","Exact Modrinth mod versions with SHA-1 checks, import preview and portable settings."),
+ ("Dokładne wersje modów Modrinth z kontrolą SHA-1, podgląd importu oraz eksport ustawień gry i klawiszy bez danych prywatnych.","Exact Modrinth mod versions with SHA-1 checks, import preview and portable game options and keybinds without private data."),
  ("Motywy nawigacji, własna grafika startowa oraz osobny import i eksport motywów.","Navigation themes, custom hero image and standalone theme import/export.")]},
  Release{version:"2.9.11",title:("Profile, motywy i integracje","Profiles, themes and integrations"),notes:&[
  ("Zachowywanie zweryfikowanej poprzedniej wersji EXE i ręczny rollback po aktualizacji.","Retained verified previous executable and manual rollback after an update."),

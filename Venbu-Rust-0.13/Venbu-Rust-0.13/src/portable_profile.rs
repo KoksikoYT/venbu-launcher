@@ -70,6 +70,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   crate::share_mods::controls(app,ui,ctx);
+  ui.separator();crate::game_profile::controls(app,ui,ctx);
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{

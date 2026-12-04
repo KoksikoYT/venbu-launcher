@@ -25,6 +25,7 @@ mod changelog;
 mod portable_profile;
 mod curseforge;
 mod theme;
+mod game_profile;
 mod share_mods;
 use i18n::tr;
 use eframe::egui;

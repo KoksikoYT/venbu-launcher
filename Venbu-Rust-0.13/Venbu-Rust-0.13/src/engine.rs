@@ -439,7 +439,7 @@ pub fn login(id:&str,notify:impl Fn(String),device:impl Fn(DeviceLogin),cancel:&
  Ok(Account{name:name.into(),uuid:uuid.into(),token,expires})
 }
 #[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
-fn write_options(dir:&Path,bytes:&[u8])->R<()>{
+pub(crate) fn write_options(dir:&Path,bytes:&[u8])->R<()>{
  use std::io::Write;
  let dest=dir.join("options.txt");
  match fs::symlink_metadata(&dest){
@@ -450,7 +450,7 @@ fn write_options(dir:&Path,bytes:&[u8])->R<()>{
  let r=(||->R<()>{let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;f.write_all(bytes)?;f.sync_all()?;drop(f);replace_verified(&tmp,&dest)})();
  if r.is_err(){let _=fs::remove_file(tmp);}r
 }
-fn read_options(path:&Path)->R<String>{
+pub(crate) fn read_options(path:&Path)->R<String>{
  if !plain_meta(path)?.is_file(){return Err("Invalid options file".into())}
  let mut data=Vec::new();fs::File::open(path)?.take(2*1024*1024+1).read_to_end(&mut data)?;if data.len()>2*1024*1024{return Err("Options file too large".into())}Ok(String::from_utf8(data)?)
 }
