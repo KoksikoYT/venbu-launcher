@@ -15,6 +15,7 @@ pub struct State{
  merge_all:bool,
  excluded_sources:std::collections::BTreeSet<usize>,
  pub(crate) selection:super::migration::ImportSelection,
+ supplement_existing:bool,
  server_page:usize,
  // Cached read-only status. Do not query the filesystem at frame rate.
  stats:Option<(PathBuf,Instant,Stats)>,
@@ -290,10 +291,10 @@ impl App{
      ui.label(RichText::new(format!("Wersja {} · zamknij poprzednią grę.",self.cfg.mc)).size(12.).color(MUTED));
      ui.horizontal_wrapped(|ui|{let mut sources=vec![chosen.source.clone()];if merge{sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));}
       ui.add_enabled_ui(idle,|ui|{ui.menu_button("Zakres i podgląd",|ui|{
-       let sel=&mut self.dashboard.selection;ui.checkbox(&mut sel.mods,"Mody");ui.checkbox(&mut sel.packs,"Paczki i shadery");ui.checkbox(&mut sel.worlds,"Światy");ui.checkbox(&mut sel.settings,"Konfiguracje i bindy");ui.checkbox(&mut sel.servers,"Serwery");ui.checkbox(&mut sel.other,"Pozostałe dane");
+       let sel=&mut self.dashboard.selection;ui.checkbox(&mut sel.mods,"Mody");ui.checkbox(&mut sel.packs,"Paczki i shadery");ui.checkbox(&mut sel.worlds,"Światy");ui.checkbox(&mut sel.settings,"Konfiguracje i bindy");ui.checkbox(&mut sel.servers,"Serwery");ui.checkbox(&mut sel.other,"Pozostałe dane");ui.label("Pomiń konkretne pozycje (jedna na linię, kategoria/nazwa)");ui.add(egui::TextEdit::multiline(&mut sel.exclusions).desired_rows(3).desired_width(230.).hint_text("mods/example.jar\nresourcepacks/Pack.zip\nsaves/World"));ui.checkbox(&mut self.dashboard.supplement_existing,"Uzupełnij aktywną instancję (bez nadpisywania)");
        if ui.add_enabled(sel.any(),egui::Button::new("Analizuj konflikty przed importem")).clicked(){self.preview_import(sources.clone(),ctx);ui.close_menu();}
       });});
-      let label=if merge{"Scal i importuj"}else{tr("Importuj do Venbu")};if ui_shell::button(ui,label,6,225.,42.,true,idle&&self.dashboard.selection.any()&&(!merge||selected_count>=2)).clicked(){if merge{let mut sources=vec![chosen.source.clone()];sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));self.begin_merge_import(sources,ctx);}else{self.begin_import(chosen.source,ctx);}}if ui.button("Zmień wersję").clicked(){self.dashboard.page=2;}});
+      let label=if self.dashboard.supplement_existing{"Uzupełnij instancję"}else if merge{"Scal i importuj"}else{tr("Importuj do Venbu")};if ui_shell::button(ui,label,6,225.,42.,true,idle&&self.dashboard.selection.any()&&(!merge||selected_count>=2)).clicked(){if self.dashboard.supplement_existing{self.supplement_import(sources,ctx);}else if merge{self.begin_merge_import(sources,ctx);}else{self.begin_import(chosen.source,ctx);}}if ui.button("Zmień wersję").clicked(){self.dashboard.page=2;}});
     }
    }
   });
