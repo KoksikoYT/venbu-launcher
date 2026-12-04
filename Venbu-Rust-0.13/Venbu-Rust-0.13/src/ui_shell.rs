@@ -37,7 +37,7 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
  let p=ui.painter_at(rect);
  let accent=crate::theme::accent(ui.ctx());
- let hover=ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.12);
+ let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.12)}else if enabled&&response.hovered(){1.0}else{0.0};
  let base=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{accent}else{egui::Color32::from_rgb(32,33,36)};
  let target=if !enabled{base}else if selected{accent.gamma_multiply(1.12)}else{egui::Color32::from_rgb(48,49,53)};
  let mix=|a:u8,b:u8|((a as f32+(b as f32-a as f32)*hover).round())as u8;
@@ -126,7 +126,8 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
   for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),49.),egui::Sense::click());let p=ui.painter_at(rect);
    let active=app.tab==i;let accent=crate::theme::accent(ctx);let color=if active{crate::theme::ink(accent)}else{egui::Color32::from_rgb(224,225,230)};
-   if active||response.hovered(){p.rect_filled(rect,9.,if active{accent}else{ui.visuals().widgets.hovered.bg_fill});}
+   let hovered=response.hovered()&&!active;let alpha=if crate::theme::motion(ctx){ctx.animate_bool_with_time(response.id.with("nav-hover"),hovered,0.12)}else if hovered{1.0}else{0.0};
+   if active{p.rect_filled(rect,9.,accent);}else if alpha>0.0{p.rect_filled(rect,9.,ui.visuals().widgets.hovered.bg_fill.gamma_multiply(alpha));}
    draw_icon(&p,egui::pos2(rect.left()+25.,rect.center().y),i,color,22.);
    fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+48.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,17.,color,true);
    if response.clicked(){app.tab=i;}
@@ -142,7 +143,7 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
  });
 }
 pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
- let width=((ui.available_width()-ui.spacing().item_spacing.x*labels.len().saturating_sub(1) as f32)/labels.len().max(1) as f32).min(245.);
+ let width=((ui.available_width()-ui.spacing().item_spacing.x*labels.len().saturating_sub(1) as f32)/labels.len().max(1) as f32).clamp(24.,245.);
  ui.horizontal(|ui|{for (i,label) in labels.iter().enumerate(){if button(ui,label,usize::MAX,width,40.,*page==i,true).clicked(){*page=i;}}});ui.add_space(9.);
 }
 pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,usize){

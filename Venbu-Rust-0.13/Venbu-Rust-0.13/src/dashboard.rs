@@ -32,7 +32,7 @@ fn heading(ui:&mut egui::Ui,name:&str,description:&str){
  ui.label(RichText::new(tr(name)).size(20.).strong());ui.label(RichText::new(tr(description)).size(13.).color(MUTED));ui.add_space(7.);
 }
 fn tab(ui:&mut egui::Ui,selected:bool,label:&str)->egui::Response{
- let button=egui::Button::new(RichText::new(label).size(14.).strong().color(if selected{GOLD}else{Color32::from_rgb(224,226,231)})).fill(if selected{Color32::from_rgb(48,40,18)}else{Color32::from_rgb(28,30,35)}).stroke(egui::Stroke::new(1.,if selected{GOLD}else{Color32::from_rgb(51,53,59)})).min_size(egui::vec2(110.,34.));
+ let accent=super::theme::accent(ui.ctx());let button=egui::Button::new(RichText::new(label).size(14.).strong().color(if selected{super::theme::ink(accent)}else{Color32::from_rgb(224,226,231)})).fill(if selected{accent}else{ui.visuals().widgets.inactive.bg_fill}).stroke(egui::Stroke::new(1.,if selected{accent}else{ui.visuals().widgets.inactive.bg_stroke.color})).min_size(egui::vec2(110.,34.));
  ui.add(button)
 }
 fn short_status(ui:&mut egui::Ui,value:&str){
@@ -132,7 +132,7 @@ impl App{
   }
   ctx.request_repaint_after(Duration::from_secs(10));
   ui_shell::panel(ui,|ui|{
-   ui.heading(tr("Szybkie akcje"));ui.add_space(5.);
+   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.can_play(){"Gotowy do gry"}else{"Sprawdź konto i stan instancji"});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),"Dostępna aktualizacja");}});ui.add_space(5.);
    let w=(ui.available_width()-ui.spacing().item_spacing.x*2.)/3.;
    ui.horizontal(|ui|{
     if ui_shell::button(ui,tr("Import z launchera"),6,w,49.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
@@ -145,7 +145,7 @@ impl App{
    ui_shell::panel(&mut cols[0],|ui|{
     ui.set_min_height(228.);ui.heading(tr("Wydajność"));ui.separator();
     if let Some(report)=self.dashboard.stats.as_ref().filter(|(p,_,_)|p==&active).and_then(|(_,_,s)|s.report.as_ref()){
-     if let Some((fps,p95))=report.current.last(){ui.horizontal(|ui|{ui.label(RichText::new(format!("{fps:.0}")).size(34.).strong().color(GOLD));ui.vertical(|ui|{ui.label("FPS · ostatnia próbka");ui.label(RichText::new(format!("p95 {p95:.1} ms")).size(12.).color(MUTED));});});}
+     if let Some((fps,p95))=report.current.last(){ui.horizontal(|ui|{ui.label(RichText::new(format!("{fps:.0}")).size(34.).strong().color(super::theme::accent(ctx)));ui.vertical(|ui|{ui.label("FPS · ostatnia próbka");ui.label(RichText::new(format!("p95 {p95:.1} ms")).size(12.).color(MUTED));});});}
      super::performance_chart(ui,"FPS",&report.current,&[],0);
     }else{
      ui.label(RichText::new("— FPS").size(34.).strong().color(MUTED));ui.label("Brak pomiarów z gry.");
@@ -160,12 +160,12 @@ impl App{
      let (r,_)=ui.allocate_exact_size(egui::vec2(18.,24.),egui::Sense::hover());ui_shell::draw_icon(&ui.painter_at(r),r.center(),7,GOLD,16.);
      ui.add(egui::Label::new(RichText::new(event).size(14.)).truncate()).on_hover_text(event);
     });ui.separator();}}
-    if ui.button(tr("Szczegóły")).clicked(){self.status_open=true;}
+    if ui.button("Centrum powiadomień").clicked(){self.notifications.open=true;}
    });
    ui_shell::panel(&mut cols[2],|ui|{
     ui.set_min_height(228.);ui.heading(tr("Profil gry"));ui.separator();
     ui.horizontal(|ui|{ui.image((self.grass_art.id(),egui::vec2(48.,48.)));ui.vertical(|ui|{ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).strong()).truncate()).on_hover_text(active.display().to_string());ui.label(RichText::new(&self.cfg.mc).size(13.).color(MUTED));});});
-    ui.label(RichText::new(format!("{} aktywnych plików JAR",self.dashboard.mod_count_label(&active))).color(GOLD));
+    ui.label(RichText::new(format!("{} aktywnych plików JAR",self.dashboard.mod_count_label(&active))).color(super::theme::accent(ctx)));
     let w=ui.available_width();
     if ui_shell::button(ui,tr("Zmień instancję"),1,w,38.,false,true).clicked(){self.dashboard.page=1;}
     if ui_shell::button(ui,tr("Wersje i konto"),8,w,38.,false,true).clicked(){self.dashboard.page=2;}
