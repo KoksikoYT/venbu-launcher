@@ -560,7 +560,8 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
 
   let foreign=crate::mod_library::foreign_launcher_paths(dir)?;
   if !foreign.is_empty(){
-   if !crate::mod_sets::owned_import(dir,&crate::base().join("imports")){return Err(crate::mod_library::foreign_launcher_help(dir,&foreign).into())}
+   if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err(crate::mod_library::foreign_launcher_help(dir,&foreign).into())}
+   crate::guardian::ensure_game_stopped(dir)?;
    let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
    progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));
   }
