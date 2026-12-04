@@ -68,10 +68,16 @@ fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:impl FnOnce(
   let mut output=if owns_temp{fs::OpenOptions::new().write(true).append(resume).truncate(!resume).open(&tmp)?}else{let f=fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;owns_temp=true;f};
   use std::io::Write;
   let mut bytes=if resume{offset}else{0};let before=bytes;
-  loop{let n=response.read(buf).map_err(|_|"Incomplete download")?;if n==0{break}bytes+=n as u64;if bytes>2*1024*1024*1024||total.is_some_and(|t|bytes>t){return Err("Download exceeds size limit".into())}output.write_all(&buf[..n])?;}
+  // Hash bytes as they arrive. A resumed transfer still verifies the complete
+  // assembled file; no checksum or size check is skipped.
+  let mut hasher=(!resume&&!hash.is_empty()).then(Sha1::new);
+  loop{let n=response.read(buf).map_err(|_|"Incomplete download")?;if n==0{break}bytes+=n as u64;if bytes>2*1024*1024*1024||total.is_some_and(|t|bytes>t){return Err("Download exceeds size limit".into())}output.write_all(&buf[..n])?;if let Some(h)=&mut hasher{h.update(&buf[..n]);}}
   if expected.is_some_and(|n|n!=bytes-before)||total.is_some_and(|n|n!=bytes){return Err("Incomplete download".into())}
   output.sync_all()?;drop(output);
-  if !hash.is_empty()&&!file_hash_buffer(&tmp,buf)?.eq_ignore_ascii_case(hash){fs::remove_file(&tmp)?;owns_temp=false;total=size;return Err("SHA1 mismatch".into())}
+  if !hash.is_empty(){
+   let actual=match hasher{Some(h)=>format!("{:x}",h.finalize()),None=>file_hash_buffer(&tmp,buf)?};
+   if !actual.eq_ignore_ascii_case(hash){fs::remove_file(&tmp)?;owns_temp=false;total=size;return Err("SHA1 mismatch".into())}
+  }
   replace_verified(&tmp,p)?;owns_temp=false;Ok(())
  })();
  match result{
