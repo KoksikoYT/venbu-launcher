@@ -1,5 +1,5 @@
 plugins { id 'fabric-loom' version '1.9.2' }
-version = '1.5.3'
+version = '1.5.4'
 def mc = providers.gradleProperty('mc').getOrElse('1.21.4')
 def yarn = providers.gradleProperty('yarn').getOrElse('1.21.4+build.8')
 def javaMajor = providers.gradleProperty('javaMajor').getOrElse('21').toInteger()
@@ -27,10 +27,6 @@ if (mc in ['1.20.6', '1.21', '1.21.1']) {
   from('src/main/java')
   into(adapted)
   filteringCharset = 'UTF-8'
-  filesMatching('**/VenbuHud.java') { filter { line -> line.replace("drawStackOverlay(", "drawItemInSlot(") } }
-  if (mc == "1.20.6") {
-   filesMatching('**/HudMixin.java') { filter { line -> line.replace("import net.minecraft.client.render.RenderTickCounter;", "").replace("RenderTickCounter ticks", "float ticks") } }
-  }
   filesMatching('**/RenderMixin.java') {
    filter { line -> line.replace('import net.minecraft.particle.ParticlesMode;', 'import net.minecraft.client.option.ParticlesMode;') }
   }
@@ -57,9 +53,3 @@ tasks.register('universalAgent', Jar) {
 }
 tasks.named('build') { dependsOn tasks.named('universalAgent') }
 
-tasks.register('hudLayoutCheck', JavaExec) {
- dependsOn tasks.named('testClasses')
- classpath = files(sourceSets.main.output, sourceSets.test.output)
- mainClass = 'pl.venbu.core.HudLayoutTest'
-}
-tasks.named('check') { dependsOn tasks.named('hudLayoutCheck') }

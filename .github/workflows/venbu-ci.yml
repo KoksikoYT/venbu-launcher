@@ -68,7 +68,7 @@ jobs:
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.5.3.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.4.jar)) { throw 'Required Core JAR missing' }
           if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
       - name: Smoke test universal JVM diagnostics
         run: |
@@ -158,7 +158,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.3.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.4.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -248,7 +248,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.3.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.4.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -262,10 +262,11 @@ jobs:
             $reader=[IO.StreamReader]::new($mixEntry.Open())
             try { $mix=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($mix.package -ne 'pl.venbu.core.mixin' -or $mix.plugin -ne 'pl.venbu.core.CoreMixinPlugin') { throw 'Core Mixin package must not include ordinary classes' }
-            $expectedMixins=@('CrashReportMixin','ModManagerMixin','HudMixin','CpsMixin','RenderMixin','DebugHudMixin','ChunkUploadMixin','WorldRenderScopeMixin','SpriteLookupMixin','ParticleSpriteMixin')
+            $expectedMixins=@('CrashReportMixin','ModManagerMixin','RenderMixin','DebugHudMixin','ChunkUploadMixin','WorldRenderScopeMixin','SpriteLookupMixin','ParticleSpriteMixin')
             if ($mix.client.Count -ne $expectedMixins.Count) { throw 'Unexpected Mixin count' }
+            foreach ($removed in @('HudRuntime','VenbuHud','HudEditorScreen','HudSettings','HudLayout','mixin/HudMixin','mixin/CpsMixin')) { if ($zip.GetEntry("pl/venbu/core/$removed.class")) { throw "Removed Venbu HUD class present: $removed" } }
             foreach ($class in $expectedMixins) { if ($class -notin $mix.client -or !$zip.GetEntry("pl/venbu/core/mixin/$class.class") -or $zip.GetEntry("pl/venbu/core/$class.class")) { throw "Invalid Mixin placement: $class" } }
-            foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','OcclusionManager','HudRuntime','VenbuModManagerScreen','HudEditorScreen','HudSettings','VenbuHud','HudLayout')) {
+            foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','OcclusionManager','ModManagerRuntime','VenbuModManagerScreen')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }

@@ -4,21 +4,25 @@ const TARGETS:&[&str]=crate::performance::CORE_TARGETS;
 fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  let mut z=zip::ZipArchive::new(input)?;
  let meta:serde_json::Value={let f=z.by_name("fabric.mod.json")?;serde_json::from_reader(f.take(1024*1024))?};
- if meta["id"]!="venbu_core"||meta["version"]!="1.5.3"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
+ if meta["id"]!="venbu_core"||meta["version"]!="1.5.4"||meta["depends"]["minecraft"]!=version{return Err("Invalid Core metadata".into())}
  let config:serde_json::Value=serde_json::from_reader(z.by_name("venbu.mixins.json")?.take(65536))?;
  if config["package"]!="pl.venbu.core.mixin"||config["plugin"]!="pl.venbu.core.CoreMixinPlugin"{return Err("Invalid Core mixin package isolation".into())}
  let list=config["client"].as_array().ok_or("Missing Core mixin list")?;
- let mixins=["CrashReportMixin","ModManagerMixin","HudMixin","CpsMixin","RenderMixin","DebugHudMixin","ChunkUploadMixin","WorldRenderScopeMixin","SpriteLookupMixin","ParticleSpriteMixin"];
+ let mixins=["CrashReportMixin","ModManagerMixin","RenderMixin","DebugHudMixin","ChunkUploadMixin","WorldRenderScopeMixin","SpriteLookupMixin","ParticleSpriteMixin"];
  if list.len()!=mixins.len()||!mixins.iter().all(|c|list.iter().any(|v|v.as_str()==Some(*c))){return Err("Invalid Core mixin list".into())}
  for class in mixins{let name=format!("pl/venbu/core/mixin/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core mixin class".into())}}
- for class in ["AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","OcclusionManager","HudRuntime","VenbuModManagerScreen","HudEditorScreen","HudSettings","VenbuHud","HudLayout"]{
+ for class in ["AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","OcclusionManager","ModManagerRuntime","VenbuModManagerScreen"]{
   let name=format!("pl/venbu/core/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core helper class".into())}
+ }
+ for class in ["HudRuntime","VenbuHud","HudEditorScreen","HudSettings","HudLayout","mixin/HudMixin","mixin/CpsMixin"]{
+  let path=format!("pl/venbu/core/{class}.class");
+  if z.by_name(&path).is_ok(){return Err("Removed Venbu HUD class present".into())}
  }
  Ok(())
 }
 pub fn run()->R<()>{
  let exe=std::env::current_exe()?;
- check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.3.jar")),"1.21.4")?;
+ check_jar(Cursor::new(include_bytes!("../core/build/libs/venbu-core-1.5.4.jar")),"1.21.4")?;
  let core=crate::updater::core_directory(&exe)?;
  if core.exists(){for v in TARGETS{check_jar(fs::File::open(core.join(format!("venbu-core-{v}.jar")))?,v)?;}}
  let mut agent=zip::ZipArchive::new(Cursor::new(include_bytes!("../core/build/libs/venbu-universal-agent.jar")))?;

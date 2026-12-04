@@ -12,7 +12,7 @@ public final class CoreMixinPlugin implements IMixinConfigPlugin {
  public String getRefMapperConfig(){return null;}
  public boolean shouldApplyMixin(String target,String mixin){
   if(Boolean.getBoolean("venbu.safeMode"))return false;
-  if(mixin.endsWith(".CrashReportMixin")||mixin.endsWith(".ModManagerMixin")||mixin.endsWith(".HudMixin")||mixin.endsWith(".CpsMixin"))return true;
+  if(mixin.endsWith(".CrashReportMixin")||mixin.endsWith(".ModManagerMixin"))return true;
   boolean adaptive=Boolean.getBoolean("venbu.adaptive");
   boolean metrics=Boolean.getBoolean("venbu.metrics");
   if(mixin.endsWith(".RenderMixin"))return adaptive||metrics;

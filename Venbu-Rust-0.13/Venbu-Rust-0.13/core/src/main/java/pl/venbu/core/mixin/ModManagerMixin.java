@@ -19,6 +19,6 @@ public abstract class ModManagerMixin {
   if(key!=GLFW.GLFW_KEY_RIGHT_SHIFT||action!=GLFW.GLFW_PRESS||(modifiers&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SUPER))!=0)return;
   MinecraftClient mc=MinecraftClient.getInstance();
   if(mc==null||!mc.isWindowFocused()||mc.getWindow()==null||window!=mc.getWindow().getHandle())return;
-  if(HudRuntime.toggleManager(mc))ci.cancel();
+  if(ModManagerRuntime.toggleManager(mc))ci.cancel();
  }
 }
