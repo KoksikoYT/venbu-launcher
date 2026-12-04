@@ -192,7 +192,8 @@ pub fn repair_packs(source:&Path,game:&Path,mc:&str)->Result<String,String>{
  };run().map_err(|e|e.to_string())
 }
 #[cfg(test)]pub fn import(src:&Path,root:&Path)->Result<(usize,PathBuf),String>{import_version(src,root,"1.21.4")}
-pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),String>{
+pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),String>{import_version_selected(src,root,mc,&ImportSelection::default())}
+fn import_version_selected(src:&Path,root:&Path,mc:&str,selection:&ImportSelection)->Result<(usize,PathBuf),String>{
  let run=||->io::Result<(usize,PathBuf)>{
  fs::create_dir_all(root).map_err(|e|context(e,"Tworzenie katalogu importów Venbu",root))?;
  if !safe_meta(root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog importów Venbu"))}
@@ -215,6 +216,7 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
   if excluded(&lower)||matches!(lower.as_str(),"assets"|"libraries"|"natives"|"runtime"|"java"|"jre"|"cache"|"webcache2"|"launcher"|"installers"|"venbu-game.log"|"venbu-game.previous.log"){
    skipped.push(name.to_string_lossy().into_owned());continue;
   }
+  if !selection.includes(&lower){skipped.push(format!("Pominięto na życzenie: {}",name.to_string_lossy()));continue;}
   let p=if lower=="mods"{chosen.as_ref().map(|(_,p)|p.clone()).unwrap_or_else(||entry.path())}else{entry.path()};
   let target=stage.join(&name);let before=(n,bytes);
   if let Err(e)=copy(&p,&target,0,&mut n,&mut bytes,&mut skipped){
@@ -227,16 +229,16 @@ pub fn import_version(src:&Path,root:&Path,mc:&str)->Result<(usize,PathBuf),Stri
  }
  // Preserve original version-set tree when importing a selected nested mod folder,
  // without making other incompatible sets active.
- if chosen.is_some(){
+ if chosen.is_some()&&selection.mods{
   copy(&src.join("mods"),&stage.join("venbu-imported-mod-sets"),0,&mut n,&mut bytes,&mut skipped)?;
  }
  // Merge only the selected version's nested packs into the directory Minecraft reads.
  let selected=chosen.as_ref().map(|(_,p)|p.as_path());let version=selected_version(&src,selected,mc);
  let mut extra_packs=0;
- for source in pack_sources(&src,selected,&version){match merge_pack_tree(&source,&stage.join("resourcepacks"),&version,&mut n,&mut bytes,&mut skipped){Ok(count)=>extra_packs+=count,Err(e)=>skipped.push(format!("Nie udało się odzyskać wszystkich zagnieżdżonych paczek z {}: {e}",source.display()))}}
+ if selection.packs{for source in pack_sources(&src,selected,&version){match merge_pack_tree(&source,&stage.join("resourcepacks"),&version,&mut n,&mut bytes,&mut skipped){Ok(count)=>extra_packs+=count,Err(e)=>skipped.push(format!("Nie udało się odzyskać wszystkich zagnieżdżonych paczek z {}: {e}",source.display()))}}}
  // Only normalize options when a valid pack was recovered or the source uses
  // a version-specific options file. Root-level ordinary imports stay byte exact.
- if extra_packs>0||selected.is_some(){match version_options(&src,selected,&version).and_then(|options|match options{Some(text)=>write_pack_options(&stage,&text,false),None=>Ok(false)}){Ok(_)=>{},Err(e)=>skipped.push(format!("Nie udało się odtworzyć aktywacji paczek: {e}"))}}
+ if selection.settings&&(extra_packs>0||selected.is_some()){match version_options(&src,selected,&version).and_then(|options|match options{Some(text)=>write_pack_options(&stage,&text,false),None=>Ok(false)}){Ok(_)=>{},Err(e)=>skipped.push(format!("Nie udało się odtworzyć aktywacji paczek: {e}"))}}
  if n==0{return Err(invalid("Nie znaleziono plików gry do skopiowania."))}
  let disabled=crate::mod_library::disable_foreign_launcher(&stage).map_err(|e|invalid(&format!("Nie udało się odłączyć moda poprzedniego launchera: {e}")))?;
  for name in disabled{skipped.push(format!("Wyłączono (zachowano plik): {name}"));}
@@ -332,8 +334,9 @@ pub struct ImportOutcome{
  pub loader:Option<&'static str>,
  pub notes:Vec<String>,
 }
-pub fn import_ready(source:&Path,root:&Path,mc:&str)->Result<ImportOutcome,String>{
- let(files,path)=import_version(source,root,mc)?;
+pub fn import_ready(source:&Path,root:&Path,mc:&str)->Result<ImportOutcome,String>{import_selected(source,root,mc,&ImportSelection::default())}
+pub fn import_selected(source:&Path,root:&Path,mc:&str,selection:&ImportSelection)->Result<ImportOutcome,String>{
+ let(files,path)=import_version_selected(source,root,mc,selection)?;
  let mut notes=Vec::new();
  // Use only an unambiguous version group in the new Venbu-owned copy.
  match crate::mod_sets::folders(&path){
@@ -373,7 +376,8 @@ pub fn import_ready(source:&Path,root:&Path,mc:&str)->Result<ImportOutcome,Strin
 
 // Merge a user-confirmed list into one new owned instance. All work happens in
 // temporary directories beside the final destination; the source games are read only.
-pub fn merge_ready(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str)->Result<ImportOutcome,String>{
+pub fn merge_ready(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str)->Result<ImportOutcome,String>{merge_selected(sources,root,mc,preferred_loader,&ImportSelection::default())}
+pub fn merge_selected(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str,selection:&ImportSelection)->Result<ImportOutcome,String>{
  use std::collections::{BTreeMap,BTreeSet};
  use crate::mod_library as lib;
  let run=||->io::Result<ImportOutcome>{
@@ -398,7 +402,7 @@ pub fn merge_ready(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str)-
   let mut options=BTreeMap::<String,String>::new();let mut order=Vec::<String>::new();let mut option_extras=Vec::<String>::new();
   for (index,source) in unique.iter().enumerate(){
    let number=index+1;
-   let imported=import_ready(source,&normalized,mc).map_err(|e|invalid(&format!("Instancja {number}: {e}")))?;
+   let imported=import_selected(source,&normalized,mc,selection).map_err(|e|invalid(&format!("Instancja {number}: {e}")))?;
    let game=imported.path;
    report.push(format!("Źródło {number}: {}",source.display()));
    report.extend(imported.notes);
@@ -413,7 +417,7 @@ pub fn merge_ready(sources:&[PathBuf],root:&Path,mc:&str,preferred_loader:&str)-
       .or_else(||["fabric","quilt","forge","neoforge"].into_iter().find(|l|candidates.clone().any(|m|lib::supports(m,l))))
     });
    }
-   fs::create_dir_all(stage.join("mods"))?;
+   if selection.mods{fs::create_dir_all(stage.join("mods"))?;}
    // Root mods win over nested candidates. Retain every rejected file outside
    // the runtime mods directory rather than replacing an existing working JAR.
    let mut rows=rows;rows.sort_by_key(|m|(!lib::is_root_mod(&game,m),!m.enabled,m.path.clone()));
@@ -584,3 +588,49 @@ fn merge_tree(src:&Path,dst:&Path,archive:&Path,game:&Path,depth:u8,files:&mut u
   let root=d.path().join("imports");assert!(merge_ready(&[a.clone(),a.clone()],&root,"1.21.4","fabric").is_err());assert!(merge_ready(&[a,d.path().join("missing")],&root,"1.21.4","fabric").is_err());assert_eq!(fs::read_dir(root).unwrap().count(),0);
  }
 }
+
+#[derive(Clone,Debug)]
+pub struct ImportSelection{pub mods:bool,pub packs:bool,pub worlds:bool,pub settings:bool,pub servers:bool,pub other:bool}
+impl Default for ImportSelection{fn default()->Self{Self{mods:true,packs:true,worlds:true,settings:true,servers:true,other:true}}}
+impl ImportSelection{
+ fn includes(&self,name:&str)->bool{match name{
+  "mods"|"venbu-imported-mod-sets"=>self.mods,
+  "resourcepacks"|"texturepacks"|"shaderpacks"=>self.packs,
+  "saves"=>self.worlds,
+  "config"|"defaultconfigs"|"options.txt"|"optionsof.txt"|"optionsshaders.txt"=>self.settings,
+  "servers.dat"|"servers.dat_old"=>self.servers,
+  _=>self.other
+ }}
+ pub fn any(&self)->bool{self.mods||self.packs||self.worlds||self.settings||self.servers||self.other}
+}
+pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection)->Result<String,String>{
+ use std::collections::BTreeMap;
+ let mut out=Vec::new();let mut ids=BTreeMap::<String,String>::new();let mut names=BTreeMap::<String,String>::new();
+ if sources.is_empty()||sources.len()>64{return Err("Wybierz od 1 do 64 źródeł".into())}
+ for (i,src) in sources.iter().enumerate(){
+  let game=game_root(src,mc).map_err(|e|e.to_string())?;
+  out.push(format!("Źródło {}: {}",i+1,game.display()));
+  for n in ROOTS{if selection.includes(n)&&safe_meta(&game.join(n)).is_ok(){out.push(format!("  + {n}"));}}
+  if selection.mods{
+   for m in crate::mod_library::scan_all(&game).map_err(|e|e.to_string())?{
+    if !m.enabled{continue}
+    let mut why=Vec::new();
+    if m.error.is_some(){why.push("nieczytelne metadane".to_owned());}
+    if crate::mod_library::foreign_launcher(&m){why.push("integracja innego launchera".into());}
+    if crate::mod_library::version_compatibility(&m,mc)==Some(false){why.push(format!("wymaga innej wersji niż {mc}"));}
+    if !m.loaders.is_empty()&&!crate::mod_library::supports(&m,loader){why.push(format!("niezgodny loader: {loader}"));}
+    let label=format!("{}: {}",i+1,m.name);
+    if let Some(old)=names.insert(m.name.to_ascii_lowercase(),label.clone()){why.push(format!("duplikat nazwy: {old}"));}
+    for id in &m.ids{if let Some(old)=ids.insert(id.clone(),label.clone()){why.push(format!("duplikat ID {id}: {old}"));}}
+    if !why.is_empty(){out.push(format!("  ! {} — {}",m.name,why.join("; ")));}
+    if out.len()>=2000{out.push("Raport ograniczony do 2000 pozycji.".into());return Ok(out.join("\n"))}
+   }
+  }
+ }
+ out.push("Podgląd jest odczytem metadanych. Scalanie zachowa konflikty poza aktywnym zestawem; nie potwierdza pełnej zgodności runtime.".into());Ok(out.join("\n"))
+}
+#[cfg(test)]mod selection_tests{use super::*;#[test]fn selected_categories_preserve_source(){
+ let d=tempfile::tempdir().unwrap();let src=d.path().join("src");fs::create_dir_all(src.join("saves/world")).unwrap();fs::write(src.join("saves/world/level.dat"),b"world").unwrap();fs::write(src.join("options.txt"),b"key_key.jump:key.keyboard.space").unwrap();
+ let sel=ImportSelection{worlds:false,..Default::default()};let result=import_selected(&src,&d.path().join("imports"),"1.21.4",&sel).unwrap();
+ assert!(!result.path.join("saves").exists());assert!(result.path.join("options.txt").is_file());assert!(src.join("saves/world/level.dat").is_file());
+}}
