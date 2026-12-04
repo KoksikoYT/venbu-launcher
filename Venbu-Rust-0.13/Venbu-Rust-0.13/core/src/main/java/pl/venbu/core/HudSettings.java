@@ -115,11 +115,12 @@ final class HudSettings {
   finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(Exception ignored){}}
  }
  static void resetWidget(MinecraftClient mc,int i){get(mc).widgets.put(KEYS[i],defaultWidget(i));}
- static int scaledWidth(Widget w,int i){return HudLayout.width(i,w.scale);}
- static int scaledHeight(Widget w,int i){return HudLayout.height(i,w.scale);}
- static int x(Widget w,int i,int screen){return HudLayout.x(i,screen,w.scale,w.anchored,w.x);}
- static int y(Widget w,int i,int screen){return HudLayout.y(i,screen,w.scale,w.anchored,w.y);}
+ static float renderScale(Widget w,int i,int sw,int sh){return HudLayout.fitScale(i,w.scale,sw,sh);}
+ static int scaledWidth(Widget w,int i,int sw,int sh){return HudLayout.width(i,renderScale(w,i,sw,sh));}
+ static int scaledHeight(Widget w,int i,int sw,int sh){return HudLayout.height(i,renderScale(w,i,sw,sh));}
+ static int x(Widget w,int i,int sw,int sh){return HudLayout.x(i,sw,renderScale(w,i,sw,sh),w.anchored,w.x);}
+ static int y(Widget w,int i,int sw,int sh){return HudLayout.y(i,sh,renderScale(w,i,sw,sh),w.anchored,w.y);}
  static void move(Widget w,int i,int sw,int sh,double x,double y){
-  w.anchored=false;w.x=HudLayout.normalized(x,sw,scaledWidth(w,i));w.y=HudLayout.normalized(y,sh,scaledHeight(w,i));
+  w.anchored=false;w.x=HudLayout.normalized(x,sw,scaledWidth(w,i,sw,sh));w.y=HudLayout.normalized(y,sh,scaledHeight(w,i,sw,sh));
  }
 }
