@@ -331,12 +331,12 @@ pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
  for m in rows.iter().filter(|m|m.enabled){
   // Managed Core is checked and replaced by its own receipt-based installer.
   if m.ids.contains("venbu_core"){continue}
-  if !m.loaders.is_empty()&&!supports(m,loader){issues.push(format!("{}: inny modloader",m.name));}
+  if !m.loaders.is_empty()&&!supports(m,loader){issues.push(format!("Plik: {} | Problem: niewłaściwy modloader. Mod: {}; wybrano: {loader}. Rozwiązanie: pobierz wariant dla {loader} lub wyłącz ten plik.",m.name,m.loaders.iter().cloned().collect::<Vec<_>>().join(", ")));}
   // Restrict hard version checks to exact requirements; compound ranges may differ by loader.
   if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){
-   issues.push(format!("{}: wymaga Minecraft {}",m.name,m.mc_rules.join(" lub ")));
+   issues.push(format!("Plik: {} | Problem: wymaga Minecraft {}, wybrano {mc}. Rozwiązanie: zainstaluj wersję moda dla {mc} lub wyłącz plik.",m.name,m.mc_rules.join(" lub ")));
   }
-  for id in &m.ids{if let Some(old)=ids.insert(id.clone(),m.name.clone()){issues.push(format!("Duplikat {id}: {old}, {}",m.name));}}
+  for id in &m.ids{if let Some(old)=ids.insert(id.clone(),m.name.clone()){issues.push(format!("Duplikat ID {id}: {old} oraz {}. Rozwiązanie: zostaw tylko jeden zgodny plik JAR; nie usuwaj obu.",m.name));}}
  }
  Ok(issues)
 }
@@ -354,9 +354,10 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  for builtin in ["minecraft","java","fabricloader","quilt_loader","forge","neoforge"]{provided.insert(builtin.into());}
  let mut findings=preflight(dir,mc,loader)?;
  for m in rows.iter().filter(|m|m.enabled){
-  for id in m.required.difference(&provided){findings.push(format!("{}: possible missing dependency {id} (may be embedded)",m.name));}
+  for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
  }
- if findings.is_empty(){Ok("No known conflicts or missing top-level dependencies.".into())}
+ for m in rows.iter().filter(|m|m.enabled&&m.error.is_some()){findings.push(format!("Plik: {} | Nie można odczytać metadanych. Sprawdź, czy JAR nie jest uszkodzony lub nie należy do innego loadera.",m.name));}
+ if findings.is_empty(){Ok("Nie wykryto znanych konfliktów ani brakujących zależności najwyższego poziomu. Nie gwarantuje to zgodności wszystkich modów.".into())}
  else{findings.truncate(100);Ok(findings.join("\n"))}
 }
 
