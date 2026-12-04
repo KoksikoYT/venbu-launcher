@@ -43,11 +43,12 @@ public abstract class RenderMixin {
  private void venbu$render(boolean tick,CallbackInfo ci){
   if(!venbu$adaptive&&!venbu$metrics)return;
   MinecraftClient mc=(MinecraftClient)(Object)this;
-  long now=System.nanoTime();
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
+  boolean worldChanged=venbu$lastWorld.get()!=mc.world;
+  if(!active&&!worldChanged&&!venbu$wasActive&&(!venbu$adaptive||venbu$lastMask==0)&&(venbu$gpu==null||!venbu$gpu.needsIdlePoll()))return;
+  long now=System.nanoTime();
   if(active&&venbu$metrics&&venbu$memory==null){venbu$memory=new MemoryMonitor();venbu$reporter=new MetricsReporter();venbu$threadCpu=java.lang.management.ManagementFactory.getThreadMXBean();venbu$vram=new VramMonitor();}
   if(active&&venbu$gpuEnabled&&venbu$gpu==null)venbu$gpu=new GpuTimer();
-  boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(worldChanged||active!=venbu$wasActive){
    if(venbu$gpu!=null)venbu$gpu.clearLatest();
    venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
@@ -98,7 +99,7 @@ public abstract class RenderMixin {
    venbu$renderTotal=venbu$renderCount=0;
   }
   if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
-  if(venbu$gpu!=null)venbu$gpu.begin(active);
+  if(venbu$gpu!=null)venbu$gpu.begin(active,now);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
  }
