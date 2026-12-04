@@ -62,5 +62,5 @@ public final class VenbuModManagerScreen extends Screen {
   super.render(c,mouseX,mouseY,delta);
  }
  @Override public void close(){if(client!=null)client.setScreen(parent);}
- @Override public boolean shouldPause(){return false;}
+ @Override public boolean shouldPause(){return parent!=null&&parent.shouldPause();}
 }
