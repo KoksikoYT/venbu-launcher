@@ -752,6 +752,7 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
   let mut log=fs::File::create(&log_path)?;writeln!(log,"VENBU_SAFE_RETRY early_exit={exit}")?;
+  writeln!(log,"VENBU_STARTUP_SAFE_MODE true")?;
   quiet_game_command(&mut retry);
   retry.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
   progress("Ponowny start z wyłączonymi optymalizacjami Core (jedna próba)");
@@ -1122,6 +1123,28 @@ fn auto_update_pack(dir:&Path,mc:&str,loader:&str)->R<String>{
   }
  }
  Ok(format!("FPS Pack: {updated} bezpiecznych aktualizacji, {deferred} odłożonych; limit 4 na cykl."))
+}
+// Opt-in bounded update cycle; revalidates the full dependency graph before each replacement.
+pub fn update_ordinary_mods(dir:&Path,mc:&str,loader:&str)->R<String>{
+ use crate::mod_library as lib;
+ crate::guardian::ensure_game_stopped(dir)?;
+ if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Automatic updates are limited to Venbu-owned instances.".into())}
+ if loader=="vanilla"{return Ok("No mod loader selected.".into())}
+ let c=client()?;let rows=lib::scan(dir)?;
+ let known=installed_versions(&c,&rows)?;
+ let mut candidates=std::collections::BTreeSet::new();
+ for row in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&!lib::managed_component(m)){
+  let hash=file_hash(&row.path)?;
+  if let Some((project,old))=known.iter().find(|(_,v)|v["files"].as_array().is_some_and(|fs|fs.iter().any(|f|f["hashes"]["sha1"].as_str()==Some(hash.as_str())))){
+   if let Some(new)=project_versions(&c,project,mc,loader)?.first(){
+    if new["id"]!=old["id"]&&new["date_published"].as_str().zip(old["date_published"].as_str()).is_some_and(|(a,b)|a>b)&&reverse_update_compatible(&known,project,old,new){candidates.insert(project.clone());}
+   }
+  }
+  if candidates.len()>=3{break}
+ }
+ let mut count=0;
+ for project in candidates{update_project_impl(dir,mc,loader,&project,false)?;count+=1;}
+ Ok(format!("Auto Mod Update: {count} compatible ordinary projects processed (maximum 3 per cycle)."))
 }
 pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{update_project_impl(dir,mc,loader,project,false)}
 fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)->R<String>{

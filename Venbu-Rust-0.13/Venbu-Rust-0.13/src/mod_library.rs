@@ -476,3 +476,20 @@ pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
 }
 
 #[cfg(test)]mod resolver_loader_tests{use super::*;#[test]fn foreign_loader_is_not_implicitly_provided(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(mods.join("test.jar")).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"id":"test","version":"1","depends":{"forge":"*","fabricloader":"*"}}"#).unwrap();z.finish().unwrap();let report=dependency_report(d.path(),"1.21.4","fabric").unwrap();assert!(report.contains("zależność: forge"));assert!(!report.contains("zależność: fabricloader"));}}
+
+// Explicit, reversible diagnostic operation for owned instances only.
+pub fn disable_ordinary_for_diagnostics(dir:&Path)->R<String>{
+ crate::guardian::ensure_game_stopped(dir)?;
+ if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Safe Mode is limited to Venbu-owned instances.".into())}
+ let rows=scan(dir)?;
+ let targets=rows.iter().filter(|m|m.enabled&&!managed_component(m)).collect::<Vec<_>>();
+ if targets.is_empty(){return Ok("No ordinary active mods to disable.".into())}
+ let backup=crate::instances::backup(dir,&crate::base().join("backups"))?;
+ let mut changed=Vec::new();
+ for m in targets{match crate::instances::toggle_mod(dir,&m.path){
+  Ok(path)=>changed.push(path),
+  Err(e)=>{let mut failures=0;for p in changed.iter().rev(){if crate::instances::toggle_mod(dir,p).is_err(){failures+=1;}}
+   return Err(format!("Safe Mode stopped: {e}. Rollback failures: {failures}. Backup: {}",backup.display()).into());}
+ }}
+ Ok(format!("Disabled {} ordinary mods for diagnostics. Core/FPS Pack are still managed. Re-enable mods from the Mods tab or restore the snapshot. Backup: {}",changed.len(),backup.display()))
+}

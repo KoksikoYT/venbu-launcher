@@ -9,7 +9,7 @@ pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Pla
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
  let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
  let ram=manual.unwrap_or(auto_target).clamp(2,cap);
- Plan{ram,initial:if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
+ Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
 pub fn memory()->(u32,u32){
  #[cfg(windows)] {use std::mem::size_of; #[repr(C)] struct Status{length:u32,load:u32,total:u64,available:u64,page_total:u64,page_available:u64,virtual_total:u64,virtual_available:u64,extended:u64}
@@ -133,3 +133,5 @@ pub fn consensus_from_log(path:&Path,key:&str)->u8{
  (0..4).fold(0,|mask,i|if latest&(1<<i)!=0&&counts[i]>=2{mask|(1<<i)}else{mask})
 }
 #[cfg(test)]mod consensus_tests{use super::*;#[test]fn repeated_evidence_and_revocation(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=12\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);assert_eq!(consensus_from_log(&p,"wrong"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}#[test]fn headroom(){assert_eq!(plan(64,12,400,None,false).ram,4);assert_eq!(plan(32,24,180,Some(6),false).ram,6);}}
+
+#[cfg(test)]mod heap_start_tests{use super::*;#[test]fn initial_heap_is_bounded_and_headroom_aware(){assert_eq!(plan(64,48,350,Some(12),false).initial,3);assert_eq!(plan(64,12,350,Some(12),false).initial,1);assert_eq!(plan(32,24,20,None,false).initial,1);}}

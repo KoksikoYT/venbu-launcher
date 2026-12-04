@@ -3,6 +3,11 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"2.9.9",title:("Profile i odzyskiwanie","Profiles and recovery"),notes:&[
+ ("Eksport i import przenośnych ustawień profilu bez kont, tokenów i ścieżek lokalnych.","Import/export portable profile settings without accounts, tokens or local paths."),
+ ("Cztery warianty akcentów kontrolek i zapamiętywanie wybranego motywu.","Four control accent variants with persistent selection."),
+ ("Opcjonalne zbiorcze aktualizacje zwykłych modów Modrinth w instancjach Venbu, z kopią i kontrolą zależności.","Optional bounded updates of ordinary Modrinth mods in Venbu-owned instances with dependency checks and backups."),
+ ("Diagnostyka awarii po uruchomieniu, odwracalne wyłączanie zwykłych modów i ostrożniejszy dobór początkowej pamięci JVM.","Post-launch crash diagnostics, reversible disabling of ordinary mods and headroom-aware initial JVM heap.")]},
  Release{version:"2.9.8",title:("Stabilność i pomiary","Stability and metrics"),notes:&[
  ("Crash Analyzer: dodatkowe wskazówki dla błędów DNS, miejsca na dysku i parametrów JVM.","Crash Analyzer: extra guidance for DNS, disk space and JVM argument failures."),
  ("Smart Mod Resolver: sprawdzanie zależności względem wybranego modloadera.","Smart Mod Resolver: dependency checks against the selected mod loader."),
@@ -72,5 +77,5 @@ pub fn show(app:&mut App,ctx:&egui::Context){
 #[cfg(test)]mod tests{use super::*;
  #[test]fn version_change_is_detected(){assert!(should_show(""));assert!(should_show("2.8.1"));assert!(!should_show(CURRENT));}
  #[test]fn release_notes_match_build(){assert_eq!(RELEASES[0].version,CURRENT);assert!(RELEASES.windows(2).all(|p|version_key(p[0].version)>version_key(p[1].version)));assert!(RELEASES.iter().all(|r|!r.notes.is_empty()));}
- #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
+ #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
 }
