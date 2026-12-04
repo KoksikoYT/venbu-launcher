@@ -15,6 +15,9 @@ fn classify(log:&str)->Vec<&'static str>{
   (&["duplicate mods","duplicate mod","duplicate fabric"][..],"Duplikat ID moda. Mody → Sprawdź zależności; pozostaw tylko jedną zgodną kopię."),
   (&["accessdeniedexception","permission denied"][..],"Brak dostępu do pliku. Zamknij Minecraft i poprzedni launcher, sprawdź uprawnienia folderu instancji."),
   (&["zip exception","zipexception","invalid loc header"][..],"Uszkodzony ZIP/JAR. Napraw pliki gry albo ponownie zainstaluj problematyczny mod."),
+  (&["java.net.unknownhostexception","unknownhostexception","temporary failure in name resolution"][..],"Nie udało się rozwiązać adresu sieciowego. Sprawdź połączenie i DNS; nie reinstaluj gry bez potrzeby."),
+  (&["no space left on device","not enough space on the disk","disk full"][..],"Brak miejsca na dysku. Zwolnij miejsce, nie usuwając światów ani kopii zapasowych."),
+  (&["unrecognized vm option","unrecognized option: -xx:","could not create the java virtual machine"][..],"JVM odrzuciła parametry startowe. Sprawdź wersję Javy i użyj trybu awaryjnego Core."),
   (&["exception_access_violation","fatal error has been detected"][..],"Awaria natywna JVM. Sprawdź sterowniki, wersję Javy i stabilność sprzętu.")
  ]{if patterns.iter().any(|p|l.contains(p)){findings.push(msg);}}
  findings
@@ -31,6 +34,7 @@ fn universal_summary(log:&str)->Option<String>{
 }
 pub fn inspect(dir:&Path)->Result<String,String>{
  let p=dir.join("venbu-game.log");
+ if !crate::mod_library::plain(&p).is_ok_and(|m|m.is_file()){return Err("Brak dostępnego zwykłego pliku logu gry.".into())}
  let mut f=fs::File::open(&p).map_err(|e|format!("Brak dostępnego logu gry: {e}"))?;
  let size=f.metadata().map_err(|e|e.to_string())?.len();let start=size.saturating_sub(1024*1024);
  f.seek(SeekFrom::Start(start)).map_err(|e|e.to_string())?;
@@ -63,3 +67,5 @@ pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
 #[cfg(test)]mod universal_tests{use super::*;#[test]fn bounded_numeric_only(){assert!(universal_summary("VENBU_UNIVERSAL heap_mib=300 max_mib=1024 gc_ms=2 window_ms=20000").unwrap().contains("300/1024"));assert!(universal_summary("VENBU_UNIVERSAL heap_mib=900 max_mib=100 gc_ms=2 window_ms=20000").is_none());assert!(universal_summary("VENBU_UNIVERSAL access_token=PRIVATE").is_none());}}
 
 #[cfg(test)]mod crash_diagnostics_tests{use super::*;#[test]fn secondary_crash_is_not_original_cause(){let report=classify("Cannot invoke String.equals because the return value of \"java.lang.StackTraceElement.getFileName()\" is null");assert!(report.iter().any(|r|r.contains("Wtórna awaria")));assert!(classify("@Redirect conflict. Skipping vanillafix.crashui.mixins.json").iter().any(|r|r.contains("NotEnoughCrashes")));}}
+
+#[cfg(test)]mod recovery_hint_tests{use super::*;#[test]fn actionable_startup_errors(){for (log,expected) in [("UnknownHostException","DNS"),("No space left on device","dysku"),("Unrecognized VM option","trybu awaryjnego")]{assert!(classify(log).iter().any(|s|s.contains(expected)));}}}

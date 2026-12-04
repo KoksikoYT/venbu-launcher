@@ -368,7 +368,9 @@ pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
 pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  let rows=scan(dir)?;
  let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();
- for builtin in ["minecraft","java","fabricloader","quilt_loader","forge","neoforge"]{provided.insert(builtin.into());}
+ for builtin in ["minecraft","java"]{provided.insert(builtin.into());}
+ // Only the selected loader is provided by the runtime. Quilt supports Fabric loader metadata.
+ for builtin in match loader {"fabric"=>&["fabricloader"][..],"quilt"=>&["quilt_loader","fabricloader"][..],"forge"=>&["forge"][..],"neoforge"=>&["neoforge"][..],_=>&[][..]}{provided.insert((*builtin).into());}
  let mut findings=preflight_rows(&rows,mc,loader);
  for m in rows.iter().filter(|m|m.enabled){
   for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
@@ -472,3 +474,5 @@ pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
  report.push(dependency_report(dir,mc,loader)?);
  Ok(report.join("\n"))
 }
+
+#[cfg(test)]mod resolver_loader_tests{use super::*;#[test]fn foreign_loader_is_not_implicitly_provided(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(mods.join("test.jar")).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"id":"test","version":"1","depends":{"forge":"*","fabricloader":"*"}}"#).unwrap();z.finish().unwrap();let report=dependency_report(d.path(),"1.21.4","fabric").unwrap();assert!(report.contains("zależność: forge"));assert!(!report.contains("zależność: fabricloader"));}}
