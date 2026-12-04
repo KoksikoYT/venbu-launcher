@@ -13,6 +13,7 @@ pub struct State{
  choice:usize,
  candidate_page:usize,
  merge_all:bool,
+ excluded_sources:std::collections::BTreeSet<usize>,
  // Cached read-only status. Do not query the filesystem at frame rate.
  stats:Option<(PathBuf,Instant,Stats)>,
  stats_rx:Option<mpsc::Receiver<(PathBuf,Stats)>>,
@@ -40,7 +41,7 @@ impl App{
   let ready=self.dashboard.scan.as_ref().and_then(|rx|match rx.try_recv(){
    Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Przerwano wyszukiwanie folderów.".into())),Err(_)=>None});
   if let Some(result)=ready{
-   self.dashboard.scan=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;
+   self.dashboard.scan=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;self.dashboard.excluded_sources.clear();
    match result{Ok(result)=>{self.dashboard.result=Some(result);self.dashboard.error=None;},Err(e)=>{self.dashboard.error=Some(e);self.dashboard.result=None;}}
   }
   if self.dashboard.scan.is_some(){ctx.request_repaint_after(Duration::from_millis(150));}
@@ -55,7 +56,7 @@ impl App{
  fn scan_launcher(&mut self,launcher:discovery::Launcher,ctx:&egui::Context){
   if self.dashboard.scan.is_some()||!self.import_idle(){return}
   let source=if launcher==discovery::Launcher::Custom{match rfd::FileDialog::new().set_title("Wybierz folder danych gry").pick_folder(){Some(p)=>Some(p),None=>return}}else{None};
-  self.dashboard.selected_launcher=Some(launcher);self.dashboard.result=None;self.dashboard.error=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;
+  self.dashboard.selected_launcher=Some(launcher);self.dashboard.result=None;self.dashboard.error=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;self.dashboard.excluded_sources.clear();
   let(tx,rx)=mpsc::channel();self.dashboard.scan=Some(rx);let ctx=ctx.clone();
   std::thread::spawn(move||{let result=match source{Some(p)=>discovery::manual(p),None=>Ok(discovery::discover(launcher))};let _=tx.send(result);ctx.request_repaint();});
  }
@@ -225,21 +226,24 @@ impl App{
     else{
      ui.horizontal(|ui|{ui.label(RichText::new(format!("Wykryte instancje: {count}")).strong().color(GREEN));if limited{ui.label(RichText::new("Ograniczony zakres skanowania").size(11.).color(MUTED));}});
      self.dashboard.choice=self.dashboard.choice.min(count-1);
-     if count<2{self.dashboard.merge_all=false;}else{ui.add_enabled(idle,egui::Checkbox::new(&mut self.dashboard.merge_all,"Połącz wszystkie instancje w jedną")).on_hover_text("Mody, paczki, światy i konfiguracje z wszystkich wykrytych instancji. Wybrana instancja ma priorytet w konfliktach.");}
+     if count<2{self.dashboard.merge_all=false;self.dashboard.excluded_sources.clear();}else{ui.add_enabled(idle,egui::Checkbox::new(&mut self.dashboard.merge_all,"Połącz wszystkie instancje w jedną")).on_hover_text("Mody, paczki, światy i konfiguracje z wszystkich wykrytych instancji. Wybrana instancja ma priorytet w konfliktach.");}
      let merge=self.dashboard.merge_all&&count>1;
      let choice_name=|i:usize|{let v=&candidates[i];format!("{} · {} JAR · {} paczek",v.source.file_name().unwrap_or_default().to_string_lossy(),v.mods,v.packs)};
      let combo_width=(ui.available_width()-12.).max(80.);
-     if merge{ui.label(RichText::new("Instancja główna (priorytet ustawień i modów)").size(12.).color(MUTED));}
+     if merge{ui.horizontal(|ui|{ui.label(RichText::new("Instancja główna").size(12.).color(MUTED));ui.add_enabled_ui(idle,|ui|{ui.menu_button("Wybierz źródła",|ui|{if ui.button("Zaznacz wszystkie").clicked(){self.dashboard.excluded_sources.clear();}egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{for i in 0..count{let primary=i==self.dashboard.choice;let mut selected=primary||!self.dashboard.excluded_sources.contains(&i);if ui.add_enabled(!primary,egui::Checkbox::new(&mut selected,choice_name(i))).on_hover_text(candidates[i].source.display().to_string()).changed(){if selected{self.dashboard.excluded_sources.remove(&i);}else{self.dashboard.excluded_sources.insert(i);}}}});});});});}
      ui.add_enabled_ui(idle,|ui|{
       egui::ComboBox::from_id_salt("import-candidate").width(combo_width).height(230.).selected_text(choice_name(self.dashboard.choice)).show_ui(ui,|ui|{
        for (i,candidate) in candidates.iter().enumerate(){if ui.selectable_label(self.dashboard.choice==i,choice_name(i)).on_hover_text(candidate.source.display().to_string()).clicked(){self.dashboard.choice=i;}}
       });
      });
      let chosen=candidates[self.dashboard.choice].clone();
+     self.dashboard.excluded_sources.remove(&self.dashboard.choice);
+     let included=candidates.iter().enumerate().filter(|(i,_)|!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x).collect::<Vec<_>>();
+     let selected_count=included.len();
      ui.separator();
-     let source_text=if merge{format!("Scalanie {count} wykrytych instancji · przed usunięciem duplikatów")}else{chosen.source.display().to_string()};
+     let source_text=if merge{format!("Scalanie {selected_count}/{count} instancji · przed usunięciem duplikatów")}else{chosen.source.display().to_string()};
      ui.add(egui::Label::new(RichText::new(&source_text).size(12.).color(MUTED)).truncate()).on_hover_text(&source_text);
-     let (mods,packs,worlds,settings)=if merge{(candidates.iter().map(|x|x.mods).sum::<usize>(),candidates.iter().map(|x|x.packs).sum::<usize>(),candidates.iter().map(|x|x.worlds).sum::<usize>(),candidates.iter().any(|x|x.settings))}else{(chosen.mods,chosen.packs,chosen.worlds,chosen.settings)};
+     let (mods,packs,worlds,settings)=if merge{(included.iter().map(|x|x.mods).sum::<usize>(),included.iter().map(|x|x.packs).sum::<usize>(),included.iter().map(|x|x.worlds).sum::<usize>(),included.iter().any(|x|x.settings))}else{(chosen.mods,chosen.packs,chosen.worlds,chosen.settings)};
      let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let p=ui.painter_at(rect);
      p.rect_filled(rect,egui::CornerRadius::same(8),Color32::from_rgb(32,33,36));
      let w=rect.width()/4.;
@@ -249,7 +253,7 @@ impl App{
       p.text(egui::pos2(x,rect.bottom()-10.),egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(12.),MUTED);
      }
      ui.label(RichText::new(format!("Wersja {} · zamknij poprzednią grę.",self.cfg.mc)).size(12.).color(MUTED));
-     ui.horizontal_wrapped(|ui|{let label=if merge{"Scal i importuj"}else{tr("Importuj do Venbu")};if ui_shell::button(ui,label,6,225.,42.,true,idle).clicked(){if merge{let mut sources=vec![chosen.source.clone()];sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice).map(|(_,x)|x.source.clone()));self.begin_merge_import(sources,ctx);}else{self.begin_import(chosen.source,ctx);}}if ui.button("Zmień wersję").clicked(){self.dashboard.page=2;}});
+     ui.horizontal_wrapped(|ui|{let label=if merge{"Scal i importuj"}else{tr("Importuj do Venbu")};if ui_shell::button(ui,label,6,225.,42.,true,idle&&(!merge||selected_count>=2)).clicked(){if merge{let mut sources=vec![chosen.source.clone()];sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));self.begin_merge_import(sources,ctx);}else{self.begin_import(chosen.source,ctx);}}if ui.button("Zmień wersję").clicked(){self.dashboard.page=2;}});
     }
    }
   });
