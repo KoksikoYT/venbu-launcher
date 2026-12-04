@@ -27,6 +27,10 @@ if (mc in ['1.20.6', '1.21', '1.21.1']) {
   from('src/main/java')
   into(adapted)
   filteringCharset = 'UTF-8'
+  filesMatching('**/VenbuHud.java') { filter { line -> line.replace("drawStackOverlay(", "drawItemInSlot(") } }
+  if (mc == "1.20.6") {
+   filesMatching('**/HudMixin.java') { filter { line -> line.replace("import net.minecraft.client.render.RenderTickCounter;", "").replace("RenderTickCounter ticks", "float ticks") } }
+  }
   filesMatching('**/RenderMixin.java') {
    filter { line -> line.replace('import net.minecraft.particle.ParticlesMode;', 'import net.minecraft.client.option.ParticlesMode;') }
   }
