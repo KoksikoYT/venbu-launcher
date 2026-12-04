@@ -30,6 +30,8 @@ final class HudSettings {
  private static Store store;
  private static Profile active;
  private static String context="";
+ private static Object lastServer;
+ private static boolean lastSingle,lastMode;
  static void init(){
   if(store!=null)return;
   try{
@@ -42,17 +44,20 @@ final class HudSettings {
   Profile p=new Profile();
   for(int i=0;i<KEYS.length;i++){
    Widget w=new Widget();w.enabled=i==0||i==2;
-   w.x=switch(i){case 0,1->.5;case 6->.98;default->.02;};
-   w.y=switch(i){case 0->.78;case 1->.65;case 2->.02;case 3->.09;case 4->.16;case 5->.24;default->.20;};
+   w.x=switch(i){case 0->.5;case 1,6->.98;default->.02;};
+   w.y=switch(i){case 0->-1;case 1->.65;case 2->.02;case 3->.09;case 4->.16;case 5->.24;default->.20;};
    p.widgets.put(KEYS[i],w);
   }
   return p;
  }
  static Profile get(MinecraftClient mc){
   init();
+  var server=store.perServer?mc.getCurrentServerEntry():null;
+  boolean single=store.perServer&&server==null&&mc.isInSingleplayer();
+  if(active!=null&&lastServer==server&&lastSingle==single&&lastMode==store.perServer)return active;
+  lastServer=server;lastSingle=single;lastMode=store.perServer;
   String key="global";
   if(store.perServer){
-   var server=mc.getCurrentServerEntry();
    if(server!=null)key="server-"+UUID.nameUUIDFromBytes(server.address.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
    else if(mc.isInSingleplayer())key="singleplayer";
   }
@@ -66,7 +71,7 @@ final class HudSettings {
    Widget w=active.widgets.get(name);
    if(w==null){active.widgets.put(name,fallback.widgets.get(name));continue;}
    if(!Double.isFinite(w.x))w.x=.5;if(!Double.isFinite(w.y))w.y=.5;
-   w.x=Math.max(0,Math.min(1,w.x));w.y=Math.max(0,Math.min(1,w.y));
+   w.x=Math.max(0,Math.min(1,w.x));w.y=Math.max(-1,Math.min(1,w.y));
    if(!Float.isFinite(w.scale))w.scale=1;
    w.scale=Math.max(.65f,Math.min(1.75f,w.scale));w.color|=0xff000000;
   }
@@ -90,5 +95,5 @@ final class HudSettings {
   finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(Exception ignored){}}
  }
  static int x(Widget w,int i,int screen){return (int)Math.round(w.x*Math.max(0,screen-WIDTH[i]*w.scale));}
- static int y(Widget w,int i,int screen){return (int)Math.round(w.y*Math.max(0,screen-HEIGHT[i]*w.scale));}
+ static int y(Widget w,int i,int screen){return w.y<0?Math.max(0,screen-48-(int)Math.ceil(HEIGHT[i]*w.scale)):(int)Math.round(w.y*Math.max(0,screen-HEIGHT[i]*w.scale));}
 }
