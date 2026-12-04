@@ -5,6 +5,7 @@ final class HudLayout {
  static final int[] WIDTH={162,49,74,74,90,66,126,60};
  static final int[] HEIGHT={54,72,17,17,17,39,66,13};
  static final int INVENTORY_ROWS=3,INVENTORY_COLUMNS=9,INVENTORY_START=9;
+ static float fitScale(int i,float scale,int sw,int sh){return Math.max(.01f,Math.min(scale,Math.min(sw/(float)WIDTH[i],sh/(float)HEIGHT[i])));}
  static int width(int i,float scale){return (int)Math.ceil(WIDTH[i]*scale);}
  static int height(int i,float scale){return (int)Math.ceil(HEIGHT[i]*scale);}
  private static int clamp(int n,int max){return Math.max(0,Math.min(n,Math.max(0,max)));}
