@@ -1235,3 +1235,16 @@ pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
  }
  Ok(format!("Przywrócono {old}. Nowszy JAR zachowano: {}",saved.display()))
 }
+
+#[cfg(test)]mod rollback_regression_tests{use super::*;
+ fn jar(path:&Path,id:&str,version:&str){use std::io::Write;let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":version})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn rollback_restores_old_and_preserves_new(){
+  let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let mods=game.join("mods");let backup=game.join("venbu-mod-update-backups/previous-test");fs::create_dir_all(&mods).unwrap();fs::create_dir_all(&backup).unwrap();
+  let old=backup.join("example-old.jar");let new=mods.join("example-new.jar");jar(&old,"example","1");jar(&new,"example","2");
+  let hash=file_hash(&old).unwrap();let newer=file_hash(&new).unwrap();
+  fs::write(backup.join("rollback.json"),serde_json::to_vec(&serde_json::json!({"project":"example","old":"example-old.jar","new":"example-new.jar","old_sha1":hash,"new_sha1":newer,"mc":"1.21.4","loader":"fabric","managed":false})).unwrap()).unwrap();
+  assert!(rollback_mod(&game,&backup,"1.21.3","fabric").is_err());assert!(new.is_file());
+  rollback_mod(&game,&backup,"1.21.4","fabric").unwrap();assert!(!new.exists());assert_eq!(file_hash(&mods.join("example-old.jar")).unwrap(),hash);assert!(old.is_file());
+  assert!(fs::read_dir(game.join("venbu-mod-update-backups")).unwrap().flatten().any(|e|e.path().join("example-new.jar").is_file()));
+ }
+}
