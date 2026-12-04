@@ -39,5 +39,7 @@ public final class GpuTimer {
   try{GL33.glQueryCounter(end,GL33.GL_TIMESTAMP);pending=true;}
   catch(RuntimeException|LinkageError e){disabled=true;pending=false;latest=-1;}
  }
+ public boolean needsIdlePoll(){return !disabled&&(pending||recording);}
+ public void clearLatest(){latest=-1;}
  public double consume(){double value=latest;latest=-1;return value;}
 }
