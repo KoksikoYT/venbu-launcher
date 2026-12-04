@@ -10,12 +10,12 @@ fn classify(log:&str)->Vec<&'static str>{
   (&["unsatisfiedlinkerror","failed to load native library"][..],"Problem z biblioteką natywną."),
   (&["glfw error","opengl error"][..],"Problem z OpenGL lub sterownikiem graficznym."),
   (&["modresolutionexception","incompatible mod set","incompatible mods found"][..],"Niezgodny zestaw modów lub brak zależności."),
-  (&["could not find or load main class","classnotfoundexception"][..],"Missing class or game library. Try Repair game files."),
-  (&["nosuchmethoderror","nosuchfielderror"][..],"Binary-incompatible mod or API. Verify Minecraft, loader and dependency versions."),
-  (&["duplicate mods","duplicate mod","duplicate fabric"][..],"Duplicate mod ID. Disable one copy in the mod library."),
-  (&["accessdeniedexception","permission denied"][..],"File access denied. Close the game and check the instance folder permissions."),
-  (&["zip exception","zipexception","invalid loc header"][..],"Corrupt archive. Repair official game files or reinstall the affected mod."),
-  (&["exception_access_violation","fatal error has been detected"][..],"Native JVM crash. Check drivers, Java and hardware stability.")
+  (&["could not find or load main class","classnotfoundexception"][..],"Brak klasy lub biblioteki gry. Narzędzia → Napraw pliki gry; jeśli błąd wróci, sprawdź zależności modów."),
+  (&["nosuchmethoderror","nosuchfielderror"][..],"Niezgodne API moda: sprawdź wersję Minecraft, modloadera i zależności; wymień niezgodny JAR."),
+  (&["duplicate mods","duplicate mod","duplicate fabric"][..],"Duplikat ID moda. Mody → Sprawdź zależności; pozostaw tylko jedną zgodną kopię."),
+  (&["accessdeniedexception","permission denied"][..],"Brak dostępu do pliku. Zamknij Minecraft i poprzedni launcher, sprawdź uprawnienia folderu instancji."),
+  (&["zip exception","zipexception","invalid loc header"][..],"Uszkodzony ZIP/JAR. Napraw pliki gry albo ponownie zainstaluj problematyczny mod."),
+  (&["exception_access_violation","fatal error has been detected"][..],"Awaria natywna JVM. Sprawdź sterowniki, wersję Javy i stabilność sprzętu.")
  ]{if patterns.iter().any(|p|l.contains(p)){findings.push(msg);}}
  findings
 }
