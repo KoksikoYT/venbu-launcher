@@ -87,14 +87,21 @@ enum Event { GameStarted(Result<(String,mpsc::Receiver<guardian::GameExit>),Stri
 struct App { dashboard:dashboard::State, import_result:Option<Result<String,String>>, game_exit:Option<mpsc::Receiver<guardian::GameExit>>, minimized_for_game:bool, settings_page:usize, tools_page:usize, folder_page:usize, sets_page:usize, status_page:usize, install_anchor:Option<Result<updater::InstallAnchor,String>>, update_ack:Option<(String,std::time::Instant)>, accounts:Vec<engine::Account>, browser_open:bool, browser_query:String, browser_results:Vec<engine::ModSearchHit>, browser_icons:std::collections::BTreeMap<String,egui::TextureHandle>, browser_context:String, browser_offset:usize, browser_page:usize, login_cancel:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, login_device:Option<engine::DeviceLogin>, perf_report:Option<(PathBuf,benchmark::Report)>, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, foreign_repair:Option<PathBuf>, launch_diagnostic:Option<PathBuf>, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_filter:usize, mod_page:usize, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, hero_art:egui::TextureHandle, grass_art:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<migration::ImportOutcome,String>>>, import_name:Option<String> }
 impl App {
  fn import_idle(&self)->bool{self.game_exit.is_none()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()}
+ fn preview_import(&mut self,sources:Vec<PathBuf>,ctx:&egui::Context){
+  if !self.import_idle(){return}
+  let selection=self.dashboard.selection.clone();let mc=self.cfg.mc.clone();
+  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
+  let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Analizowanie źródeł importu…".into();self.status_open=true;let ctx=ctx.clone();
+  std::thread::spawn(move||{let _=tx.send(Event::Done(migration::preview(&sources,&mc,loader,&selection),false));ctx.request_repaint();});
+ }
  fn begin_import(&mut self,src:PathBuf,ctx:&egui::Context){
   if !self.import_idle(){return}
   // A passive read-only mod scan must not prevent starting a fresh import.
   self.reset_mods();self.import_result=None;
   let dst=base().join("imports");let mc=self.cfg.mc.clone();let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.import_name=Some(self.dashboard.import_label(&mc));
   self.status=format!("Importowanie danych gry z {}…",src.display());
-  let worker_ctx=ctx.clone();std::thread::spawn(move||{
-   let result=migration::import_ready(&src,&dst,&mc);
+  let selection=self.dashboard.selection.clone();let worker_ctx=ctx.clone();std::thread::spawn(move||{
+   let result=migration::import_selected(&src,&dst,&mc,&selection);
    let _=tx.send(result);worker_ctx.request_repaint();
   });
   ctx.request_repaint();
@@ -106,8 +113,8 @@ impl App {
   let dst=base().join("imports");let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
   let(tx,rx)=mpsc::channel();self.rx=Some(rx);self.import_name=Some(format!("{} · Merge ({})",self.dashboard.import_label(&mc),sources.len()));
   self.status=format!("Scalanie {} instancji w jedną…",sources.len());
-  let worker_ctx=ctx.clone();std::thread::spawn(move||{
-   let result=migration::merge_ready(&sources,&dst,&mc,loader);
+  let selection=self.dashboard.selection.clone();let worker_ctx=ctx.clone();std::thread::spawn(move||{
+   let result=migration::merge_selected(&sources,&dst,&mc,loader,&selection);
    let _=tx.send(result);worker_ctx.request_repaint();
   });
   ctx.request_repaint();
