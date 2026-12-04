@@ -27,6 +27,7 @@ mod curseforge;
 mod theme;
 mod game_profile;
 mod packs;
+mod modpack;
 mod notification;
 mod share_mods;
 use i18n::tr;
@@ -401,6 +402,7 @@ impl App{
  if ui.add_enabled(active_version&&loader!="vanilla",egui::Button::new(tr("Przeglądaj Modrinth"))).clicked(){self.browser_open=true;self.browser_context.clear();self.browser_results.clear();self.browser_icons.clear();self.browser_offset=0;self.browser_page=0;}
 
 
+ modpack::menu(self,ui,ctx,loader);
  if ui.button(tr("Folder modów")).clicked(){self.status=ui_shell::open_folder(&active_dir.join("mods")).unwrap_or_else(|e|e);}
  if ui.add_enabled(self.mod_scan.is_none()&&self.work.is_none()&&self.rx.is_none(),egui::Button::new(tr("Odśwież"))).clicked(){self.mod_view=None;self.mod_cache=None;self.mod_scan=None;self.mod_error=None;}
  });
@@ -408,7 +410,7 @@ impl App{
  if active_version{if let Some(detected)=view.loader{if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("{}: {detected}",tr("Wykryty modloader")));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("{}: {detected}",tr("Użyj wykrytego modloadera")))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}if loader!="vanilla"&&ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&view.off>0,egui::Button::new(tr("Włącz zgodne mody"))).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Włączanie modów…".into();let mc=browsing.clone();std::thread::spawn(move||{let r=mod_library::enable_compatible_version(&dir,loader,&mc).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}
 
  ui.add_space(4.);
- ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}for(i,t) in [tr("Wszystkie"),tr("Włączone"),tr("Wyłączone"),tr("Zestawy")].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;self.mod_page=0;}}});
+ ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}for(i,t) in [tr("Wszystkie"),tr("Włączone"),tr("Wyłączone"),tr("Zestawy"),"Problemy"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;self.mod_page=0;}}});
  ui.separator();
  let view=self.library_view(&rows,&active_dir);
  let visible=&view.visible;

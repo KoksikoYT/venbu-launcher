@@ -606,7 +606,7 @@ impl ImportSelection{
 }
 pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection)->Result<String,String>{
  use std::collections::BTreeMap;
- let mut out=Vec::new();let mut ids=BTreeMap::<String,String>::new();let mut names=BTreeMap::<String,String>::new();
+ let mut out=Vec::new();let mut ids=BTreeMap::<String,String>::new();let mut names=BTreeMap::<String,String>::new();let mut active_mods=0usize;let mut flagged_mods=0usize;
  if sources.is_empty()||sources.len()>64{return Err("Wybierz od 1 do 64 źródeł".into())}
  for (i,src) in sources.iter().enumerate(){
   let game=game_root(src,mc).map_err(|e|e.to_string())?;
@@ -615,6 +615,7 @@ pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection
   if selection.mods{
    for m in crate::mod_library::scan_all(&game).map_err(|e|e.to_string())?{
     if !m.enabled{continue}
+    active_mods+=1;
     let mut why=Vec::new();
     if m.error.is_some(){why.push("nieczytelne metadane".to_owned());}
     if crate::mod_library::foreign_launcher(&m){why.push("integracja innego launchera".into());}
@@ -623,11 +624,12 @@ pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection
     let label=format!("{}: {}",i+1,m.name);
     if let Some(old)=names.insert(m.name.to_ascii_lowercase(),label.clone()){why.push(format!("duplikat nazwy: {old}"));}
     for id in &m.ids{if let Some(old)=ids.insert(id.clone(),label.clone()){why.push(format!("duplikat ID {id}: {old}"));}}
-    if !why.is_empty(){out.push(format!("  ! mods/{} — {}",m.name,why.join("; ")));}else{out.push(format!("  + mods/{}",m.name));}
+    if !why.is_empty(){flagged_mods+=1;out.push(format!("  ! mods/{} — {}",m.name,why.join("; ")));}else{out.push(format!("  + mods/{}",m.name));}
     if out.len()>=2000{out.push("Raport ograniczony do 2000 pozycji.".into());return Ok(out.join("\n"))}
    }
   }
  }
+ out.insert(0,format!("Źródła: {} · aktywne mody: {active_mods} · wymagające uwagi: {flagged_mods}",sources.len()));
  out.push("Podgląd jest odczytem metadanych. Scalanie zachowa konflikty poza aktywnym zestawem; nie potwierdza pełnej zgodności runtime.".into());Ok(out.join("\n"))
 }
 #[cfg(test)]mod selection_tests{use super::*;#[test]fn selected_categories_preserve_source(){

@@ -159,7 +159,7 @@ impl LibraryView{
   let mut on=0;let mut off=0;let mut visible=Vec::new();
   for &i in &chosen{let m=&rows[i];let direct=is_root_mod(dir,m);
    if direct{if m.enabled{on+=1}else{off+=1}}
-   let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
+   let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,4=>m.error.is_some()||foreign_launcher(m),_=>false};
    if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(i);}
   }
   let loader=detected_loader(chosen.iter().map(|&i|&rows[i]).filter(|m|is_root_mod(dir,m)));
@@ -372,6 +372,7 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  // Only the selected loader is provided by the runtime. Quilt supports Fabric loader metadata.
  for builtin in match loader {"fabric"=>&["fabricloader"][..],"quilt"=>&["quilt_loader","fabricloader"][..],"forge"=>&["forge"][..],"neoforge"=>&["neoforge"][..],_=>&[][..]}{provided.insert((*builtin).into());}
  let mut findings=preflight_rows(&rows,mc,loader);
+ if loader=="vanilla"&&rows.iter().any(|m|m.enabled&&!managed_component(m)){findings.push("Vanilla nie ładuje zwykłych modów JAR. Wybierz właściwy loader.".into());}
  for m in rows.iter().filter(|m|m.enabled){
   for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
  }

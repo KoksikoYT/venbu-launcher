@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"2.9.15",title:("Modpacki i zgodność","Modpacks and compatibility"),notes:&[
+ ("Podgląd lokalnych plików Modrinth .mrpack i instalacja zgodnych JAR bez nadpisywania modów; paczki z overrides są odrzucane.","Preview local Modrinth .mrpack and install compatible JARs without overwriting mods; packs with overrides are rejected."),
+ ("Filtr uszkodzonych metadanych i integracji innych launcherów, ostrzeżenie o modach w Vanilla.","Filter unreadable metadata and foreign launcher integrations; warn about mods in Vanilla."),
+ ("Podsumowanie podglądu importu: liczba źródeł, aktywnych modów i wykrytych problemów.","Import preview totals for sources, active mods and detected issues.")]},
  Release{version:"2.9.14",title:("Interfejs i dostępność","Interface and accessibility"),notes:&[
  ("Motywy kart nawigacji, animowane podświetlenie i opcja ograniczenia animacji.","Themed navigation tabs, animated hover and reduced-motion setting."),
  ("Przegląd gotowości do gry, informacja o aktualizacji i skrót do historii powiadomień.","Game readiness, update indicator and notification history shortcut.")]},
@@ -98,5 +102,5 @@ pub fn show(app:&mut App,ctx:&egui::Context){
 #[cfg(test)]mod tests{use super::*;
  #[test]fn version_change_is_detected(){assert!(should_show(""));assert!(should_show("2.8.1"));assert!(!should_show(CURRENT));}
  #[test]fn release_notes_match_build(){assert_eq!(RELEASES[0].version,CURRENT);assert!(RELEASES.windows(2).all(|p|version_key(p[0].version)>version_key(p[1].version)));assert!(RELEASES.iter().all(|r|!r.notes.is_empty()));}
- #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.14","2.9.13","2.9.12","2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
+ #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.15","2.9.14","2.9.13","2.9.12","2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
 }
