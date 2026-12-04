@@ -107,6 +107,125 @@ fn merged_libraries(base:&Value,child:&Value)->Vec<Value>{
   let key=library_key(lib);if let Some(&i)=positions.get(&key){out[i]=lib.clone()}else{positions.insert(key,out.len());out.push(lib.clone())}
  }out
 }
+// Fast Launch: bounded parallel verification/download of independent libraries.
+// Preserve classpath ordering and extract native archives sequentially, since
+// different archives may contain the same destination filename.
+#[derive(Clone,Debug,PartialEq,Eq)]
+enum LibrarySource {
+ Verified {url:String,sha1:String,size:Option<u64>},
+ Maven {url:String},
+ Local,
+}
+#[derive(Clone,Debug)]
+struct LibraryJob {path:PathBuf,source:LibrarySource}
+fn push_library_job(jobs:&mut Vec<LibraryJob>,positions:&mut HashMap<String,usize>,path:PathBuf,source:LibrarySource)->R<()>{
+ let key=path.to_string_lossy().to_ascii_lowercase();
+ if let Some(&i)=positions.get(&key){
+  if jobs[i].source!=source{return Err(format!("Sprzeczne metadane biblioteki: {}",path.display()).into())}
+  return Ok(())
+ }
+ if jobs.len()>=4096{return Err("Za dużo bibliotek".into())}
+ positions.insert(key,jobs.len());jobs.push(LibraryJob{path,source});Ok(())
+}
+fn artifact_job(libs:&Path,artifact:&Value)->R<(PathBuf,LibrarySource)>{
+ let path=libs.join(safe_relative(s(&artifact["path"])?)?);
+ let source=if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){
+  LibrarySource::Verified{url:url.to_owned(),sha1:artifact["sha1"].as_str().unwrap_or("").to_owned(),size:artifact["size"].as_u64()}
+ }else{LibrarySource::Local};
+ Ok((path,source))
+}
+fn library_plan(libs:&Path,base:&Value,child:&Value)->R<(Vec<LibraryJob>,Vec<PathBuf>,Vec<PathBuf>)>{
+ let mut jobs=Vec::new();let mut positions=HashMap::new();let mut cp=Vec::new();let mut natives=Vec::new();
+ for lib in &merged_libraries(base,child){
+  if !allowed(lib){continue}
+  if let Some(artifact)=lib["downloads"].get("artifact"){
+   let(p,source)=artifact_job(libs,artifact)?;
+   push_library_job(&mut jobs,&mut positions,p.clone(),source)?;
+   if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows")&&!natives.contains(&p){natives.push(p.clone());}
+   if !cp.contains(&p){cp.push(p);}
+  }else if lib.get("name").is_some()&&lib.get("natives").is_none()&&lib.get("downloads").is_none(){
+   let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);
+   let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);
+   push_library_job(&mut jobs,&mut positions,p.clone(),LibrarySource::Maven{url})?;
+   if !cp.contains(&p){cp.push(p);}
+  }
+  if let Some(classifier)=lib["natives"]["windows"].as_str(){
+   let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];
+   let(p,source)=artifact_job(libs,d)?;
+   push_library_job(&mut jobs,&mut positions,p.clone(),source)?;
+   if !natives.contains(&p){natives.push(p);}
+  }
+ }
+ Ok((jobs,cp,natives))
+}
+fn verify_library(c:&reqwest::blocking::Client,job:&LibraryJob,buffer:&mut [u8])->R<()>{
+ let p=&job.path;
+ match &job.source{
+  LibrarySource::Local=>{if !plain_meta(p).is_ok_and(|m|m.is_file()){return Err("Brak lokalnej biblioteki wygenerowanej przez modloader".into())}Ok(())},
+  LibrarySource::Verified{url,sha1,size}=>download_buffered(c,||url,p,sha1,*size,buffer),
+  LibrarySource::Maven{url}=>{
+   let checksum=p.with_extension("jar.venbu-sha1");
+   let stored=if plain_meta(&checksum).is_ok_and(|m|m.is_file()&&m.len()<=256){fs::read_to_string(&checksum).ok()}else{None};
+   let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{
+    let mut raw=String::new();c.get(format!("{url}.sha1")).send()?.error_for_status()?.take(257).read_to_string(&mut raw)?;
+    if raw.len()>256{return Err("Za duża odpowiedź SHA-1".into())}
+    raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()
+   };
+   download_buffered(c,||url,p,&hash,None,buffer)?;
+   if stored.as_deref().map(str::trim)!=Some(hash.as_str()){
+    if fs::symlink_metadata(&checksum).is_ok()&&!plain_meta(&checksum)?.is_file(){return Err("Nieprawidłowy plik sumy kontrolnej".into())}
+    use std::io::Write;
+    let mut tmp=tempfile::NamedTempFile::new_in(p.parent().ok_or("Library parent")?)?;tmp.write_all(hash.as_bytes())?;tmp.as_file().sync_all()?;tmp.persist(checksum)?;
+   }
+   Ok(())
+  }
+ }
+}
+fn verify_libraries(c:&reqwest::blocking::Client,jobs:&[LibraryJob])->R<()>{
+ use std::sync::atomic::{AtomicUsize,AtomicBool,Ordering};
+ let next=AtomicUsize::new(0);let stop=AtomicBool::new(false);
+ std::thread::scope(|scope|->R<()>{
+  let workers=crate::performance::logical_cpus().clamp(2,8).min(jobs.len());
+  let mut handles=Vec::new();
+  for _ in 0..workers{
+   let next=&next;let stop=&stop;
+   handles.push(scope.spawn(move||->Result<(),String>{
+    let mut buffer=vec![0u8;65536];
+    while !stop.load(Ordering::Relaxed){
+     let Some(job)=jobs.get(next.fetch_add(1,Ordering::Relaxed))else{break};
+     if let Err(e)=verify_library(c,job,&mut buffer){
+      stop.store(true,Ordering::Relaxed);return Err(format!("Biblioteka {}: {e}",job.path.display()));
+     }
+    }
+    Ok(())
+   }));
+  }
+  let mut error=None;
+  for h in handles{match h.join(){Ok(Ok(()))=>{},Ok(Err(e))=>{error.get_or_insert(e);},Err(_)=>{stop.store(true,Ordering::Relaxed);error.get_or_insert("Błąd workera bibliotek".into());}}}
+  if let Some(e)=error{Err(e.into())}else{Ok(())}
+ })
+}
+#[cfg(test)]mod fast_library_tests{
+ use super::*;
+ #[test]fn stable_classpath_and_duplicate_job_dedup(){
+  let base=serde_json::json!([{"name":"a:b:1","downloads":{"artifact":{"path":"a/b/1/b-1.jar","url":"https://example.com/a","sha1":"0000000000000000000000000000000000000000"}}},{"name":"c:d:1","downloads":{"artifact":{"path":"c/d/1/d-1.jar","url":"https://example.com/b","sha1":"1111111111111111111111111111111111111111"}}}]);
+  let child=serde_json::json!([{"name":"a:b:2","downloads":{"artifact":{"path":"a/b/2/b-2.jar","url":"https://example.com/c","sha1":"2222222222222222222222222222222222222222"}}}]);
+  let (jobs,cp,natives)=library_plan(Path::new("libraries"),&base,&child).unwrap();
+  assert_eq!(jobs.len(),2);assert!(cp[0].ends_with("a/b/2/b-2.jar"));assert!(cp[1].ends_with("c/d/1/d-1.jar"));assert!(natives.is_empty());
+ }
+ #[test]fn rejects_conflicting_destinations_before_workers(){
+  let mut jobs=vec![];let mut pos=HashMap::new();let p=PathBuf::from("a.jar");
+  push_library_job(&mut jobs,&mut pos,p.clone(),LibrarySource::Local).unwrap();
+  push_library_job(&mut jobs,&mut pos,p.clone(),LibrarySource::Local).unwrap();
+  assert_eq!(jobs.len(),1);assert!(push_library_job(&mut jobs,&mut pos,p,LibrarySource::Maven{url:"other".into()}).is_err());
+ }
+ #[test]fn local_missing_library_reports_filename(){
+  let d=tempfile::tempdir().unwrap();
+  let jobs=[LibraryJob{path:d.path().join("missing.jar"),source:LibrarySource::Local}];
+  let err=verify_libraries(&client().unwrap(),&jobs).unwrap_err().to_string();
+  assert!(err.contains("missing.jar"));
+ }
+}
 fn asset_jobs(objects:&serde_json::Map<String,Value>)->R<Vec<(String,Option<u64>)>>{
  let mut hashes=std::collections::BTreeMap::<&str,Option<u64>>::new();
  for obj in objects.values(){
@@ -570,7 +689,10 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
   if loader!="vanilla"{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods(dir,mc,loader)?;progress(&report);let issues=crate::mod_library::preflight(dir,mc,loader)?;if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}
  }
- progress("Weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;let mut cp=vec![];for lib in &merged_libraries(&meta["libraries"],&fabric["libraries"]){if !allowed(lib){continue}if let Some(artifact)=lib["downloads"].get("artifact"){let p=libs.join(safe_relative(s(&artifact["path"])?)?);if let Some(url)=artifact["url"].as_str().filter(|u|!u.is_empty()){download(&c,url,&p,artifact["sha1"].as_str().unwrap_or(""))?;}else if !p.is_file(){return Err("Missing generated loader library".into())}if p.file_name().and_then(|x|x.to_str()).unwrap_or("").contains("natives-windows"){unpack(&p,&natives)?;}cp.push(p);}else if lib.get("name").is_some() && lib.get("natives").is_none() && lib.get("downloads").is_none(){let rel=maven(s(&lib["name"])?)?;let p=libs.join(safe_relative(&rel)?);let url=format!("{}/{}",lib["url"].as_str().unwrap_or("https://libraries.minecraft.net/").trim_end_matches('/'),rel);let checksum=p.with_extension("jar.venbu-sha1");let stored=fs::read_to_string(&checksum).ok();let hash=if let Some(h)=stored.as_deref().map(str::trim).filter(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit())){h.to_owned()}else{let raw=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;raw.split_whitespace().next().ok_or("Missing checksum")?.to_owned()};download(&c,&url,&p,&hash)?;if stored.as_deref().map(str::trim)!=Some(hash.as_str()){fs::write(checksum,&hash)?;}cp.push(p);}if let Some(classifier)=lib["natives"]["windows"].as_str(){let key=classifier.replace("${arch}","64");let d=&lib["downloads"]["classifiers"][key];let p=libs.join(safe_relative(s(&d["path"])?)?);download(&c,s(&d["url"])?,&p,s(&d["sha1"])?)?;unpack(&p,&natives)?;}}
+ progress("Fast Launch: równoległa weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;
+ let (library_jobs,mut cp,native_jobs)=library_plan(&libs,&meta["libraries"],&fabric["libraries"])?;
+ verify_libraries(&c,&library_jobs)?;
+ progress("Weryfikacja bibliotek natywnych");for p in native_jobs{unpack(&p,&natives)?;}
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;
  let required=jobs.iter().filter_map(|(h,size)|size.map(|n|(h,n))).filter(|(h,n)|!plain_meta(&assets.join("objects").join(&h[..2]).join(h)).is_ok_and(|m|m.is_file()&&m.len()==*n)).fold(0u64,|sum,(_,n)|sum.saturating_add(n));
  crate::guardian::require_download_space(&assets,required)?;
