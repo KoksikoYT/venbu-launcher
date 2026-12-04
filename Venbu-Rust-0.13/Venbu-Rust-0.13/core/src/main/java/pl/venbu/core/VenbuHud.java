@@ -59,10 +59,10 @@ final class VenbuHud {
   for(int i=0;i<HudSettings.KEYS.length;i++){
    var w=HudSettings.widget(profile,i);
    if(!w.enabled)continue;
-   int x=HudSettings.x(w,i,sw),y=HudSettings.y(w,i,sh);
+   int x=HudSettings.x(w,i,sw,sh),y=HudSettings.y(w,i,sw,sh);
    var matrices=c.getMatrices();matrices.push();
    try{
-    matrices.translate(x,y,0);matrices.scale(w.scale,w.scale,1);
+    matrices.translate(x,y,0);float scale=HudSettings.renderScale(w,i,sw,sh);matrices.scale(scale,scale,1);
     draw(c,mc,w,i,editing);
    }finally{matrices.pop();}
   }
