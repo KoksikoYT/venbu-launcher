@@ -13,10 +13,10 @@ final class HudEditorScreen extends Screen {
  HudEditorScreen(Screen parent){super(Text.literal("Venbu HUD Editor"));this.parent=parent;}
  @Override protected void init(){
   int x=Math.max(2,width-216);
-  addDrawableChild(ButtonWidget.builder(Text.literal("-"),b->scale(-.1f)).dimensions(x,4,30,20).build());
-  addDrawableChild(ButtonWidget.builder(Text.literal("+"),b->scale(.1f)).dimensions(x+34,4,30,20).build());
-  addDrawableChild(ButtonWidget.builder(Text.literal("Kolor"),b->color()).dimensions(x+68,4,64,20).build());
-  addDrawableChild(ButtonWidget.builder(Text.literal("Zapisz"),b->close()).dimensions(x+136,4,76,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal("-"),b->scale(-.1f)).dimensions(x,height-24,30,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal("+"),b->scale(.1f)).dimensions(x+34,height-24,30,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal("Kolor"),b->color()).dimensions(x+68,height-24,64,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal("Zapisz"),b->close()).dimensions(x+136,height-24,76,20).build());
  }
  private void scale(float delta){if(selected<0)return;var w=HudSettings.widget(HudSettings.get(client),selected);w.scale=Math.max(.65f,Math.min(1.75f,w.scale+delta));saved=false;}
  private void color(){if(selected<0)return;var w=HudSettings.widget(HudSettings.get(client),selected);int j=0;while(j<COLORS.length&&w.color!=COLORS[j])j++;w.color=COLORS[(j+1)%COLORS.length];saved=false;}
@@ -26,10 +26,10 @@ final class HudEditorScreen extends Screen {
   if(selected>=0){var w=HudSettings.widget(HudSettings.get(client),selected);int x=HudSettings.x(w,selected,width),y=HudSettings.y(w,selected,height),a=(int)Math.ceil(HudSettings.WIDTH[selected]*w.scale),b=(int)Math.ceil(HudSettings.HEIGHT[selected]*w.scale);
    c.fill(x-1,y-1,x+a+1,y,0xffffca38);c.fill(x-1,y+b,x+a+1,y+b+1,0xffffca38);c.fill(x-1,y,x,y+b,0xffffca38);c.fill(x+a,y,x+a+1,y+b,0xffffca38);
   }
-  c.fill(0,0,width,27,0xee101113);
+  c.fill(0,height-27,width,height,0xee101113);
   super.render(c,mx,my,delta);
-  c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(selected<0?"Przeciągnij HUD":HudSettings.NAMES[selected],Math.max(0,width-225)),5,10,0xffffca38);
-  if(!saved)c.drawTextWithShadow(textRenderer,"Niezapisane zmiany",4,height-12,0xffeeeeee);
+  c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(selected<0?"Przeciągnij HUD":HudSettings.NAMES[selected],Math.max(0,width-225)),5,height-18,0xffffca38);
+  if(!saved)c.drawTextWithShadow(textRenderer,"Niezapisane zmiany",4,height-36,0xffeeeeee);
  }
  @Override public boolean mouseClicked(double x,double y,int button){
   if(super.mouseClicked(x,y,button))return true;
