@@ -36,7 +36,11 @@ pub fn fit_text(p:&egui::Painter,rect:egui::Rect,label:&str,size:f32,color:egui:
 pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,selected:bool,enabled:bool)->egui::Response{
  let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
  let p=ui.painter_at(rect);
- let fill=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{if response.hovered(){egui::Color32::from_rgb(255,211,65)}else{GOLD}}else if response.hovered(){egui::Color32::from_rgb(48,49,53)}else{egui::Color32::from_rgb(32,33,36)};
+ let hover=ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.12);
+ let base=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{GOLD}else{egui::Color32::from_rgb(32,33,36)};
+ let target=if !enabled{base}else if selected{egui::Color32::from_rgb(255,211,65)}else{egui::Color32::from_rgb(48,49,53)};
+ let mix=|a:u8,b:u8|((a as f32+(b as f32-a as f32)*hover).round())as u8;
+ let fill=egui::Color32::from_rgb(mix(base.r(),target.r()),mix(base.g(),target.g()),mix(base.b(),target.b()));
  let ink=if !enabled{MUTED}else if selected{egui::Color32::from_rgb(17,17,14)}else{egui::Color32::from_rgb(239,240,243)};
  p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{GOLD}else{BORDER}),egui::StrokeKind::Inside);
  if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{GOLD},18.);}
