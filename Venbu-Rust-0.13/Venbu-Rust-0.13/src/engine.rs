@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::{fs,path::{Path,PathBuf},process::{Command,Stdio},collections::HashMap,io::Read};
 use sha1::{Sha1,Digest};
-fn file_hash(p:&Path)->R<String>{let mut buf=[0u8;65536];file_hash_buffer(p,&mut buf)}
+pub(crate) fn file_hash(p:&Path)->R<String>{let mut buf=[0u8;65536];file_hash_buffer(p,&mut buf)}
 fn file_hash_buffer(p:&Path,buf:&mut [u8])->R<String>{let mut f=fs::File::open(p)?;let mut h=Sha1::new();loop{let n=f.read(buf)?;if n==0{break}h.update(&buf[..n]);}Ok(format!("{:x}",h.finalize()))}
 type R<T> = Result<T,Box<dyn std::error::Error>>;
 pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;Ok(m["versions"].as_array().ok_or("Missing versions")?.iter().filter_map(|v|Some((v["id"].as_str()?.to_owned(),v["type"].as_str()?.to_owned()))).collect())}
@@ -44,7 +44,7 @@ fn range_matches(value:Option<&str>,offset:u64,total:u64)->bool{
  if offset>=total{return false}
  value.is_some_and(|s|s==format!("bytes {offset}-{}/{total}",total-1))
 }
-fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:impl FnOnce()->U,p:&Path,hash:&str,size:Option<u64>,buf:&mut [u8])->R<()>{
+pub(crate) fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:impl FnOnce()->U,p:&Path,hash:&str,size:Option<u64>,buf:&mut [u8])->R<()>{
  if !hash.is_empty()&&(hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit())){return Err("Invalid SHA1 metadata".into())}
  if plain_meta(p).is_ok_and(|m|m.is_file()&&size.is_none_or(|n|n==m.len()))&&!hash.is_empty()&&file_hash_buffer(p,buf)?.eq_ignore_ascii_case(hash){return Ok(())}
  if let Some(parent)=p.parent(){fs::create_dir_all(parent)?}
@@ -546,7 +546,7 @@ fn installed_versions(c:&reqwest::blocking::Client,rows:&[crate::mod_library::Mo
  }
  Ok(known)
 }
-fn safe_mod_filename(name:&str)->R<()>{
+pub(crate) fn safe_mod_filename(name:&str)->R<()>{
  let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&matches!(stem.as_bytes()[3],b'1'..=b'9'));
  if reserved||name.len()>240||name.is_empty()||name.ends_with('.')||name.ends_with(' ')||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'))||Path::new(name).file_name().and_then(|s|s.to_str())!=Some(name){return Err("Nieprawidłowa nazwa pliku moda".into())}Ok(())
 }
@@ -1270,4 +1270,14 @@ pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
   rollback_mod(&game,&backup,"1.21.4","fabric").unwrap();assert!(!new.exists());assert_eq!(file_hash(&mods.join("example-old.jar")).unwrap(),hash);assert!(old.is_file());
   assert!(fs::read_dir(game.join("venbu-mod-update-backups")).unwrap().flatten().any(|e|e.path().join("example-new.jar").is_file()));
  }
+}
+
+pub(crate) fn share_mod_manifest(dir:&Path,mc:&str,loader:&str)->R<crate::share_mods::Manifest>{
+ let c=client()?;let rows=crate::mod_library::scan(dir)?;let ordinary=rows.into_iter().filter(|m|m.enabled&&m.error.is_none()&&!crate::mod_library::managed_component(m)).collect::<Vec<_>>();
+ let known=installed_versions(&c,&ordinary)?;let projects=known.iter().filter(|(_,v)|compatible(v,mc,loader)).map(|(p,_)|p.clone()).collect::<Vec<_>>();
+ let unrecognized=ordinary.len().saturating_sub(projects.len());Ok(crate::share_mods::Manifest{schema:1,mc:mc.into(),loader:loader.into(),projects,unrecognized})
+}
+pub(crate) fn import_mod_manifest(dir:&Path,m:&crate::share_mods::Manifest)->R<String>{
+ m.validate()?;crate::guardian::ensure_game_stopped(dir)?;if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Mod manifest import requires a Venbu-owned instance".into())}
+ let projects=m.projects.iter().map(String::as_str).collect::<Vec<_>>();if projects.is_empty(){return Ok("No recognized projects to install.".into())}install_projects(dir,&m.mc,&m.loader,&projects,false)
 }

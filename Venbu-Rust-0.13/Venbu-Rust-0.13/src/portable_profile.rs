@@ -1,14 +1,16 @@
-use super::{App,Config,egui,ui_shell,configure_theme};
+use super::{App,Config,egui,ui_shell};
 use serde::{Serialize,Deserialize};
 use std::{fs,io::{Read,Write},path::Path};
 const MAX_PROFILE:u64=16*1024;
+fn default_accent()->[u8;3]{[255,195,22]}
+fn default_background()->[u8;3]{[17,18,20]}
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Profile{schema:u8,mc:String,loader:String,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile_on_launch:bool,theme:u8}
+pub(crate) struct Profile{schema:u8,mc:String,loader:String,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile_on_launch:bool,theme:u8,#[serde(default="default_accent")] theme_accent:[u8;3],#[serde(default="default_background")] theme_background:[u8;3]}
 impl Profile{
- fn capture(c:&Config)->Self{Self{schema:1,mc:c.mc.clone(),loader:if c.neo{"neoforge"}else if c.forge{"forge"}else if c.quilt{"quilt"}else if c.fabric{"fabric"}else{"vanilla"}.to_owned(),ram:c.ram,smart_ram:c.smart_ram,zgc:c.zgc,profile:c.profile,apply_profile_on_launch:c.apply_profile_on_launch,theme:c.theme}}
- fn validate(&self)->Result<(),String>{if self.schema!=1||self.mc.is_empty()||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+'))||self.mc=="."||self.mc==".."||!(2..=16).contains(&self.ram)||self.profile>3||self.theme>3||!matches!(self.loader.as_str(),"vanilla"|"fabric"|"quilt"|"forge"|"neoforge"){return Err("Invalid or unsupported Venbu profile.".into())}Ok(())}
- fn apply(self,c:&mut Config)->Result<(),String>{self.validate()?;c.mc=self.mc;c.fabric=self.loader=="fabric";c.quilt=self.loader=="quilt";c.forge=self.loader=="forge";c.neo=self.loader=="neoforge";c.ram=self.ram;c.smart_ram=self.smart_ram;c.zgc=self.zgc;c.profile=self.profile;c.apply_profile_on_launch=self.apply_profile_on_launch;c.theme=self.theme;Ok(())}
+ pub(crate) fn capture(c:&Config)->Self{Self{schema:1,mc:c.mc.clone(),loader:if c.neo{"neoforge"}else if c.forge{"forge"}else if c.quilt{"quilt"}else if c.fabric{"fabric"}else{"vanilla"}.to_owned(),ram:c.ram,smart_ram:c.smart_ram,zgc:c.zgc,profile:c.profile,apply_profile_on_launch:c.apply_profile_on_launch,theme:c.theme,theme_accent:c.theme_accent,theme_background:c.theme_background}}
+ pub(crate) fn validate(&self)->Result<(),String>{if self.schema!=1||self.mc.is_empty()||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+'))||self.mc=="."||self.mc==".."||!(2..=16).contains(&self.ram)||self.profile>3||self.theme>4||!matches!(self.loader.as_str(),"vanilla"|"fabric"|"quilt"|"forge"|"neoforge"){return Err("Invalid or unsupported Venbu profile.".into())}Ok(())}
+ pub(crate) fn apply(self,c:&mut Config)->Result<(),String>{self.validate()?;c.mc=self.mc;c.fabric=self.loader=="fabric";c.quilt=self.loader=="quilt";c.forge=self.loader=="forge";c.neo=self.loader=="neoforge";c.ram=self.ram;c.smart_ram=self.smart_ram;c.zgc=self.zgc;c.profile=self.profile;c.apply_profile_on_launch=self.apply_profile_on_launch;c.theme=self.theme;c.theme_accent=self.theme_accent;c.theme_background=self.theme_background;Ok(())}
 }
 fn export(path:&Path,c:&Config)->Result<(),String>{
  let p=Profile::capture(c);p.validate()?;let data=serde_json::to_vec_pretty(&p).map_err(|e|e.to_string())?;
@@ -34,15 +36,15 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   ui.label("Przenośne ustawienia: wersja gry, loader, RAM, profil wydajności i akcent UI. Bez kont, tokenów, modów, światów i ścieżek lokalnych.");
   ui.horizontal_wrapped(|ui|{
    if ui.button("Eksportuj profil").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("venbu-profile.json").add_filter("Venbu JSON",&["json"]).save_file(){app.status=export(&path,&app.cfg).map(|_|"Zapisano profil (bez nadpisywania plików).".into()).unwrap_or_else(|e|e);app.status_open=true;}}
-   if ui.add_enabled(app.import_idle(),egui::Button::new("Importuj ustawienia")).on_hover_text("Zastępuje tylko ustawienia wymienione powyżej; nie kopiuje plików gry.").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Venbu JSON",&["json"]).pick_file(){match import(&path).and_then(|p|p.apply(&mut app.cfg)){Ok(())=>{app.reset_mods();app.save();configure_theme(ctx,app.cfg.theme);app.status=if app.settings_error.is_none(){"Zaimportowano ustawienia profilu.".into()}else{"Profil wczytany, ale zapis ustawień nie powiódł się.".into()};},Err(e)=>app.status=e}app.status_open=true;}}
+   if ui.add_enabled(app.import_idle(),egui::Button::new("Importuj ustawienia")).on_hover_text("Zastępuje tylko ustawienia wymienione powyżej; nie kopiuje plików gry.").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Venbu JSON",&["json"]).pick_file(){match import(&path).and_then(|p|p.apply(&mut app.cfg)){Ok(())=>{app.reset_mods();app.save();crate::apply_config_theme(ctx,&app.cfg);app.status=if app.settings_error.is_none(){"Zaimportowano ustawienia profilu.".into()}else{"Profil wczytany, ale zapis ustawień nie powiódł się.".into()};},Err(e)=>app.status=e}app.status_open=true;}}
   });
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   ui.heading("Custom Themes · akcent kontrolek");let old=app.cfg.theme;
-  ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,label);}});
-  if old!=app.cfg.theme{configure_theme(ctx,app.cfg.theme);app.save();ctx.request_repaint();}
-  ui.label("Logo i podstawowe elementy marki pozostają w kolorze Venbu Gold.");
+  ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald","Własny"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,label);}});
+  let mut changed=old!=app.cfg.theme;if app.cfg.theme==4{ui.horizontal(|ui|{ui.label("Akcent");changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_accent).changed();ui.label("Tło");changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_background).changed();});}if changed{crate::apply_config_theme(ctx,&app.cfg);app.save();ctx.request_repaint();}
+  ui.label("Motywy zmieniają tło paneli i kontrolki; logo i część elementów marki pozostają złote. Motyw można przenosić przez eksport profilu.");
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
@@ -57,7 +59,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   ui.heading("CurseForge");
-  ui.label("Wyszukiwanie przez oficjalne API wymaga zatwierdzonego klucza CURSEFORGE_API_KEY w środowisku uruchomienia. Wyniki bez automatycznego pobierania.");
+  ui.label("Oficjalne API: CURSEFORGE_API_KEY. Wyszukuj po nazwie lub instaluj zgodne wydania według ID projektu. Pliki z zablokowaną dystrybucją nie są pobierane.");
   ui.horizontal_wrapped(|ui|{
    ui.text_edit_singleline(&mut app.curse_query);
    if ui.add_enabled(app.import_idle(),egui::Button::new("Szukaj w CurseForge")).clicked(){
@@ -65,6 +67,8 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
     app.operation(ctx,"CurseForge search…",move||crate::curseforge::search(&query,&mc,loader));
    }
    if ui.button("Otwórz CurseForge").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://www.curseforge.com/minecraft/mc-mods"));}
+  });
+  ui.horizontal_wrapped(|ui|{ui.label("ID projektu");ui.text_edit_singleline(&mut app.curse_project);if ui.add_enabled(app.import_idle(),egui::Button::new("Zainstaluj z zależnościami")).clicked(){let project=app.curse_project.trim().parse::<u64>();let dir=app.cfg.active();let mc=app.cfg.mc.clone();let loader=if app.cfg.neo{"neoforge"}else if app.cfg.forge{"forge"}else if app.cfg.quilt{"quilt"}else if app.cfg.fabric{"fabric"}else{"vanilla"};match project{Ok(id) if id>0=>app.operation(ctx,"CurseForge install…",move||crate::curseforge::install(&dir,&mc,loader,id)),_=>{app.status="Nieprawidłowe ID projektu".into();app.status_open=true;}}}
   });
  });
  ui.add_space(8.);
@@ -75,6 +79,12 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
    if let Some(dir)=rfd::FileDialog::new().pick_folder(){app.status=export_snapshot(&dir,&app.cfg).map(|p|format!("Zapisano migawkę profilu: {}",p.display())).unwrap_or_else(|e|e);app.status_open=true;}
   }
  });
+ ui.add_space(8.);
+ ui_shell::panel(ui,|ui|{
+  crate::share_mods::controls(app,ui,ctx);
+ });
+ ui.add_space(8.);
+ ui_shell::panel(ui,|ui|{crate::cloud::controls(app,ui,ctx);});
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   ui.heading("Auto Mod Update");

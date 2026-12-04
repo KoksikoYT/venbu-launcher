@@ -8,7 +8,7 @@ const SURFACE:egui::Color32=egui::Color32::from_rgb(25,26,29);
 const BORDER:egui::Color32=egui::Color32::from_rgb(56,58,63);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
  let width=(ui.available_width()-30.).max(40.);
- egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(14).show(ui,|ui|{ui.set_width(width);body(ui);});
+ egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(14).show(ui,|ui|{ui.set_width(width);body(ui);});
 }
 pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFormat)->egui::TextureHandle{
  use base64::Engine;
@@ -91,7 +91,7 @@ fn window_control(ui:&mut egui::Ui,kind:usize,maximized:bool)->egui::Response{
 }
 pub fn navigation(app:&mut App,ctx:&egui::Context){
  let maximized=ctx.input(|i|i.viewport().maximized.unwrap_or(false));
- egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(egui::Color32::from_rgb(17,18,20)).inner_margin(14).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
+ egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(14).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
   ui.horizontal(|ui|{
    ui.image((app.logo.id(),egui::vec2(46.,46.)));
    ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
@@ -119,7 +119,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
  });
 }
 pub fn sidebar(app:&mut App,ctx:&egui::Context){
- egui::SidePanel::left("venbu-sidebar").resizable(false).exact_width(212.).frame(egui::Frame::new().fill(egui::Color32::from_rgb(18,19,21)).inner_margin(12).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
+ egui::SidePanel::left("venbu-sidebar").resizable(false).exact_width(212.).frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(12).stroke(egui::Stroke::new(1.,BORDER))).show(ctx,|ui|{
   ui.add_space(12.);
   for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),49.),egui::Sense::click());let p=ui.painter_at(rect);
@@ -149,7 +149,7 @@ pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,
  let first=*page*per;(first,(first+per).min(len))
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
- egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(SURFACE).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
+ egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
  let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
  if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{done} / {total} · zasoby gry"));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};

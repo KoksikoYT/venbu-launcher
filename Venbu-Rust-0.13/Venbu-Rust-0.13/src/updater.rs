@@ -376,6 +376,7 @@ fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration,valid
  stage_core_tree(&source.join("core-versions"),parent,tag)?;
  if current.digest==digest{validate(&current.path)?;return Ok(current)}
  let mut backup=tempfile::Builder::new().prefix(".venbu-previous-exe-").tempfile_in(parent)?;std::io::copy(&mut fs::File::open(&current.path)?,&mut backup)?;backup.as_file().sync_all()?;if exe_digest(backup.path())?!=anchor.digest{return Err("Previous executable checksum mismatch".into())}
+ retain_previous(parent,backup.path(),&anchor.digest,&digest)?;
  let mut replacement=tempfile::Builder::new().prefix(".venbu-update-exe-").tempfile_in(parent)?;
  std::io::copy(&mut fs::File::open(&src)?,&mut replacement)?;replacement.as_file().sync_all()?;
  if exe_digest(replacement.path())?!=digest{return Err("Staged executable checksum mismatch".into())}
@@ -425,3 +426,50 @@ pub fn persistence_self_test()->R<()>{
 }
 
 #[cfg(test)]mod durable_rollback_tests{use super::*;#[test]fn restores_old_exe_when_installed_selftest_fails(){let d=tempfile::tempdir().unwrap();let s=d.path().join("source");let p=d.path().join("installed");fs::create_dir_all(s.join("core-versions")).unwrap();fs::create_dir(&p).unwrap();fs::write(s.join("venbu-launcher.exe"),b"MZnew").unwrap();for mc in CORE_TARGETS{fs::write(s.join("core-versions").join(format!("venbu-core-{mc}.jar")),mc).unwrap();}let target=p.join("venbu-launcher.exe");fs::write(&target,b"MZold").unwrap();let a=anchor_for(&target).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Err("test failure".into())).is_err());assert_eq!(fs::read(target).unwrap(),b"MZold");}}
+
+#[derive(serde::Serialize,serde::Deserialize)]
+struct PreviousRelease{old:String,new:String}
+fn valid_digest(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())}
+fn retain_previous(parent:&Path,source:&Path,old:&str,new:&str)->R<()>{
+ if !valid_digest(old)||!valid_digest(new)||exe_digest(source)?!=old{return Err("Invalid previous release".into())}
+ let dir=parent.join("venbu-rollback");fs::create_dir_all(&dir)?;
+ if !plain_meta(&dir)?.is_dir(){return Err("Invalid rollback directory".into())}
+ let path=dir.join(format!("{old}.exe"));
+ if path.exists(){if exe_digest(&path)?!=old{return Err("Invalid existing rollback copy".into())}}
+ else{let mut tmp=tempfile::NamedTempFile::new_in(&dir)?;std::io::copy(&mut fs::File::open(source)?,&mut tmp)?;tmp.as_file().sync_all()?;tmp.persist_noclobber(&path)?;}
+ let mut tmp=tempfile::NamedTempFile::new_in(&dir)?;serde_json::to_writer(&mut tmp,&PreviousRelease{old:old.into(),new:new.into()})?;tmp.as_file().sync_all()?;tmp.persist(dir.join("previous.json"))?;Ok(())
+}
+fn previous_release(anchor:&InstallAnchor)->R<PathBuf>{
+ let dir=anchor.path.parent().ok_or("Missing installation")?.join("venbu-rollback");
+ if !plain_meta(&dir)?.is_dir(){return Err("No previous release retained".into())}
+ let receipt=dir.join("previous.json");if !plain_meta(&receipt)?.is_file(){return Err("Invalid rollback receipt".into())}
+ let prev:PreviousRelease=serde_json::from_reader(fs::File::open(receipt)?.take(4096))?;
+ if !valid_digest(&prev.old)||!valid_digest(&prev.new)||prev.new!=anchor.digest||prev.old==prev.new{return Err("Previous release does not match the current installation".into())}
+ let file=dir.join(format!("{}.exe",prev.old));if exe_digest(&file)?!=prev.old{return Err("Rollback copy checksum mismatch".into())}Ok(file)
+}
+pub fn start_manual_rollback()->R<()>{
+ if crate::distribution::store_managed(){return Err("Microsoft Store manages this installation".into())}
+ let root=crate::base();let anchor=read_anchor(&root).or_else(|_|registered_install_anchor())?;
+ if exe_digest(&std::env::current_exe()?)?!=anchor.digest{return Err("Run the installed launcher before rollback".into())}
+ previous_release(&anchor)?;
+ let dir=tempfile::Builder::new().prefix("rollback-helper-").tempdir_in(&root)?.keep();
+ let helper=dir.join("venbu-launcher.exe");fs::copy(&anchor.path,&helper)?;
+ if exe_digest(&helper)?!=anchor.digest{return Err("Rollback helper checksum mismatch".into())}
+ std::process::Command::new(helper).arg("--manual-rollback").spawn()?;Ok(())
+}
+pub fn manual_rollback()->R<()>{
+ if crate::distribution::store_managed(){return Err("Store-managed installation".into())}
+ let root=crate::base();let guard=crate::singleton::acquire_for_handover().ok_or("Launcher is still running")?;
+ let anchor=read_anchor(&root).or_else(|_|registered_install_anchor())?;
+ if exe_digest(&std::env::current_exe()?)?!=anchor.digest{return Err("Unexpected rollback helper".into())}
+ let previous=previous_release(&anchor)?;let old_digest=exe_digest(&previous)?;
+ let parent=anchor.path.parent().ok_or("Missing installation")?;
+ let mut restore=tempfile::NamedTempFile::new_in(parent)?;std::io::copy(&mut fs::File::open(&previous)?,&mut restore)?;restore.as_file().sync_all()?;
+ let mut current=tempfile::NamedTempFile::new_in(parent)?;std::io::copy(&mut fs::File::open(&anchor.path)?,&mut current)?;current.as_file().sync_all()?;
+ if exe_digest(current.path())?!=anchor.digest||exe_digest(restore.path())?!=old_digest{return Err("Rollback staging checksum mismatch".into())}
+ restore.persist(&anchor.path)?;
+ let result=(||->R<InstallAnchor>{let installed=anchor_for(&anchor.path)?;if installed.digest!=old_digest{return Err("Restored executable checksum mismatch".into())}self_test_prepared(&installed.path)?;write_anchor(&root,&installed)?;Ok(installed)})();
+ let restored=match result{Ok(a)=>a,Err(e)=>{current.persist(&anchor.path)?;drop(guard);let _=std::process::Command::new(&anchor.path).spawn();return Err(e)}};
+ drop(guard);std::process::Command::new(&restored.path).arg("--rollback-return").current_dir(parent).spawn()?;Ok(())
+}
+#[cfg(test)]mod retained_rollback_tests{use super::*;#[test]fn checksum_and_target_bound(){let d=tempfile::tempdir().unwrap();let p=d.path().join("venbu-launcher.exe");fs::write(&p,b"MZold").unwrap();let old=exe_digest(&p).unwrap();let q=d.path().join("new.exe");fs::write(&q,b"MZnew").unwrap();let new=exe_digest(&q).unwrap();retain_previous(d.path(),&p,&old,&new).unwrap();assert!(previous_release(&anchor_for(&p).unwrap()).is_err());fs::copy(&q,&p).unwrap();let a=anchor_for(&p).unwrap();let copy=previous_release(&a).unwrap();assert_eq!(fs::read(&copy).unwrap(),b"MZold");fs::write(copy,b"MZtampered").unwrap();assert!(previous_release(&a).is_err());}}
