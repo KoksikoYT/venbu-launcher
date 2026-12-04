@@ -173,6 +173,14 @@ pub fn status(app:&mut App,ctx:&egui::Context){
      if ui.button("Importuj do Venbu").clicked(){app.tab=0;app.dashboard.page=3;}
     });
    }
+   if let Some(dir)=app.launch_diagnostic.clone(){
+    ui.separator();
+    ui.horizontal_wrapped(|ui|{
+     if ui.add_enabled(app.import_idle(),egui::Button::new("Analizuj problem · Smart Repair")).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
+     if ui.button("Otwórz folder mods").clicked(){let _=open_folder(&dir.join("mods"));}
+     if ui.button("Przejdź do modów").clicked(){app.tab=1;}
+    });
+   }
    if ui.button(tr("Kopiuj tekst")).clicked(){ctx.copy_text(app.status.clone());}
   });
   app.status_open=open;
