@@ -86,10 +86,10 @@ final class VenbuHud {
    // Exactly three rows of nine main inventory slots. No duplicate hotbar,
    // no inventory screen, no opaque panel or slot fill at default opacity.
    box(c,width,height,w);
-   for(int slot=0;slot<27;slot++){
-    int x=(slot%9)*18,y=(slot/9)*18;
+   for(int slot=0;slot<HudLayout.INVENTORY_ROWS*HudLayout.INVENTORY_COLUMNS;slot++){
+    int x=(slot%HudLayout.INVENTORY_COLUMNS)*18,y=(slot/HudLayout.INVENTORY_COLUMNS)*18;
     if(w.outlines){int line=0x38ffffff;c.fill(x,y,x+17,y+1,line);c.fill(x,y+16,x+17,y+17,line);c.fill(x,y+1,x+1,y+16,line);c.fill(x+16,y+1,x+17,y+16,line);}
-    if(mc.player!=null)item(c,mc,mc.player.getInventory().getStack(slot+9),x+1,y+1,w.details);
+    if(mc.player!=null)item(c,mc,mc.player.getInventory().getStack(slot+HudLayout.INVENTORY_START),x+1,y+1,w.details);
    }
    if(editing&&mc.player==null)text(c,mc,"Inventory HUD",5,22,width-10,w.color);
   }else if(i==1){
