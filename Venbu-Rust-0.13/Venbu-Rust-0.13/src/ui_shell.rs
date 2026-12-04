@@ -96,6 +96,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
    ui.image((app.logo.id(),egui::vec2(46.,46.)));
    ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
    ui.add_space(8.);ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(13.).color(MUTED));
+   if ui.small_button(tr("Co nowego?")).on_hover_text(tr("Historia aktualizacji")).clicked(){app.changelog_open=true;app.changelog_all=true;}
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     ui.spacing_mut().item_spacing.x=4.;
     if window_control(ui,2,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
