@@ -20,6 +20,15 @@ public class CoordinatorTest {
   c.reset();
   for(int i=0;i<3;i++)c.update(120,8,90,15,0,0,3000,100,1000,120);
   expect(c.kind()==PerformanceCoordinator.UNKNOWN);
+  c.reset();
+  for(int i=0;i<3;i++)c.update(70,20,90,3,.01,0,3000,100,1000,120);
+  expect(c.kind()==PerformanceCoordinator.CPU);
+  for(int i=0;i<3;i++)c.update(Double.NaN,20,90,3,0,0,3000,100,1000,120);
+  expect(c.kind()==PerformanceCoordinator.UNKNOWN);
+  for(int i=0;i<3;i++)c.update(70,20,40,15,0,0,3000,100,1000,120);
+  expect(c.kind()==PerformanceCoordinator.GPU);
+  c.update(70,20,40,15,0,0,3000,100,1000,60);
+  expect(c.kind()==PerformanceCoordinator.UNKNOWN);
   System.out.println("Coordinator PASS");
  }
 }

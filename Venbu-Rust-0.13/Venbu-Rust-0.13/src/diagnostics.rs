@@ -18,6 +18,8 @@ fn classify(log:&str)->Vec<&'static str>{
   (&["java.net.unknownhostexception","unknownhostexception","temporary failure in name resolution"][..],"Nie udało się rozwiązać adresu sieciowego. Sprawdź połączenie i DNS; nie reinstaluj gry bez potrzeby."),
   (&["no space left on device","not enough space on the disk","disk full"][..],"Brak miejsca na dysku. Zwolnij miejsce, nie usuwając światów ani kopii zapasowych."),
   (&["unrecognized vm option","unrecognized option: -xx:","could not create the java virtual machine"][..],"JVM odrzuciła parametry startowe. Sprawdź wersję Javy i użyj trybu awaryjnego Core."),
+  (&["pkix path building failed","sslhandshakeexception","certificate_unknown"][..],"Problem z certyfikatem TLS. Sprawdź datę systemu, aktualizacje Javy i Windows; nie wyłączaj weryfikacji certyfikatów."),
+  (&["connection timed out","connectexception","sockettimeoutexception"][..],"Połączenie sieciowe przekroczyło limit czasu. Sprawdź dostępność usług i spróbuj ponownie."),
   (&["exception_access_violation","fatal error has been detected"][..],"Awaria natywna JVM. Sprawdź sterowniki, wersję Javy i stabilność sprzętu.")
  ]{if patterns.iter().any(|p|l.contains(p)){findings.push(msg);}}
  findings
@@ -41,7 +43,7 @@ pub fn inspect(dir:&Path)->Result<String,String>{
  let mut bytes=Vec::new();f.take(1024*1024).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
  let log=String::from_utf8_lossy(&bytes);let findings=classify(&log);
  // Do not display raw log lines, credentials, usernames or server addresses.
- let mut report=if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{findings.join("\n")};if let Some(s)=universal_summary(&log){report.push_str("\n");report.push_str(&s);}Ok(report)
+ let mut report=if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{format!("Rozpoznane kategorie: {}\n{}",findings.len(),findings.join("\n"))};if let Some(s)=universal_summary(&log){report.push_str("\n");report.push_str(&s);}Ok(report)
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn known_errors(){assert_eq!(classify("java.lang.OutOfMemoryError: Java heap space").len(),1);assert_eq!(classify("MixinApplyError and UnsupportedClassVersionError").len(),2);}#[test]fn no_raw_data(){assert!(classify("access_token=secret test name").is_empty());}}
 

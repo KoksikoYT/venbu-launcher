@@ -5,9 +5,10 @@ pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Pla
  let target=match mods {0..=25=>4,26..=80=>5,81..=160=>6,161..=300=>8,_=>10};
  let available=available.min(total);
  // Protect OS headroom on larger machines as well, without overallocating heap.
- let reserve=(total/8).clamp(2,8);
+ let reserve=(total/8).clamp(2,8).max(if available<8{3}else{2});
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
  let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
+ let auto_target=if available<=6{auto_target.min(3)}else{auto_target};
  let ram=manual.unwrap_or(auto_target).clamp(2,cap);
  Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
@@ -43,6 +44,7 @@ pub fn audit(dir:&Path)->Vec<String>{
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
 pub fn asset_workers(cpus:usize,jobs:usize)->usize{cpus.saturating_div(2).clamp(1,12).min(jobs.max(1))}
+pub fn launch_workers(cpus:usize,jobs:usize,available_gib:u32)->usize{asset_workers(cpus,jobs).min(if available_gib<=4{2}else if available_gib<=8{4}else{12})}
 #[cfg(test)] mod worker_tests{use super::*;#[test]fn bounded(){assert_eq!(asset_workers(28,500),12);assert_eq!(asset_workers(2,500),1);assert_eq!(asset_workers(32,3),3);assert_eq!(asset_workers(0,0),1);}}
 
 pub fn jvm_flags(major:u64,zgc:bool,ram:u32)->Vec<&'static str>{
@@ -138,3 +140,5 @@ pub fn consensus_from_log(path:&Path,key:&str)->u8{
 
 pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360)}}
 #[cfg(test)]mod fps_target_tests{use super::*;#[test]fn target_is_auto_or_bounded(){assert_eq!(normalize_target(0),0);assert_eq!(normalize_target(1),30);assert_eq!(normalize_target(999),360);assert_eq!(normalize_target(180),180);}}
+
+#[cfg(test)]mod pressure_launch_tests{use super::*;#[test]fn pressure_bounds_workers(){assert_eq!(launch_workers(28,500,4),2);assert_eq!(launch_workers(28,500,8),4);assert_eq!(launch_workers(28,500,24),12);assert_eq!(launch_workers(2,0,24),1);assert!(plan(32,6,400,None,false).ram<=3);}}

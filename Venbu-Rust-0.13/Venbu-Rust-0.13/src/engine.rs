@@ -191,7 +191,7 @@ fn verify_libraries(c:&reqwest::blocking::Client,jobs:&[LibraryJob])->R<()>{
  use std::sync::atomic::{AtomicUsize,AtomicBool,Ordering};
  let next=AtomicUsize::new(0);let stop=AtomicBool::new(false);
  std::thread::scope(|scope|->R<()>{
-  let workers=crate::performance::logical_cpus().clamp(2,8).min(jobs.len());
+  let workers=crate::performance::launch_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1).min(8).min(jobs.len());
   let mut handles=Vec::new();
   for _ in 0..workers{
    let next=&next;let stop=&stop;
@@ -709,7 +709,7 @@ progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(fo
  crate::guardian::require_download_space(&assets,required)?;
  let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
- let workers=crate::performance::asset_workers(crate::performance::logical_cpus(),jobs.len());
+ let workers=crate::performance::launch_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1);
  let mut handles=vec![];
  for _ in 0..workers{
   let c=&c;let assets=&assets;let jobs=&jobs;let next=&next;let stop=&stop;let completed=&completed;

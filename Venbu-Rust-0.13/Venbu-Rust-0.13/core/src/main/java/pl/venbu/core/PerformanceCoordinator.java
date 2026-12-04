@@ -3,13 +3,15 @@ package pl.venbu.core;
 /** Conservative estimates from local measured windows, never OS scheduling or gameplay changes. */
 public final class PerformanceCoordinator {
  public static final int UNKNOWN=0,CPU=1,GPU=2,MEMORY=3,FRAME_PACING=4;
- private int candidate,streak,kind,windows;
+ private int candidate,streak,kind,windows,invalidWindows;
+ private int lastTarget;
  private double smoothP95,smoothFps;
  public int kind(){return kind;}
 
  public double p95(){return smoothP95;}
  public int update(double fps,double p95,double cpu,double gpuMs,double stutters,long gcMs,long elapsedMs,long used,long max,int target){
-  if(!Double.isFinite(fps)||!Double.isFinite(p95)||fps<=0||p95<=0||target<=0)return kind;
+  if(!Double.isFinite(fps)||!Double.isFinite(p95)||fps<=0||p95<=0||target<=0){if(++invalidWindows>=3)reset();return kind;}
+  if(lastTarget!=0&&lastTarget!=target)reset();lastTarget=target;invalidWindows=0;
   double budget=1000.0/target;
   if(windows++==0){smoothFps=fps;smoothP95=p95;}else{smoothFps+=.25*(fps-smoothFps);smoothP95+=.25*(p95-smoothP95);}
   int next=UNKNOWN;
@@ -23,7 +25,7 @@ public final class PerformanceCoordinator {
    else if(Double.isFinite(stutters)&&stutters>=.02&&stutters<=1)next=FRAME_PACING;
   }
   if(candidate!=next){candidate=next;streak=1;}else if(streak<3)streak++;
-  if(streak>=2)kind=candidate;
+  if(streak>=(candidate==UNKNOWN?3:2))kind=candidate;
   return kind;
  }
  /** Reorder measured trials without forbidding fallback or overriding visual preferences. */
@@ -35,5 +37,5 @@ public final class PerformanceCoordinator {
    default -> 0;
   };
  }
- public void reset(){candidate=streak=kind=windows=0;smoothP95=smoothFps=0;}
+ public void reset(){candidate=streak=kind=windows=invalidWindows=lastTarget=0;smoothP95=smoothFps=0;}
 }
