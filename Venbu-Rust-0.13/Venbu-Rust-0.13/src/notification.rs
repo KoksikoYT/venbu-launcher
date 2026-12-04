@@ -11,9 +11,9 @@ impl History{
  }
 }
 pub fn show(app:&mut App,ctx:&egui::Context){let mut open=app.notifications.open;if !open{return}
- egui::Window::new("Centrum powiadomień").open(&mut open).default_width(480.).show(ctx,|ui|{
+ egui::Window::new(super::tr("Centrum powiadomień")).open(&mut open).default_width(480.).show(ctx,|ui|{
   ui.small("Historia bieżącej sesji, przechowywana wyłącznie w pamięci.");
-  if ui.button("Wyczyść historię").clicked(){app.notifications.entries.clear();}
+  if ui.button(super::tr("Wyczyść historię")).clicked(){app.notifications.entries.clear();}
   egui::ScrollArea::vertical().max_height(350.).show(ui,|ui|{for item in &app.notifications.entries{ui.label(item);ui.separator();}});
  });app.notifications.open=open;
 }

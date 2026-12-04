@@ -82,7 +82,7 @@ pub fn core_tier(mc:&str,fabric:bool,java:u64)->CoreTier{
  if java>=21&&core_supported(mc,fabric){CoreTier::Mapped}
  else if java>=8{CoreTier::Universal}else{CoreTier::Legacy}
 }
-pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::from_millis(if focused{150}else{750})}
+pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::from_millis(if focused{150}else{1000})}
 #[cfg(test)]mod universal_tier_tests{use super::*;#[test]fn no_mapping_guess(){assert_eq!(core_tier("1.21.4",true,21),CoreTier::Mapped);assert_eq!(core_tier("1.21.5",true,21),CoreTier::Universal);assert_eq!(core_tier("1.8.9",false,8),CoreTier::Universal);assert_eq!(core_tier("1.21.4",false,21),CoreTier::Universal);assert_eq!(core_tier("old",false,7),CoreTier::Legacy);}#[test]fn background_polling(){assert!(poll_interval(false)>poll_interval(true));}}
 impl CoreSettings{
  // Persisted settings from previous versions cannot disable managed Core modules.

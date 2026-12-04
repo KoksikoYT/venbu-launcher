@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::{fs,path::{Path,PathBuf},process::{Command,Stdio},collections::HashMap,io::Read};
 use sha1::{Sha1,Digest};
 pub(crate) fn file_hash(p:&Path)->R<String>{let mut buf=[0u8;65536];file_hash_buffer(p,&mut buf)}
-fn file_hash_buffer(p:&Path,buf:&mut [u8])->R<String>{let mut f=fs::File::open(p)?;let mut h=Sha1::new();loop{let n=f.read(buf)?;if n==0{break}h.update(&buf[..n]);}Ok(format!("{:x}",h.finalize()))}
+fn file_hash_buffer(p:&Path,buf:&mut [u8])->R<String>{if buf.is_empty(){return Err("Empty hash buffer".into())}if !plain_meta(p)?.is_file(){return Err("Hash requires a regular file".into())}let mut f=fs::File::open(p)?;let mut h=Sha1::new();loop{let n=f.read(buf)?;if n==0{break}h.update(&buf[..n]);}Ok(format!("{:x}",h.finalize()))}
 type R<T> = Result<T,Box<dyn std::error::Error>>;
 pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;Ok(m["versions"].as_array().ok_or("Missing versions")?.iter().filter_map(|v|Some((v["id"].as_str()?.to_owned(),v["type"].as_str()?.to_owned()))).collect())}
 fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(180)).build()?)}

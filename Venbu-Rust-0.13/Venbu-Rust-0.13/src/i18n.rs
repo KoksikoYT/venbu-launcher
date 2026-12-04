@@ -10,6 +10,13 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Powiadomienia"=>["Notifications","Benachrichtigungen","Notifications","Notificaciones","Notifiche","Notificações","Bildirimler"],
+ "Centrum powiadomień"=>["Notification center","Benachrichtigungszentrale","Centre de notifications","Centro de notificaciones","Centro notifiche","Centro de notificações","Bildirim merkezi"],
+ "Wyczyść historię"=>["Clear history","Verlauf löschen","Effacer l’historique","Borrar historial","Cancella cronologia","Limpar histórico","Geçmişi temizle"],
+ "Core / Grafika"=>["Core / Graphics","Core / Grafik","Core / Graphismes","Core / Gráficos","Core / Grafica","Core / Gráficos","Core / Grafik"],
+ "Profile / Motywy"=>["Profiles / Themes","Profile / Designs","Profils / Thèmes","Perfiles / Temas","Profili / Temi","Perfis / Temas","Profiller / Temalar"],
+ "Paczki / Shadery"=>["Packs / Shaders","Pakete / Shader","Packs / Shaders","Paquetes / Shaders","Pacchetti / Shader","Pacotes / Shaders","Paketler / Shader"],
+ "Problemy"=>["Issues","Probleme","Problèmes","Problemas","Problemi","Problemas","Sorunlar"],
  "Co nowego?"=>["What’s new?","Was ist neu?","Quoi de neuf ?","¿Qué hay de nuevo?","Novità","Novidades","Yenilikler"],
  "Historia aktualizacji"=>["Release history","Versionsverlauf","Historique des versions","Historial de versiones","Cronologia versioni","Histórico de versões","Sürüm geçmişi"],
  "Pokaż starsze wersje"=>["Show older versions","Ältere Versionen","Versions précédentes","Versiones anteriores","Versioni precedenti","Versões anteriores","Eski sürümler"],

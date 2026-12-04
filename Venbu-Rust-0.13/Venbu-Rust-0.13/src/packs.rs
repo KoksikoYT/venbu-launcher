@@ -3,9 +3,9 @@ use super::{App,egui};
 use std::{fs,io::{Read,Write},path::Path};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
 const MAX:u64=512*1024*1024;
-#[derive(Clone,Copy)]enum Kind{Resource,Shader}
+#[derive(Clone,Copy)]pub(crate) enum Kind{Resource,Shader}
 impl Kind{fn folder(self)->&'static str{match self{Self::Resource=>"resourcepacks",Self::Shader=>"shaderpacks"}}}
-fn validate(path:&Path,kind:Kind)->R<()>{
+pub(crate) fn validate(path:&Path,kind:Kind)->R<()>{
  if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=MAX){return Err("ZIP file exceeds limits or is not a regular file".into())}
  let mut zip=zip::ZipArchive::new(fs::File::open(path)?)?;
  if zip.len()==0||zip.len()>25000{return Err("Invalid ZIP entry count".into())}

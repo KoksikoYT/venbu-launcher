@@ -7,7 +7,7 @@ pub const GREEN:egui::Color32=egui::Color32::from_rgb(125,206,141);
 const SURFACE:egui::Color32=egui::Color32::from_rgb(25,26,29);
 const BORDER:egui::Color32=egui::Color32::from_rgb(56,58,63);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
- let width=(ui.available_width()-30.).max(40.);
+ let width=(ui.available_width()-30.).max(1.);
  egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.0_f32,BORDER)).corner_radius(12).inner_margin(14).show(ui,|ui|{ui.set_width(width);body(ui);});
 }
 pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFormat)->egui::TextureHandle{
@@ -23,12 +23,10 @@ pub fn fit_text(p:&egui::Painter,rect:egui::Rect,label:&str,size:f32,color:egui:
  let mut galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);
  while galley.size().x>rect.width()&&font>12.{font=(font-0.5).max(12.);galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);}
  if galley.size().x>rect.width(){
-  let mut chars=text.chars().collect::<Vec<_>>();
-  while !chars.is_empty(){
-   chars.pop();text=chars.iter().collect::<String>()+"…";
-   galley=p.layout_no_wrap(text.clone(),egui::FontId::proportional(font),color);
-   if galley.size().x<=rect.width(){break}
-  }
+  let boundaries=std::iter::once(0).chain(text.char_indices().skip(1).map(|(i,_)|i)).chain(std::iter::once(text.len())).collect::<Vec<_>>();
+  let mut lo=0;let mut hi=boundaries.len().saturating_sub(1);
+  while lo<hi{let mid=(lo+hi+1)/2;let candidate=format!("{}…",&text[..boundaries[mid]]);let measured=p.layout_no_wrap(candidate,egui::FontId::proportional(font),color);if measured.size().x<=rect.width(){lo=mid}else{hi=mid-1}}
+  galley=p.layout_no_wrap(format!("{}…",&text[..boundaries[lo]]),egui::FontId::proportional(font),color);
  }
  let at=egui::pos2(if left{rect.left()}else{rect.center().x-galley.size().x/2.},rect.center().y-galley.size().y/2.);
  p.with_clip_rect(rect).galley(at,galley,color);
@@ -98,7 +96,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
    ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
    ui.add_space(8.);ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(13.).color(MUTED));
    if ui.small_button(tr("Co nowego?")).on_hover_text(tr("Historia aktualizacji")).clicked(){app.changelog_open=true;app.changelog_all=true;}
-   if ui.small_button(format!("Powiadomienia ({})",app.notifications.len())).clicked(){app.notifications.open=true;}
+   if ui.small_button(format!("{} ({})",tr("Powiadomienia"),app.notifications.len())).clicked(){app.notifications.open=true;}
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     ui.spacing_mut().item_spacing.x=4.;
     if window_control(ui,2,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}

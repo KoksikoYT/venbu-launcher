@@ -341,6 +341,7 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
 
  if self.work.is_none(){let old=self.accounts.len();self.accounts.retain(|a|!a.expired());if old!=self.accounts.len(){self.persist_accounts();}if self.account.as_ref().is_some_and(|a|a.expired()){self.account=None;self.status="Sesja wygasła. Zaloguj się ponownie.".into();}}
  if self.work.is_some()||self.rx.is_some(){ctx.request_repaint_after(poll);}
+ // Long settings/tools pages remain accessible at small window sizes and high UI scaling.
  let finished=self.mod_scan.as_ref().and_then(|(p,rx)|match rx.try_recv(){Ok(r)=>Some((p.clone(),r)),Err(mpsc::TryRecvError::Disconnected)=>Some((p.clone(),Err("Przerwano odczyt modów".into()))),Err(_)=>None});
  if let Some((path,result))=finished{self.mod_scan=None;self.mod_view=None;match result{Ok((rows,sets,note))=>{self.mod_error=None;self.mod_sets=sets;if let Some(s)=note{self.status=s;}self.mod_cache=Some((path,std::time::Instant::now(),std::sync::Arc::new(rows)));},Err(e)=>{self.status=e.clone();self.mod_error=Some(e);self.mod_cache=None;}}}
 
@@ -355,7 +356,7 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
  ui_shell::status(self,ctx);
  ui_shell::sidebar(self,ctx);
  egui::CentralPanel::default().frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(18)).show(ctx,|ui|{
-  self.render_page(ui,ctx,focused,poll);
+  if matches!(self.tab,2|3|4){egui::ScrollArea::vertical().id_salt(("venbu-page",self.tab)).auto_shrink([false,false]).show(ui,|ui|self.render_page(ui,ctx,focused,poll));}else{self.render_page(ui,ctx,focused,poll);}
  });changelog::show(self,ctx);notification::show(self,ctx);}}
 impl App{
  pub(crate) fn render_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context,focused:bool,poll:std::time::Duration){
@@ -410,7 +411,7 @@ impl App{
  if active_version{if let Some(detected)=view.loader{if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("{}: {detected}",tr("Wykryty modloader")));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("{}: {detected}",tr("Użyj wykrytego modloadera")))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}if loader!="vanilla"&&ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&view.off>0,egui::Button::new(tr("Włącz zgodne mody"))).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Włączanie modów…".into();let mc=browsing.clone();std::thread::spawn(move||{let r=mod_library::enable_compatible_version(&dir,loader,&mc).map_err(|e|e.to_string());let _=tx.send(Event::Done(r,false));});}}
 
  ui.add_space(4.);
- ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}for(i,t) in [tr("Wszystkie"),tr("Włączone"),tr("Wyłączone"),tr("Zestawy"),"Problemy"].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;self.mod_page=0;}}});
+ ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}for(i,t) in [tr("Wszystkie"),tr("Włączone"),tr("Wyłączone"),tr("Zestawy"),tr("Problemy")].iter().enumerate(){if ui.selectable_label(self.mod_filter==i,*t).clicked(){self.mod_filter=i;self.mod_page=0;}}});
  ui.separator();
  let view=self.library_view(&rows,&active_dir);
  let visible=&view.visible;
@@ -442,7 +443,7 @@ impl App{
  ui.add_space(4.);
  ui.menu_button(tr("Narzędzia modów"),|ui|{if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&active_version&&loader!="vanilla",egui::Button::new(tr("Sprawdź aktualizacje modów"))).on_hover_text(tr("Sprawdza sumy SHA-1 aktywnych modów w Modrinth.")).clicked(){let dir=active_dir.clone();let mc=self.cfg.mc.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Checking mod updates…".into();self.status_open=true;std::thread::spawn(move||{let _=tx.send(Event::Done(engine::check_mod_updates(&dir,&mc,loader).map_err(|e|e.to_string()),false));});}if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(tr("Sprawdź zależności"))).clicked(){let dir=active_dir.clone();let mc=self.cfg.mc.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);std::thread::spawn(move||{let _=tx.send(Event::Done(mod_library::dependency_report(&dir,&mc,loader).map_err(|e|e.to_string()),false));});self.status_open=true;}ui.label(tr("Zamknij Minecraft przed zmianami. Venbu automatycznie sprawdza sumy SHA-1 modów w Modrinth, bez wysyłania plików."));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(tr("Sprawdź konflikty"))).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Sprawdzanie konfliktów…".into();self.status_open=true;std::thread::spawn(move||{let issues=performance::audit(&dir);let status=if issues.is_empty(){"Brak wykrytych konfliktów".into()}else{issues.join("\n")};let _=tx.send(Event::Done(Ok(status),false));});}});
 },2=>{
- ui_shell::subnav(ui,&mut self.settings_page,&[tr("Ogólne"),tr("Pamięć RAM"),"Core / Grafika","Profile / Motywy","Paczki / Shadery"]);
+ ui_shell::subnav(ui,&mut self.settings_page,&[tr("Ogólne"),tr("Pamięć RAM"),tr("Core / Grafika"),tr("Profile / Motywy"),tr("Paczki / Shadery")]);
  match self.settings_page{0=>{
  ui_shell::panel(ui,|ui|{ui.horizontal_wrapped(|ui|{let before=self.cfg.ui_zoom;ui.label(tr("Skala interfejsu"));ui.add(egui::Slider::new(&mut self.cfg.ui_zoom,0.85..=1.30).step_by(0.05));if before!=self.cfg.ui_zoom{self.save();ctx.request_repaint();}});let before=self.cfg.remember_accounts;ui.checkbox(&mut self.cfg.remember_accounts,tr("Bezpiecznie zapamiętuj konta dla tego użytkownika Windows"));if before!=self.cfg.remember_accounts{self.save();if self.settings_error.is_none(){self.persist_accounts();}}ui.label(tr("Zapisane sesje wygasają i mogą wymagać ponownego logowania."));let before=self.cfg.isolate_versions;ui.checkbox(&mut self.cfg.isolate_versions,tr("Oddzielne instancje według wersji i modloadera"));if before!=self.cfg.isolate_versions{if self.cfg.isolate_versions{self.cfg.selected_folder=None;}self.reset_mods();self.save();}});ui.add_space(12.);
  ui_shell::panel(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(egui::RichText::new(tr("Język")).size(18.).strong());let before=self.cfg.language;egui::ComboBox::from_id_salt("interface-language").width(200.).selected_text(self.cfg.language.name()).show_ui(ui,|ui|{for language in i18n::Language::ALL{ui.selectable_value(&mut self.cfg.language,language,language.name());}});if before!=self.cfg.language{i18n::set(self.cfg.language);self.save();ctx.request_repaint();}});});ui.add_space(8.);
