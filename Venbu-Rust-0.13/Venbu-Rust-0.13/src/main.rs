@@ -113,7 +113,44 @@ impl App {
   ctx.request_repaint();
  }
  fn can_play(&self)->bool{self.game_exit.is_none()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.account.as_ref().is_some_and(|a|!a.expired())}
- fn play(&mut self){if !self.can_play(){return} self.foreign_repair=None;self.launch_diagnostic=None;self.save();if self.settings_error.is_some(){return}let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();std::thread::spawn(move||{let started=std::time::Instant::now();let mut stage=String::from("Przygotowanie");let r=engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));}).map_err(|e|format!("{stage}: {e}")).and_then(|watch|watch.map(|rx|(format!("Uruchomiono proces gry · przygotowanie i kontrola startu: {:.1} s",started.elapsed().as_secs_f64()),rx)).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));});}
+ fn play(&mut self){
+  if !self.can_play(){return}
+  self.foreign_repair=None;self.launch_diagnostic=None;self.save();if self.settings_error.is_some(){return}
+  let mut cfg=self.cfg.clone();cfg.instance=cfg.active();let a=self.account.clone().unwrap();
+  let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Pobieranie i weryfikacja plików gry…".into();
+  std::thread::spawn(move||{
+   let started=std::time::Instant::now();let mut stage=String::from("Przygotowanie");
+   let mut phase="Przygotowanie";let mut phase_start=started;let mut timings=Vec::new();
+   let result=engine::launch(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,|s|{
+    // Only fixed stage names are recorded; no account or raw log values.
+    let next=match s{
+     "Katalog wersji i metadane"=>Some("Katalog / autoryzacja"),
+     "Sprawdzanie Java"=>Some("Java"),
+     "Przygotowanie modloadera"=>Some("Modloader"),
+     "Sprawdzanie zgodności modów"=>Some("Zgodność modów"),
+     "Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)"=>Some("FPS Pack"),
+     "Fast Launch: równoległa weryfikacja bibliotek"=>Some("Biblioteki"),
+     "Weryfikacja bibliotek natywnych"=>Some("Biblioteki natywne"),
+     "Weryfikacja pliku gry"=>Some("JAR gry"),
+     "Weryfikacja i pobieranie zasobów"=>Some("Zasoby"),
+     "Przygotowanie instancji i ustawień"=>Some("Instancja"),
+     "Weryfikacja obowiązkowego Venbu Core"=>Some("Venbu Core"),
+     "Uruchamianie procesu Minecraft"=>Some("Uruchomienie JVM"),
+     "Sprawdzanie startu procesu gry"=>Some("Okno Minecraft"),
+     "Ponowny start z wyłączonymi optymalizacjami Core (jedna próba)"=>Some("Tryb odzyskiwania"),
+     _=>None,
+    };
+    if let Some(next)=next{if next!=phase{timings.push((phase,phase_start.elapsed()));phase=next;phase_start=std::time::Instant::now();}}
+    stage=s.to_owned();let _=tx.send(Event::Status(stage.clone()));
+   });
+   timings.push((phase,phase_start.elapsed()));
+   let total=started.elapsed();
+   let mut details=format!("\n\nFAST LAUNCH · {:.2} s\n",total.as_secs_f64());
+   for (name,elapsed) in timings{details.push_str(&format!("{name}: {:.2} s\n",elapsed.as_secs_f64()));}
+   let r=result.map_err(|e|format!("{stage}: {e}{details}")).and_then(|watch|watch.map(|rx|(format!("Uruchomiono proces gry · {:.1} s{details}",total.as_secs_f64()),rx)).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
+   let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));
+  });
+ }
 
  fn repair_foreign_integration(&mut self,dir:PathBuf,ctx:&egui::Context){
   if !self.import_idle(){return}
