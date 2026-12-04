@@ -75,7 +75,7 @@ final class HudEditorScreen extends Screen {
   var profile=HudSettings.get(client);
   for(int i=0;i<HudSettings.KEYS.length;i++){
    var w=HudSettings.widget(profile,i);if(!w.enabled&&i!=selected)continue;
-   int x=HudSettings.x(w,i,width),y=HudSettings.y(w,i,height),a=HudSettings.scaledWidth(w,i),b=HudSettings.scaledHeight(w,i);
+   int x=HudSettings.x(w,i,width,height),y=HudSettings.y(w,i,width,height),a=HudSettings.scaledWidth(w,i,width,height),b=HudSettings.scaledHeight(w,i,width,height);
    int color=i==selected?0xffffca38:0x70eeeeee;
    c.fill(x-1,y-1,x+a+1,y,color);c.fill(x-1,y+b,x+a+1,y+b+1,color);
    c.fill(x-1,y,x,y+b,color);c.fill(x+a,y,x+a+1,y+b,color);
@@ -95,7 +95,7 @@ final class HudEditorScreen extends Screen {
   }
   super.render(c,mx,my,delta);
   var w=current();
-  if(!panel)c.drawCenteredTextWithShadow(textRenderer,HudSettings.NAMES[selected]+" · "+HudSettings.x(w,selected,width)+", "+HudSettings.y(w,selected,height),width/2,27,0xffffca38);
+  if(!panel)c.drawCenteredTextWithShadow(textRenderer,HudSettings.NAMES[selected]+" · "+HudSettings.x(w,selected,width,height)+", "+HudSettings.y(w,selected,width,height),width/2,27,0xffffca38);
   if(saveError)c.drawCenteredTextWithShadow(textRenderer,"Nie udało się zapisać ustawień.",width/2,height-12,0xffff7777);
   else if(dirty)c.drawCenteredTextWithShadow(textRenderer,"Niezapisane zmiany",width/2,height-12,0xffeeeeee);
  }
@@ -107,8 +107,8 @@ final class HudEditorScreen extends Screen {
   for(int pass=0;pass<HudSettings.KEYS.length+1;pass++){
    int i=pass==0?selected:HudSettings.KEYS.length-pass;
    var w=HudSettings.widget(p,i);if(!w.enabled&&i!=selected)continue;
-   int wx=HudSettings.x(w,i,width),wy=HudSettings.y(w,i,height);
-   if(x>=wx&&y>=wy&&x<=wx+HudSettings.scaledWidth(w,i)&&y<=wy+HudSettings.scaledHeight(w,i)){
+   int wx=HudSettings.x(w,i,width,height),wy=HudSettings.y(w,i,width,height);
+   if(x>=wx&&y>=wy&&x<=wx+HudSettings.scaledWidth(w,i,width,height)&&y<=wy+HudSettings.scaledHeight(w,i,width,height)){
     boolean change=i!=selected;selected=drag=i;offsetX=x-wx;offsetY=y-wy;
     if(change&&panel)rebuild();
     return true;
