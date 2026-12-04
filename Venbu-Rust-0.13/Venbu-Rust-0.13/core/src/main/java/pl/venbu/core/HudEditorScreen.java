@@ -13,7 +13,7 @@ final class HudEditorScreen extends Screen {
  private final Screen parent;
  private int selected,drag=-1;
  private double offsetX,offsetY;
- private boolean panel=true,right=false,dirty=false,saveError=false;
+ private boolean panel=true,right=false,dirty=false,saveError=false,appearance=false;
  private int px,py,pw,ph;
  private TextFieldWidget accent,background;
  HudEditorScreen(Screen parent){this(parent,0);}
@@ -29,7 +29,7 @@ final class HudEditorScreen extends Screen {
  private boolean validHex(String value){return value!=null&&value.matches("(?i)[0-9a-f]{6}");}
  @Override protected void init(){
   pw=Math.min(158,Math.max(112,width/3));
-  ph=Math.min(220,Math.max(0,height-31));
+  ph=height<230?142:202;
   px=right?width-pw-5:5;py=Math.max(28,(height-ph)/2);
   int tx=Math.max(3,(width-196)/2);
   button(panel?"Ukryj panel":"Ustawienia",tx,4,73,20,b->{panel=!panel;rebuild();});
@@ -39,23 +39,35 @@ final class HudEditorScreen extends Screen {
   var w=current();int x=px+7,cw=pw-14,y=py+7;
   button("‹",x,y,19,18,b->select(selected-1));
   button("›",x+cw-19,y,19,18,b->select(selected+1));y+=21;
-  button(w.enabled?"Włączony":"Wyłączony",x,y,cw,18,b->{w.enabled=!w.enabled;changed();rebuild();});y+=21;
-  addDrawableChild(new SliderWidget(x,y,cw,19,Text.empty(),(w.scale-.5)/1.5){
-   @Override protected void updateMessage(){setMessage(Text.literal("Rozmiar: "+Math.round(current().scale*100)+"%"));}
-   @Override protected void applyValue(){current().scale=(float)(.5+value*1.5);changed();}
-  });y+=22;
-  addDrawableChild(new SliderWidget(x,y,cw,19,Text.empty(),w.opacity){
-   @Override protected void updateMessage(){setMessage(Text.literal("Tło: "+Math.round(current().opacity*100)+"%"));}
-   @Override protected void applyValue(){current().opacity=(float)value;changed();}
-  });y+=22;
-  // Hex values permit every RGB colour rather than only fixed presets.
-  accent=new TextFieldWidget(textRenderer,x+cw-55,y,55,18,Text.literal("Kolor tekstu"));accent.setMaxLength(6);accent.setText(hex(w.color));
-  accent.setChangedListener(v->{if(validHex(v)){w.color=0xff000000|Integer.parseInt(v,16);changed();}});addDrawableChild(accent);y+=21;
-  background=new TextFieldWidget(textRenderer,x+cw-55,y,55,18,Text.literal("Kolor tła"));background.setMaxLength(6);background.setText(hex(w.backgroundColor));
-  background.setChangedListener(v->{if(validHex(v)){w.backgroundColor=0xff000000|Integer.parseInt(v,16);changed();}});addDrawableChild(background);y+=21;
-  button("Szczegóły: "+(w.details?"TAK":"NIE"),x,y,cw,18,b->{w.details=!w.details;changed();rebuild();});y+=21;
-  button("Obrys: "+(w.outlines?"TAK":"NIE"),x,y,cw,18,b->{w.outlines=!w.outlines;changed();rebuild();});y+=21;
-  button("Reset modułu",x,y,cw,18,b->{boolean enabled=w.enabled;HudSettings.resetWidget(client,selected);current().enabled=enabled;changed();rebuild();});
+  boolean compact=height<230;
+  if(compact){button(appearance?"Wygląd ›":"Układ ›",x,y,cw,18,b->{appearance=!appearance;rebuild();});y+=21;}
+  if(!compact||!appearance){
+   button(w.enabled?"Włączony":"Wyłączony",x,y,cw,18,b->{w.enabled=!w.enabled;changed();rebuild();});y+=21;
+   addDrawableChild(new SliderWidget(x,y,cw,19,Text.literal("Rozmiar: "+Math.round(w.scale*100)+"%"),(w.scale-.5)/1.5){
+    @Override protected void updateMessage(){setMessage(Text.literal("Rozmiar: "+Math.round(.5*100+value*150)+"%"));}
+    @Override protected void applyValue(){current().scale=(float)(.5+value*1.5);changed();}
+   });y+=22;
+  }
+  if(!compact||appearance){
+   addDrawableChild(new SliderWidget(x,y,cw,19,Text.literal("Tło: "+Math.round(w.opacity*100)+"%"),w.opacity){
+    @Override protected void updateMessage(){setMessage(Text.literal("Tło: "+Math.round(value*100)+"%"));}
+    @Override protected void applyValue(){current().opacity=(float)value;changed();}
+   });y+=22;
+   accent=new TextFieldWidget(textRenderer,x+cw-55,y,55,18,Text.literal("Kolor tekstu"));accent.setMaxLength(6);accent.setText(hex(w.color));
+   accent.setChangedListener(v->{if(validHex(v)){w.color=0xff000000|Integer.parseInt(v,16);changed();}});addDrawableChild(accent);y+=21;
+   background=new TextFieldWidget(textRenderer,x+cw-55,y,55,18,Text.literal("Kolor tła"));background.setMaxLength(6);background.setText(hex(w.backgroundColor));
+   background.setChangedListener(v->{if(validHex(v)){w.backgroundColor=0xff000000|Integer.parseInt(v,16);changed();}});addDrawableChild(background);y+=21;
+   if(compact){
+    int half=(cw-3)/2;
+    button(w.details?"Dane ✓":"Dane ×",x,y,half,18,b->{w.details=!w.details;changed();rebuild();});
+    button(w.outlines?"Obrys ✓":"Obrys ×",x+half+3,y,cw-half-3,18,b->{w.outlines=!w.outlines;changed();rebuild();});
+   }else{
+    button("Szczegóły: "+(w.details?"TAK":"NIE"),x,y,cw,18,b->{w.details=!w.details;changed();rebuild();});y+=21;
+    button("Obrys: "+(w.outlines?"TAK":"NIE"),x,y,cw,18,b->{w.outlines=!w.outlines;changed();rebuild();});y+=21;
+   }
+  }
+  if(!compact||!appearance)button("Reset modułu",x,y,cw,18,b->{boolean enabled=w.enabled;HudSettings.resetWidget(client,selected);current().enabled=enabled;changed();rebuild();});
+
  }
  @Override public void render(DrawContext c,int mx,int my,float delta){
   c.fill(0,0,width,height,0x15101113);
@@ -72,12 +84,14 @@ final class HudEditorScreen extends Screen {
    }
   }
   if(panel){
-   c.fill(px,py,px+pw,Math.min(height,py+198),0xe8101114);
+   c.fill(px,py,px+pw,Math.min(height,py+ph),0xe8101114);
    c.fill(px,py,px+pw,py+1,0xffffca38);
    String name=textRenderer.trimToWidth(HudSettings.NAMES[selected],Math.max(0,pw-58));
    c.drawCenteredTextWithShadow(textRenderer,name,px+pw/2,py+12,0xffffca38);
-   c.drawTextWithShadow(textRenderer,"Kolor",px+7,py+96,0xffeeeeee);
-   c.drawTextWithShadow(textRenderer,"Tło",px+7,py+117,0xffeeeeee);
+   if(height>=230||appearance){int labelY=height<230?py+74:py+96;
+    c.drawTextWithShadow(textRenderer,"Kolor",px+7,labelY,0xffeeeeee);
+    c.drawTextWithShadow(textRenderer,"Tło",px+7,labelY+21,0xffeeeeee);
+   }
   }
   super.render(c,mx,my,delta);
   var w=current();
@@ -88,7 +102,7 @@ final class HudEditorScreen extends Screen {
  @Override public boolean mouseClicked(double x,double y,int button){
   if(super.mouseClicked(x,y,button))return true;
   if(button!=0)return false;
-  if(panel&&x>=px&&x<px+pw&&y>=py&&y<py+198)return true;
+  if(panel&&x>=px&&x<px+pw&&y>=py&&y<py+ph)return true;
   var p=HudSettings.get(client);
   for(int pass=0;pass<HudSettings.KEYS.length+1;pass++){
    int i=pass==0?selected:HudSettings.KEYS.length-pass;
