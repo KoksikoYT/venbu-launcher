@@ -19,6 +19,7 @@ public abstract class ModManagerMixin {
   MinecraftClient mc=MinecraftClient.getInstance();
   if(mc==null||!mc.isWindowFocused()||mc.getWindow()==null||window!=mc.getWindow().getHandle())return;
   var screen=mc.currentScreen;
+  if(screen instanceof HudEditorScreen editor){editor.close();ci.cancel();return;}
   if(screen instanceof VenbuModManagerScreen manager){manager.close();ci.cancel();return;}
   if(screen!=null&&!(screen instanceof TitleScreen)&&!(screen instanceof GameMenuScreen))return;
   if(screen==null&&mc.world==null)return;
