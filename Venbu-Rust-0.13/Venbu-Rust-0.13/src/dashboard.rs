@@ -15,6 +15,7 @@ pub struct State{
  merge_all:bool,
  excluded_sources:std::collections::BTreeSet<usize>,
  pub(crate) selection:super::migration::ImportSelection,
+ server_page:usize,
  // Cached read-only status. Do not query the filesystem at frame rate.
  stats:Option<(PathBuf,Instant,Stats)>,
  stats_rx:Option<mpsc::Receiver<(PathBuf,Stats)>>,
@@ -80,14 +81,47 @@ impl App{
    });
   }
   ui.add_space(8.);
-  ui_shell::subnav(ui,&mut self.dashboard.page,&[tr("Przegląd"),tr("Instancje"),tr("Wersje i konto"),tr("Import")]);
+  ui_shell::subnav(ui,&mut self.dashboard.page,&[tr("Przegląd"),tr("Instancje"),tr("Wersje i konto"),tr("Import"),"Serwery"]);
   ui.add_space(6.);
   match self.dashboard.page{
    1=>self.instances_page(ui),
    2=>self.version_account_page(ui,ctx),
    3=>self.import_layout(ui,ctx),
+   4=>self.servers_page(ui,ctx),
    _=>self.overview_page(ui,ctx)
   }
+ }
+ fn servers_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
+  ui_shell::panel(ui,|ui|{
+   heading(ui,"Server Manager","Ulubione serwery Java i bezpośrednie uruchamianie gry.");
+   ui.horizontal_wrapped(|ui|{
+    ui.add(egui::TextEdit::singleline(&mut self.server_name).hint_text("Nazwa serwera").desired_width(150.));
+    ui.add(egui::TextEdit::singleline(&mut self.server_address).hint_text("Adres lub adres:port").desired_width(240.));
+    if ui.add_enabled(self.import_idle()&&self.cfg.servers.len()<128,egui::Button::new("Dodaj serwer")).clicked(){
+     let address=self.server_address.trim().to_owned();let name=self.server_name.trim().chars().take(80).collect::<String>();
+     match super::servers::parse_address(&address){
+      Ok(_) if !self.cfg.servers.iter().any(|s|s.address.eq_ignore_ascii_case(&address))=>{self.cfg.servers.push(super::servers::Server{name:if name.is_empty(){address.clone()}else{name},address,favorite:false});self.server_name.clear();self.server_address.clear();self.save();}
+      Ok(_)=>{self.status="Serwer już istnieje na liście.".into();}
+      Err(e)=>self.status=e,
+     }
+    }
+   });
+   ui.separator();
+   let mut rows=self.cfg.servers.iter().cloned().enumerate().collect::<Vec<_>>();rows.sort_by_key(|(_,s)|(!s.favorite,s.name.to_lowercase()));
+   let(first,end)=ui_shell::page_range(ui,&mut self.dashboard.server_page,rows.len(),5);
+   for (index,server) in rows.into_iter().skip(first).take(end-first){
+    ui.horizontal_wrapped(|ui|{
+     if ui.button(if server.favorite{"★"}else{"☆"}).clicked(){self.cfg.servers[index].favorite=!server.favorite;self.save();}
+     ui.add(egui::Label::new(RichText::new(format!("{} · {}",server.name,server.address)).strong()).truncate()).on_hover_text(&server.address);
+    });
+    ui.horizontal_wrapped(|ui|{
+     if ui.add_enabled(self.import_idle(),egui::Button::new("Sprawdź ping")).clicked(){let address=server.address.clone();self.operation(ctx,"Sprawdzanie statusu serwera…",move||super::servers::ping(&address).map(|s|format!("{address}: {s}")));}
+     if ui.add_enabled(self.can_play()&&super::servers::supports_quickplay(&self.cfg.mc),egui::Button::new("Quick Play").fill(GOLD)).clicked(){self.play_server(Some(server.address.clone()));}
+     if ui.add_enabled(self.import_idle(),egui::Button::new("Usuń z listy")).clicked(){if index<self.cfg.servers.len()&&self.cfg.servers[index].address==server.address{self.cfg.servers.remove(index);self.save();}}
+    });ui.separator();
+   }
+   ui.label(RichText::new("Quick Play: Minecraft 1.20+; ping jest pomiarem protokołu statusu, nie gwarancją opóźnienia w grze.").size(12.).color(MUTED));
+  });
  }
  fn overview_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let active=self.cfg.active();
@@ -281,7 +315,7 @@ impl App{
   app.dashboard.stats=Some((instance.clone(),Instant::now(),Stats{mods:84,report:None}));
   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
   for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.)]{
-   for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(2,0,false),(2,1,false),(2,2,false),(3,0,false),(3,1,false),(3,2,false),(4,0,false)]{
+   for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(0,4,false),(1,0,false),(2,0,false),(2,1,false),(2,2,false),(3,0,false),(3,1,false),(3,2,false),(4,0,false)]{
     app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.tools_page=sub;app.dashboard.merge_all=merge;
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
     let output=ctx.run(input,|ctx|{
