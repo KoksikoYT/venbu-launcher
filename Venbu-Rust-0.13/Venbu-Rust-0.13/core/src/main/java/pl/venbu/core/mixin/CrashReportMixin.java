@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import java.util.Objects;
 import net.minecraft.util.crash.CrashReportSection;
 import org.spongepowered.asm.mixin.Mixin;

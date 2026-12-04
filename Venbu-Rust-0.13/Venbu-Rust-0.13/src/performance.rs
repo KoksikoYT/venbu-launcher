@@ -87,17 +87,17 @@ pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::fro
 impl CoreSettings{
  // Persisted settings from previous versions cannot disable managed Core modules.
  pub fn managed()->Self{Self::default()}
- pub fn flags(self,profile:usize)->[String;7]{
+ pub fn flags(self,profile:usize)->[String;8]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
    format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
    format!("-Dvenbu.modules={}",self.modules&15),
    format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode),
    format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0),
    format!("-Dvenbu.gpuTiming={}",self.gpu_timing&&self.metrics&&!self.safe_mode),
-   format!("-Dvenbu.experimentalHudCache={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0)]
+   format!("-Dvenbu.experimentalHudCache={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),format!("-Dvenbu.safeMode={}",self.safe_mode)]
  }
 }
-#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false","-Dvenbu.experimentalHudCache=false"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
+#[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false","-Dvenbu.experimentalHudCache=false","-Dvenbu.safeMode=true"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
 
 pub fn preferred_from_log(path:&Path,key:&str)->u8{
  use std::io::{BufRead,Read,Seek,SeekFrom};

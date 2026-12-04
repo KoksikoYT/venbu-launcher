@@ -1,6 +1,7 @@
 use std::{fs,io::{Read,Seek,SeekFrom},path::Path};
 fn classify(log:&str)->Vec<&'static str>{
  let l=log.to_ascii_lowercase();let mut findings=Vec::new();
+ if l.contains("illegalclassloaderror")&&l.contains("pl.venbu.core")&&l.contains("venbu.mixins.json"){return vec!["Błąd pakietu Mixin Venbu Core; zaktualizuj launcher. Nie usuwaj pozostałych modów."];}
  for (patterns,msg) in [
   (&["stacktraceelement.getfilename()\" is null"][..],"Wtórna awaria raportu Minecraft; pierwotny wyjątek może być ukryty."),
   (&["redirect conflict. skipping vanillafix.crashui.mixins.json"][..],"Konflikt VanillaFix i NotEnoughCrashes; przetestuj bez obu modów obsługi awarii."),
@@ -71,3 +72,5 @@ pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
 #[cfg(test)]mod crash_diagnostics_tests{use super::*;#[test]fn secondary_crash_is_not_original_cause(){let report=classify("Cannot invoke String.equals because the return value of \"java.lang.StackTraceElement.getFileName()\" is null");assert!(report.iter().any(|r|r.contains("Wtórna awaria")));assert!(classify("@Redirect conflict. Skipping vanillafix.crashui.mixins.json").iter().any(|r|r.contains("NotEnoughCrashes")));}}
 
 #[cfg(test)]mod recovery_hint_tests{use super::*;#[test]fn actionable_startup_errors(){for (log,expected) in [("UnknownHostException","DNS"),("No space left on device","dysku"),("Unrecognized VM option","trybu awaryjnego")]{assert!(classify(log).iter().any(|s|s.contains(expected)));}}}
+
+#[cfg(test)]mod core_package_diagnostics{use super::*;#[test]fn core_package_error_takes_priority_over_warnings(){let r=classify("ClassNotFoundException\nMixin transformation failed\nIllegalClassLoadError: pl.venbu.core.VenbuModManagerScreen is in a defined mixin package pl.venbu.core.* owned by venbu.mixins.json");assert_eq!(r.len(),1);assert!(r[0].contains("Venbu Core"));}}

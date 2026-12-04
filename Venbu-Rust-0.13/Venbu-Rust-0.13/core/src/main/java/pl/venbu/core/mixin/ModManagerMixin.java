@@ -1,4 +1,5 @@
-package pl.venbu.core;
+package pl.venbu.core.mixin;
+import pl.venbu.core.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.gui.screen.GameMenuScreen;
@@ -18,12 +19,6 @@ public abstract class ModManagerMixin {
   if(key!=GLFW.GLFW_KEY_RIGHT_SHIFT||action!=GLFW.GLFW_PRESS||(modifiers&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SUPER))!=0)return;
   MinecraftClient mc=MinecraftClient.getInstance();
   if(mc==null||!mc.isWindowFocused()||mc.getWindow()==null||window!=mc.getWindow().getHandle())return;
-  var screen=mc.currentScreen;
-  if(screen instanceof HudEditorScreen editor){editor.close();ci.cancel();return;}
-  if(screen instanceof VenbuModManagerScreen manager){manager.close();ci.cancel();return;}
-  if(screen!=null&&!(screen instanceof TitleScreen)&&!(screen instanceof GameMenuScreen))return;
-  if(screen==null&&mc.world==null)return;
-  mc.setScreen(new VenbuModManagerScreen(screen));
-  ci.cancel();
+  if(HudRuntime.toggleManager(mc))ci.cancel();
  }
 }

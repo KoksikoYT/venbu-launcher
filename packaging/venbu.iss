@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.9.20"
+  #define AppVersion "2.9.21"
 #endif
 #ifndef PackageDir
   #define PackageDir "..\package"
