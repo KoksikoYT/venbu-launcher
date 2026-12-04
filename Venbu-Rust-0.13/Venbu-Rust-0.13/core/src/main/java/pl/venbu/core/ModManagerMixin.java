@@ -2,24 +2,27 @@ package pl.venbu.core;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.gui.screen.GameMenuScreen;
+import net.minecraft.client.Keyboard;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(MinecraftClient.class)
+/** Process only the physical right-Shift press, never key repeat or text input.
+ * No per-tick native key polling. Leave ordinary controls and other screens alone. */
+@Mixin(Keyboard.class)
 public abstract class ModManagerMixin {
- @Unique private boolean venbu$managerKey;
- @Inject(method="tick",at=@At("TAIL"),require=0)
- private void venbu$manager(CallbackInfo ci){
-  MinecraftClient mc=(MinecraftClient)(Object)this;
-  if(!mc.isWindowFocused()||mc.getWindow()==null){venbu$managerKey=false;return;}
-  if(!(mc.currentScreen instanceof TitleScreen)&&!(mc.currentScreen instanceof GameMenuScreen))return;
-  long window=mc.getWindow().getHandle();
-  boolean down=(GLFW.glfwGetKey(window,GLFW.GLFW_KEY_LEFT_CONTROL)==GLFW.GLFW_PRESS||GLFW.glfwGetKey(window,GLFW.GLFW_KEY_RIGHT_CONTROL)==GLFW.GLFW_PRESS)&&GLFW.glfwGetKey(window,GLFW.GLFW_KEY_M)==GLFW.GLFW_PRESS;
-  if(down&&!venbu$managerKey){venbu$managerKey=true;mc.setScreen(new VenbuModManagerScreen(mc.currentScreen));}
-  else venbu$managerKey=down;
+ @Inject(method="onKey",at=@At("HEAD"),cancellable=true,require=0)
+ private void venbu$manager(long window,int key,int scancode,int action,int modifiers,CallbackInfo ci){
+  if(key!=GLFW.GLFW_KEY_RIGHT_SHIFT||action!=GLFW.GLFW_PRESS||(modifiers&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SUPER))!=0)return;
+  MinecraftClient mc=MinecraftClient.getInstance();
+  if(mc==null||!mc.isWindowFocused()||mc.getWindow()==null||window!=mc.getWindow().getHandle())return;
+  var screen=mc.currentScreen;
+  if(screen instanceof VenbuModManagerScreen manager){manager.close();ci.cancel();return;}
+  if(screen!=null&&!(screen instanceof TitleScreen)&&!(screen instanceof GameMenuScreen))return;
+  if(screen==null&&mc.world==null)return;
+  mc.setScreen(new VenbuModManagerScreen(screen));
+  ci.cancel();
  }
 }
