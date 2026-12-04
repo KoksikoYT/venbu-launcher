@@ -41,3 +41,6 @@ Removed unreachable browser, chart and rollback UI handlers and duplicated dashb
 
 ## Final candidate follow-up
 The retained instance/import/packs/theme controls received more translations; dynamic diagnostics may still be untranslated. Asset progress notifications are rate-limited to reduce queue pressure. File repair and backup now check the active game process, merge preview/actions enforce the 64-source bound, and the installer verifies each installed Core JAR against the staged package. Update readiness rejects invalid receipt directories and checks child exit before accepting readiness. These are targeted improvements, not a full source or runtime certification. The release checklist still requires actual benchmark data, OAuth approval, exact-commit audit results and real Windows gameplay testing.
+
+## First Launch Helper
+New installations have a three-step guide: Microsoft sign-in, fresh/import choice, and a short branch-specific tutorial. It reuses the normal authentication worker and routes to the existing pages; the wizard never initiates a game download or import by itself. Offline UI tests cover localization of the initial popup, routing, expired sessions and the persistent completion flag. Physical testing with legitimate Microsoft authorization is still required, including cancellation, expired session, first install and first import.
