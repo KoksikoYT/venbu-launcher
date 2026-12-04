@@ -611,7 +611,7 @@ pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection
  for (i,src) in sources.iter().enumerate(){
   let game=game_root(src,mc).map_err(|e|e.to_string())?;
   out.push(format!("Źródło {}: {}",i+1,game.display()));
-  for n in ROOTS{if selection.includes(n)&&safe_meta(&game.join(n)).is_ok(){out.push(format!("  + {n}"));}}
+  for n in ROOTS{if selection.includes(n)&&safe_meta(&game.join(n)).is_ok(){out.push(format!("  + {n}"));if matches!(*n,"resourcepacks"|"shaderpacks"|"saves"|"config"|"defaultconfigs"){if let Ok(entries)=fs::read_dir(game.join(n)){for e in entries.flatten().take(500){if out.len()>=2000{out.push("Raport ograniczony do 2000 pozycji.".into());return Ok(out.join("\n"))}out.push(format!("    + {n}/{}",e.file_name().to_string_lossy()));}}}}}
   if selection.mods{
    for m in crate::mod_library::scan_all(&game).map_err(|e|e.to_string())?{
     if !m.enabled{continue}
@@ -708,4 +708,16 @@ pub fn supplement(sources:&[PathBuf],target:&Path,base:&Path,mc:&str,loader:&str
   report.insert(0,format!("Uzupełniono istniejącą instancję: {}. Nowe pliki: {files}. Nie nadpisano istniejących danych.",target.display()));
   report.extend(skipped);Ok(report.join("\n"))
  };run().map_err(|e|e.to_string())
+}
+
+#[cfg(test)]mod supplement_tests{
+ use super::*;
+ #[test]fn named_exclusions_and_supplement_never_replace_existing(){
+  let d=tempfile::tempdir().unwrap();let base=d.path().join("Venbu");let target=base.join("instances/instance-test");let src=d.path().join("source");
+  fs::create_dir_all(target.join("saves/old")).unwrap();fs::create_dir_all(src.join("saves/old")).unwrap();fs::create_dir_all(src.join("saves/new")).unwrap();fs::create_dir_all(src.join("saves/skip")).unwrap();
+  for (p,v) in [(target.join("saves/old/level.dat"),b"original".as_slice()),(src.join("saves/old/level.dat"),b"different".as_slice()),(src.join("saves/new/level.dat"),b"new".as_slice()),(src.join("saves/skip/level.dat"),b"skip".as_slice())]{fs::write(p,v).unwrap();}
+  let selection=ImportSelection{exclusions:"saves/skip".into(),..Default::default()};
+  supplement(&[src.clone()],&target,&base,"1.21.4","fabric",&selection).unwrap();
+  assert_eq!(fs::read(target.join("saves/old/level.dat")).unwrap(),b"original");assert!(target.join("saves/new/level.dat").is_file());assert!(!target.join("saves/skip").exists());assert!(src.join("saves/skip/level.dat").is_file());
+ }
 }
