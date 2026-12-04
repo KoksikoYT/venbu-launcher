@@ -1,4 +1,4 @@
-name: Publish Venbu 2.9.20 public candidate
+name: Promote verified Venbu 2.9.20 to latest public release
 on:
   push:
     branches: ['release/2.9.20']
@@ -9,87 +9,55 @@ concurrency:
   group: publish-venbu-2.9.20
   cancel-in-progress: false
 jobs:
-  publish:
+  promote:
     if: github.repository == 'MrVengance/venbu-launcher'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: MrVengance/venbu-launcher
       SOURCE_RUN: '47327639964'
       SOURCE_SHA: '6c4ac48f459d1f689f6fcda93e10a70baed88f0c'
-      VERSION: '2.9.20'
+      TAG: v2.9.20
     steps:
-      - name: Require exact candidate and successful full CI
-        shell: bash
+      - name: Confirm exact successful build and existing assets
         run: |
           set -euo pipefail
-          for i in $(seq 1 270); do
-            gh run view "$SOURCE_RUN" --repo "$REPO" --json status,conclusion,headSha,headBranch,workflowName,attempt > run.json
-            jq -e --arg sha "$SOURCE_SHA" '.headSha == $sha and .headBranch == "develop/2.9.20" and .workflowName == "Venbu Windows CI"' run.json >/dev/null
-            if [[ $(jq -r .status run.json) == completed ]]; then
-              jq -e '.conclusion == "success"' run.json >/dev/null
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Candidate CI did not complete successfully in the allotted workflow window." >&2
-          exit 1
-      - name: Retrieve tested artifacts
-        run: |
-          set -euo pipefail
-          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-windows-installer --dir staged/installer
-          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-release-ready --dir staged/portable
-          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-candidate-evidence --dir staged/evidence
-      - name: Verify exact provenance and hashes
-        run: |
-          set -euo pipefail
+          gh run view "$SOURCE_RUN" --repo "$REPO" --json status,conclusion,headSha,headBranch,workflowName > run.json
+          jq -e --arg sha "$SOURCE_SHA" '.status == "completed" and .conclusion == "success" and .headSha == $sha and .headBranch == "develop/2.9.20" and .workflowName == "Venbu Windows CI"' run.json >/dev/null
+          gh api "repos/$REPO/git/ref/tags/$TAG" > tag.json
+          jq -e --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha' tag.json >/dev/null
+          gh api "repos/$REPO/releases/tags/$TAG" > release.json
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, shutil
-          root = pathlib.Path("staged")
-          evidence = json.loads((root / "evidence/release-manifest.json").read_text(encoding="utf-8-sig"))
-          run = json.loads(pathlib.Path("run.json").read_text())
-          assert evidence["git_commit"] == os.environ["SOURCE_SHA"]
-          assert str(evidence["run_id"]) == os.environ["SOURCE_RUN"]
-          assert str(evidence["run_attempt"]) == str(run["attempt"])
-          assert evidence["channel"] == "candidate"
-          exe = f"Venbu-Setup-{os.environ['VERSION']}-x64.exe"
-          zipname = "venbu-windows-x64.zip"
-          dest = pathlib.Path("verified-release")
-          dest.mkdir()
-          for folder, name in [("installer", exe), ("portable", zipname)]:
-              path = root / folder / name
-              assert path.is_file() and not path.is_symlink()
-              records = [a for a in evidence["artifacts"] if a["name"] == name]
-              assert len(records) == 1
-              digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
-              assert digest == records[0]["sha256"].lower()
-              assert path.stat().st_size == records[0]["bytes"]
-              shutil.copyfile(path, dest / name)
-              # Generate checksums from independently validated files.
-              (dest / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
-          shutil.copyfile(root / "evidence/release-manifest.json", dest / "release-manifest.json")
+          import json, os
+          release = json.load(open("release.json"))
+          expected = {
+              "release-manifest.json": "8bd9885fb45d59b562f4137322129744e8e226f9cbaddf251e043bc4c74f2220",
+              "Venbu-Setup-2.9.20-x64.exe": "b3ab19a8d9d51b0371df13ee734f2df64612d805f340f897a8a6e1ba841e4a4d",
+              "Venbu-Setup-2.9.20-x64.exe.sha256": "ccd9e4b819c37942661b8002120d66cef1472a0ad5e14140e5e0a4c4af306436",
+              "venbu-windows-x64.zip": "98d173e053c1f5b69c7241ce086241a98a4cdba495c5ef5db969775904c6c345",
+              "venbu-windows-x64.zip.sha256": "db991b3b23e1a0c51a7205b17b9246f25130b0d50911f3260b64f9fbc7f6c2d6",
+          }
+          assert release["id"] == 469162552
+          assert release["tag_name"] == os.environ["TAG"] and not release["draft"]
+          assert len(release["assets"]) == len(expected)
+          assert {a["name"]: a["digest"] for a in release["assets"] if a["state"] == "uploaded"} == {k: "sha256:"+v for k,v in expected.items()}
           PY
-      - name: Publish one public prerelease without changing stable updates
+      - name: Mark as latest regular release without changing binaries
         run: |
           set -euo pipefail
-          tag="v$VERSION"
-          # Never overwrite existing releases or tags.
-          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite." >&2
-            exit 1
-          fi
-          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "Tag already exists; refusing to overwrite." >&2
-            exit 1
-          fi
           cat > notes.md <<'EOF'
-          Public pre-release / publiczna wersja testowa przed Venbu 3.0.
+          ## Venbu 2.9.20
           
-          Download the standalone Windows x64 EXE installer. Includes simplified GUI, First Launch Helper, import improvements and the tested Core package. CI build, automated tests and installer checks must pass before this release is published.
+          Public Windows x64 release / Publiczne wydanie dla Windows x64.
           
-          The RustSec gate checks Windows x64 dependencies; full audit reports and informational warnings are retained in CI. Full real-game compatibility, FPS gains, production OAuth approval and publisher signing have not been verified. This is not a stable 3.0 release and does not replace the stable auto-update channel.
+          - First Launch Helper: Microsoft sign-in, fresh installation or setup import, and a short tutorial.
+          - Simplified navigation and mod library, import and profile improvements, automatic RAM planning.
+          - Six mapped Fabric Core builds, updated ZIP dependency, Windows-specific RustSec audit and installer verification.
+          
+          **Download:** Venbu-Setup-2.9.20-x64.exe. The portable ZIP is also provided for launcher updates. SHA-256 files and provenance are included.
+          
+          Automated build, unit tests, Windows dependency audit and installer smoke tests passed in CI run 47327639964. Full in-game compatibility, measured FPS gains, production OAuth approval and publisher signing have not been independently verified. These remain limitations of the release.
           EOF
-          gh release create "$tag" --repo "$REPO" --target "$SOURCE_SHA" --draft --prerelease --latest=false --title "Venbu $VERSION — Public Preview" --notes-file notes.md verified-release/*
-          gh release edit "$tag" --repo "$REPO" --draft=false --prerelease --latest=false
-          gh release view "$tag" --repo "$REPO" --json tagName,isDraft,isPrerelease,url
+          gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease=false --latest --title "Venbu 2.9.20" --notes-file notes.md
+          gh api "repos/$REPO/releases/latest" | jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false'
