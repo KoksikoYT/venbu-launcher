@@ -16,7 +16,7 @@ public abstract class ModManagerMixin {
  private void venbu$manager(CallbackInfo ci){
   MinecraftClient mc=(MinecraftClient)(Object)this;
   if(!mc.isWindowFocused()||mc.getWindow()==null){venbu$managerKey=false;return;}
-  if(!(mc.currentScreen instanceof TitleScreen)&&!(mc.currentScreen instanceof GameMenuScreen)){venbu$managerKey=false;return;}
+  if(!(mc.currentScreen instanceof TitleScreen)&&!(mc.currentScreen instanceof GameMenuScreen))return;
   long window=mc.getWindow().getHandle();
   boolean down=(GLFW.glfwGetKey(window,GLFW.GLFW_KEY_LEFT_CONTROL)==GLFW.GLFW_PRESS||GLFW.glfwGetKey(window,GLFW.GLFW_KEY_RIGHT_CONTROL)==GLFW.GLFW_PRESS)&&GLFW.glfwGetKey(window,GLFW.GLFW_KEY_M)==GLFW.GLFW_PRESS;
   if(down&&!venbu$managerKey){venbu$managerKey=true;mc.setScreen(new VenbuModManagerScreen(mc.currentScreen));}
