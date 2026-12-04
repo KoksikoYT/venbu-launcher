@@ -11,7 +11,8 @@ public final class GpuTimer {
  private long nextSample,nextPoll;
  private boolean disabled,pending,recording;
  private double latest=-1;
- public void begin(boolean active){
+ public void begin(boolean active){begin(active,System.nanoTime());}
+ public void begin(boolean active,long now){
   if(disabled)return;
   try{
    if(start==0){
@@ -20,7 +21,6 @@ public final class GpuTimer {
     start=GL15.glGenQueries();end=GL15.glGenQueries();
     if(start==0||end==0){disabled=true;return;}
    }
-   long now=System.nanoTime();
    if(pending&&(nextPoll==0||now-nextPoll>=0)){nextPoll=now+20_000_000L;
    if(GL15.glGetQueryObjecti(end,GL15.GL_QUERY_RESULT_AVAILABLE)!=0&&GL15.glGetQueryObjecti(start,GL15.GL_QUERY_RESULT_AVAILABLE)!=0){
     long a=GL33.glGetQueryObjectui64(start,GL15.GL_QUERY_RESULT);
