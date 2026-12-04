@@ -16,8 +16,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: MrVengance/venbu-launcher
-      SOURCE_RUN: '47319428605'
-      SOURCE_SHA: '919bf4aebddf5b177e304ff56f7136c01c36cabe'
+      SOURCE_RUN: '47322382971'
+      SOURCE_SHA: '3e691ff610cc977e775d88723cf9d3270663f03e'
       VERSION: '2.9.20'
     steps:
       - name: Require exact candidate and successful full CI
@@ -88,7 +88,7 @@ jobs:
           
           Download the standalone Windows x64 EXE installer. Includes simplified GUI, First Launch Helper, import improvements and the tested Core package. CI build, automated tests and installer checks must pass before this release is published.
           
-          Full real-game compatibility, FPS gains, production OAuth approval and publisher signing have not been verified. This is not a stable 3.0 release and does not replace the stable auto-update channel.
+          The RustSec gate checks Windows x64 dependencies; full audit reports and informational warnings are retained in CI. Full real-game compatibility, FPS gains, production OAuth approval and publisher signing have not been verified. This is not a stable 3.0 release and does not replace the stable auto-update channel.
           EOF
           gh release create "$tag" --repo "$REPO" --target "$SOURCE_SHA" --draft --prerelease --latest=false --title "Venbu $VERSION — Public Preview" --notes-file notes.md verified-release/*
           gh release edit "$tag" --repo "$REPO" --draft=false --prerelease --latest=false
