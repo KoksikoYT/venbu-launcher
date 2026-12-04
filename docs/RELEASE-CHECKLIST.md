@@ -5,7 +5,7 @@
 - [ ] Real launches: Vanilla, Fabric and supported Core targets; Forge, NeoForge and Quilt on explicitly advertised versions.
 - [ ] Import, mod toggle, file repair, snapshots/restore, updater verification and rollback tests with actual instances.
 - [ ] Controlled performance tests following BENCHMARK.md; no unmeasured comparative marketing claims.
-- [ ] Third-party license/notice review and privacy/security review.
+- [ ] Review exact Cargo.lock advisory report, Gradle advisories, third-party notices, privacy and security; resolve release-blocking findings.
 - [ ] Real Partner Center identity, unsigned candidate rebuilt with it, package validation and Store certification. For standalone distribution, trusted publisher signing.
 - [ ] Publish only after owner approves release; no automatic release or tag from CI.
 

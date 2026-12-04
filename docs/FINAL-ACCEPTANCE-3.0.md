@@ -35,3 +35,6 @@ Do not remove the pending labels without actual evidence.
 
 ## Consolidated candidate 2.9.20
 The GUI cleanup and final stabilization are included in one candidate. Fixes address the Rust import borrow error from 2.9.19, bounded RAM/worker planning, root-only conflict reporting, invalid frame samples and exact installed EXE/Core checks. The advisory report is independent of candidate packaging; a green package is not proof of an advisory-free build. Manual runtime, compatibility, account authorization, graphics benchmarks, installer signing and full security review remain release gates. Do not mark the 3.0 candidate ready solely from these source edits.
+
+## GUI cleanup follow-up
+Removed unreachable browser, chart and rollback UI handlers and duplicated dashboard activity polling; core safety and backend tests are retained. The merge preview and action share an ordered, deduplicated source selection. Legacy profiles cannot silently restore removed manual graphics/GC/target options. Ordinary mod changes check that the game is stopped. These changes require the new candidate CI run and physical Windows testing; the previous successful substeps do not certify the new commit.

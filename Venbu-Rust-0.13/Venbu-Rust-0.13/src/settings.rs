@@ -27,7 +27,7 @@ pub fn load<T: DeserializeOwned + Default>(root: &Path) -> (T, Option<String>) {
         Err(error) => error,
     };
     match open_regular(&root.join("settings.previous.json")).and_then(decode) {
-        Ok(value) => (value, Some("Przywrócono ostatnią poprawną kopię ustawień. Zapisz ustawienia, aby zatwierdzić.".into())),
+        Ok(value) => (value, Some("Przywrócono ostatnią poprawną kopię ustawień. Kolejna zmiana zostanie zapisana automatycznie.".into())),
         Err(error) if error.kind() == ErrorKind::NotFound && current_error.kind() == ErrorKind::NotFound => (T::default(), None),
         Err(_) => (T::default(), Some("Nie można odczytać ustawień. Użyto wartości domyślnych. Poprzednie pliki pozostają na dysku.".into())),
     }

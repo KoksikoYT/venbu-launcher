@@ -11,54 +11,32 @@ pub struct State{
  result:Option<discovery::Discovery>,
  error:Option<String>,
  choice:usize,
- candidate_page:usize,
- merge_all:bool,
  excluded_sources:std::collections::BTreeSet<usize>,
  pub(crate) selection:super::migration::ImportSelection,
  supplement_existing:bool,
- // Cached read-only status. Do not query the filesystem at frame rate.
- stats:Option<(PathBuf,Instant,Stats)>,
- stats_rx:Option<mpsc::Receiver<(PathBuf,Stats)>>,
- activity:Vec<String>,
 }
 impl State{
- pub(crate) fn mod_count_label(&self,active:&std::path::Path)->String{self.stats.as_ref().filter(|(p,_,_)|p==active).map(|(_,_,s)|s.mods.to_string()).unwrap_or("—".into())}
  pub(crate) fn import_label(&self,mc:&str)->String{let name=self.selected_launcher.map(|l|l.label()).unwrap_or("Import");format!("{name} · {mc}")}
 }
-struct Stats{mods:usize,report:Option<super::benchmark::Report>}
-fn primary(text:&str)->egui::Button<'_>{egui::Button::new(RichText::new(tr(text)).strong().color(Color32::from_rgb(15,15,12))).fill(GOLD).min_size(egui::vec2(144.,34.))}
-fn heading(ui:&mut egui::Ui,name:&str,description:&str){
- ui.label(RichText::new(tr(name)).size(20.).strong());ui.label(RichText::new(tr(description)).size(13.).color(MUTED));ui.add_space(7.);
-}
-fn tab(ui:&mut egui::Ui,selected:bool,label:&str)->egui::Response{
- let accent=super::theme::accent(ui.ctx());let button=egui::Button::new(RichText::new(label).size(14.).strong().color(if selected{super::theme::ink(accent)}else{Color32::from_rgb(224,226,231)})).fill(if selected{accent}else{ui.visuals().widgets.inactive.bg_fill}).stroke(egui::Stroke::new(1.,if selected{accent}else{ui.visuals().widgets.inactive.bg_stroke.color})).min_size(egui::vec2(110.,34.));
- ui.add(button)
-}
-fn short_status(ui:&mut egui::Ui,value:&str){
- let line=value.lines().next().unwrap_or("");
- ui.add(egui::Label::new(RichText::new(line).size(13.).color(MUTED)).truncate()).on_hover_text(value);
+fn selected_sources(candidates:&[discovery::Candidate],primary:usize,excluded:&std::collections::BTreeSet<usize>)->Vec<PathBuf>{
+ let Some(first)=candidates.get(primary)else{return vec![]};let mut sources=vec![first.source.clone()];
+ for (i,candidate) in candidates.iter().enumerate(){if i!=primary&&!excluded.contains(&i)&&!sources.contains(&candidate.source){sources.push(candidate.source.clone());}}sources
 }
 impl App{
  pub(crate) fn poll_discovery(&mut self,ctx:&egui::Context){
   let ready=self.dashboard.scan.as_ref().and_then(|rx|match rx.try_recv(){
    Ok(r)=>Some(r),Err(mpsc::TryRecvError::Disconnected)=>Some(Err("Przerwano wyszukiwanie folderów.".into())),Err(_)=>None});
   if let Some(result)=ready{
-   self.dashboard.scan=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;self.dashboard.excluded_sources.clear();
+   self.dashboard.scan=None;self.dashboard.choice=0;self.dashboard.excluded_sources.clear();
    match result{Ok(result)=>{self.dashboard.result=Some(result);self.dashboard.error=None;},Err(e)=>{self.dashboard.error=Some(e);self.dashboard.result=None;}}
   }
   if self.dashboard.scan.is_some(){ctx.request_repaint_after(Duration::from_millis(150));}
-  let finished=self.dashboard.stats_rx.as_ref().and_then(|rx|match rx.try_recv(){Ok(r)=>Some(Some(r)),Err(mpsc::TryRecvError::Disconnected)=>Some(None),Err(_)=>None});
-  if let Some(result)=finished{self.dashboard.stats_rx=None;if let Some((path,stats))=result{self.dashboard.stats=Some((path,Instant::now(),stats));}}
-  if self.dashboard.stats_rx.is_some(){ctx.request_repaint_after(Duration::from_millis(250));}
-  if self.work.is_none()&&self.rx.is_none()&&!self.status.is_empty(){
-   let line=self.status.lines().next().unwrap_or("").chars().take(180).collect::<String>();
-   if self.dashboard.activity.first()!=Some(&line){self.dashboard.activity.retain(|s|s!=&line);self.dashboard.activity.insert(0,line);self.dashboard.activity.truncate(6);}
-  }
+
  }
  fn scan_launcher(&mut self,launcher:discovery::Launcher,ctx:&egui::Context){
   if self.dashboard.scan.is_some()||!self.import_idle(){return}
   let source=if launcher==discovery::Launcher::Custom{match rfd::FileDialog::new().set_title("Wybierz folder danych gry").pick_folder(){Some(p)=>Some(p),None=>return}}else{None};
-  self.dashboard.selected_launcher=Some(launcher);self.dashboard.result=None;self.dashboard.error=None;self.dashboard.choice=0;self.dashboard.candidate_page=0;self.dashboard.merge_all=false;self.dashboard.excluded_sources.clear();
+  self.dashboard.selected_launcher=Some(launcher);self.dashboard.result=None;self.dashboard.error=None;self.dashboard.choice=0;self.dashboard.excluded_sources.clear();
   let(tx,rx)=mpsc::channel();self.dashboard.scan=Some(rx);let ctx=ctx.clone();
   std::thread::spawn(move||{let result=match source{Some(p)=>discovery::manual(p),None=>Ok(discovery::discover(launcher))};let _=tx.send(result);ctx.request_repaint();});
  }
@@ -93,7 +71,7 @@ impl App{
  fn overview_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let active=self.cfg.active();
   ui_shell::panel(ui,|ui|{
-   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.can_play(){"Gotowy do gry"}else{"Sprawdź konto i stan instancji"});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),"Dostępna aktualizacja");}});ui.add_space(5.);
+   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.can_play(){tr("Gotowy do gry")}else{tr("Sprawdź konto i stan instancji")});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),"Dostępna aktualizacja");}});ui.add_space(5.);
    let w=(ui.available_width()-ui.spacing().item_spacing.x*2.)/3.;
    ui.horizontal(|ui|{
     if ui_shell::button(ui,tr("Import z launchera"),6,w,49.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
@@ -190,8 +168,8 @@ impl App{
      });
      let chosen=candidates[self.dashboard.choice].clone();
      self.dashboard.excluded_sources.remove(&self.dashboard.choice);
-     let included=candidates.iter().enumerate().filter(|(i,_)|!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x).collect::<Vec<_>>();
-     let selected_count=included.len();
+     let sources=selected_sources(&candidates,self.dashboard.choice,&self.dashboard.excluded_sources);
+     let selected_count=sources.len();
      ui.separator();
      let source_text=if merge{format!("{} · {selected_count}/{count} źródeł do scalenia",chosen.source.display())}else{chosen.source.display().to_string()};
      ui.add(egui::Label::new(RichText::new(&source_text).size(12.).color(MUTED)).truncate()).on_hover_text(&source_text);
@@ -206,7 +184,7 @@ impl App{
       p.text(egui::pos2(x,rect.bottom()-10.),egui::Align2::CENTER_CENTER,label,egui::FontId::proportional(12.),MUTED);
      }
      ui.label(RichText::new(format!("Wersja {} · zamknij poprzednią grę.",self.cfg.mc)).size(12.).color(MUTED));
-     ui.horizontal_wrapped(|ui|{let mut sources=vec![chosen.source.clone()];if merge{sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));}
+     ui.horizontal_wrapped(|ui|{
       ui.add_enabled_ui(idle,|ui|{ui.menu_button(tr("Zakres i podgląd"),|ui|{
        let sel=&mut self.dashboard.selection;ui.checkbox(&mut sel.mods,"Mody");ui.checkbox(&mut sel.packs,"Paczki i shadery");ui.checkbox(&mut sel.worlds,"Światy");ui.checkbox(&mut sel.settings,"Konfiguracje i bindy");ui.checkbox(&mut sel.servers,"Serwery");ui.checkbox(&mut sel.other,"Pozostałe dane");ui.label("Pomiń konkretne pozycje (jedna na linię, kategoria/nazwa)");ui.add(egui::TextEdit::multiline(&mut sel.exclusions).desired_rows(3).desired_width(230.).hint_text("mods/example.jar\nresourcepacks/Pack.zip\nsaves/World"));ui.checkbox(&mut self.dashboard.supplement_existing,"Uzupełnij aktywną instancję (bez nadpisywania)");
        let has_selection=sel.any();
@@ -222,7 +200,7 @@ impl App{
        if self.dashboard.supplement_existing{self.supplement_import(vec![chosen.source.clone()],ctx);}else{self.begin_import(chosen.source.clone(),ctx);}
       }
       if ui_shell::button(ui,tr("Importuj jako jedność"),6,width,44.,true,ready&&selected_count>=2).clicked(){
-       let mut sources=vec![chosen.source.clone()];sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));
+       let sources=sources.clone();
        if self.dashboard.supplement_existing{self.supplement_import(sources,ctx);}else{self.begin_merge_import(sources,ctx);}
       }
      });
@@ -236,6 +214,7 @@ impl App{
 
 #[cfg(test)]mod gui_tests{
  use super::*;
+ #[test]fn primary_is_first_and_duplicates_are_not_merged(){let make=|name:&str|discovery::Candidate{source:PathBuf::from(name),mods:0,packs:0,worlds:0,settings:false};let candidates=[make("a"),make("b"),make("a"),make("c")];let excluded=std::collections::BTreeSet::from([1,3]);assert_eq!(selected_sources(&candidates,1,&excluded),vec![PathBuf::from("b"),PathBuf::from("a")]);assert_eq!(selected_sources(&candidates,0,&excluded),vec![PathBuf::from("a")]);assert!(selected_sources(&candidates,9,&excluded).is_empty());}
  #[test]fn render_every_main_page_at_supported_layout_sizes(){
   let dir=tempfile::tempdir().unwrap();
   let instance=dir.path().join("test-game");std::fs::create_dir_all(instance.join("mods")).unwrap();
@@ -245,11 +224,10 @@ impl App{
   app.folder_cache=Some((Instant::now(),vec![instance.clone(),dir.path().join("very-long-example-import-folder-name")]));
   app.dashboard.result=Some(discovery::Discovery{candidates:vec![discovery::Candidate{source:instance.clone(),mods:12,packs:2,worlds:1,settings:true},discovery::Candidate{source:dir.path().join("very-long-example-import-folder-name"),mods:2,packs:0,worlds:0,settings:false}],limited:false});
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
-  app.dashboard.stats=Some((instance.clone(),Instant::now(),Stats{mods:84,report:None}));
   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
   for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.),(2560.,1440.)]{
    for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
-    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.tools_page=sub;app.dashboard.merge_all=merge;
+    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
     let output=ctx.run(input,|ctx|{
      super::super::i18n::set(app.cfg.language);
