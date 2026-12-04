@@ -14,6 +14,7 @@ pub fn managed_fps(m:&ModFile)->bool{m.name.to_ascii_lowercase().starts_with("ve
 // launcher-specific mod IDs; filenames alone are not proof of identity.
 pub fn foreign_launcher(m:&ModFile)->bool{m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"ogulniega-mod"|"ogulniega_mod"))}
 
+
 pub const FOREIGN_LAUNCHER_MESSAGE:&str="Wykryto integrację poprzedniego launchera";
 pub fn foreign_launcher_paths(dir:&Path)->R<Vec<PathBuf>>{
  Ok(scan(dir)?.into_iter().filter(|m|m.enabled&&foreign_launcher(m)).map(|m|m.path).collect())
@@ -26,6 +27,16 @@ pub fn foreign_launcher_help(dir:&Path,paths:&[PathBuf])->String{
 }
 #[cfg(test)]mod foreign_help_tests{
  use super::*;
+ #[test]fn disables_known_integration_without_touching_other_mods(){
+  let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();
+  for (name,id) in [("renamed.jar","ogulniega-mod"),("ogulniega-looking.jar","ordinary_mod"),("sodium.jar","sodium"),("venbu.jar","venbu_core")]{
+   let mut z=zip::ZipWriter::new(fs::File::create(mods.join(name)).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();
+  }
+  assert_eq!(disable_foreign_launcher(d.path()).unwrap(),vec!["renamed.jar".to_owned()]);
+  assert!(mods.join("renamed.jar.disabled").is_file());assert!(!mods.join("renamed.jar").exists());
+  for name in ["ogulniega-looking.jar","sodium.jar","venbu.jar"]{assert!(mods.join(name).is_file());}
+  assert!(disable_foreign_launcher(d.path()).unwrap().is_empty());
+ }
  #[test]fn help_contains_exact_filename_and_folder(){
   let d=tempfile::tempdir().unwrap();let path=d.path().join("mods/actual-integration-1.2.jar");
   let help=foreign_launcher_help(d.path(),&[path]);
