@@ -413,6 +413,8 @@ pub fn persistence_self_test()->R<()>{
  #[cfg(windows)]let account={let a=crate::engine::Account{name:"Test".into(),uuid:"a".repeat(32),token:"dummy-test-session".into(),expires:std::time::Instant::now()+Duration::from_secs(120)};crate::account_vault::save(d.path(),"test-client",&[a.clone()])?;a};
  let a=anchor_for(&old)?;let updated=commit_anchor(source,&a,concat!("v",env!("CARGO_PKG_VERSION")),Duration::ZERO,self_test_prepared)?;
  if updated.digest!=exe_digest(&exe)?||fs::read(&settings)?!=b"unchanged"{return Err("Persistence self-test failed".into())}
+ let saved=previous_release(&updated)?;if fs::read(&saved)?!=b"MZold-test-installation"{return Err("Previous version was not retained".into())}
+ fs::write(&saved,b"MZtampered")?;if previous_release(&updated).is_ok(){return Err("Tampered rollback copy was accepted".into())}
  self_test_prepared(&old)?;self_test_prepared(&old)?;
  #[cfg(windows)]{let accounts=crate::account_vault::load(d.path(),"test-client")?;if accounts.len()!=1||accounts[0].uuid!=account.uuid||accounts[0].token!=account.token{return Err("Encrypted session not preserved".into())}}
  Ok(())
@@ -428,6 +430,7 @@ pub fn persistence_self_test()->R<()>{
 #[cfg(test)]mod durable_rollback_tests{use super::*;#[test]fn restores_old_exe_when_installed_selftest_fails(){let d=tempfile::tempdir().unwrap();let s=d.path().join("source");let p=d.path().join("installed");fs::create_dir_all(s.join("core-versions")).unwrap();fs::create_dir(&p).unwrap();fs::write(s.join("venbu-launcher.exe"),b"MZnew").unwrap();for mc in CORE_TARGETS{fs::write(s.join("core-versions").join(format!("venbu-core-{mc}.jar")),mc).unwrap();}let target=p.join("venbu-launcher.exe");fs::write(&target,b"MZold").unwrap();let a=anchor_for(&target).unwrap();assert!(commit_anchor(&s,&a,"v2.7.3",Duration::ZERO,|_|Err("test failure".into())).is_err());assert_eq!(fs::read(target).unwrap(),b"MZold");}}
 
 #[derive(serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PreviousRelease{old:String,new:String}
 fn valid_digest(s:&str)->bool{s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())}
 fn retain_previous(parent:&Path,source:&Path,old:&str,new:&str)->R<()>{
@@ -443,6 +446,7 @@ fn previous_release(anchor:&InstallAnchor)->R<PathBuf>{
  let dir=anchor.path.parent().ok_or("Missing installation")?.join("venbu-rollback");
  if !plain_meta(&dir)?.is_dir(){return Err("No previous release retained".into())}
  let receipt=dir.join("previous.json");if !plain_meta(&receipt)?.is_file(){return Err("Invalid rollback receipt".into())}
+ if plain_meta(&receipt)?.len()>4096{return Err("Rollback receipt too large".into())}
  let prev:PreviousRelease=serde_json::from_reader(fs::File::open(receipt)?.take(4096))?;
  if !valid_digest(&prev.old)||!valid_digest(&prev.new)||prev.new!=anchor.digest||prev.old==prev.new{return Err("Previous release does not match the current installation".into())}
  let file=dir.join(format!("{}.exe",prev.old));if exe_digest(&file)?!=prev.old{return Err("Rollback copy checksum mismatch".into())}Ok(file)
@@ -473,3 +477,5 @@ pub fn manual_rollback()->R<()>{
  drop(guard);std::process::Command::new(&restored.path).arg("--rollback-return").current_dir(parent).spawn()?;Ok(())
 }
 #[cfg(test)]mod retained_rollback_tests{use super::*;#[test]fn checksum_and_target_bound(){let d=tempfile::tempdir().unwrap();let p=d.path().join("venbu-launcher.exe");fs::write(&p,b"MZold").unwrap();let old=exe_digest(&p).unwrap();let q=d.path().join("new.exe");fs::write(&q,b"MZnew").unwrap();let new=exe_digest(&q).unwrap();retain_previous(d.path(),&p,&old,&new).unwrap();assert!(previous_release(&anchor_for(&p).unwrap()).is_err());fs::copy(&q,&p).unwrap();let a=anchor_for(&p).unwrap();let copy=previous_release(&a).unwrap();assert_eq!(fs::read(&copy).unwrap(),b"MZold");fs::write(copy,b"MZtampered").unwrap();assert!(previous_release(&a).is_err());}}
+
+#[cfg(test)]mod rollback_receipt_tests{use super::*;#[test]fn rejects_unknown_fields_and_oversized_receipt(){let d=tempfile::tempdir().unwrap();let target=d.path().join("venbu-launcher.exe");let old=d.path().join("old.exe");fs::write(&target,b"MZnew").unwrap();fs::write(&old,b"MZold").unwrap();let a=anchor_for(&target).unwrap();retain_previous(d.path(),&old,&exe_digest(&old).unwrap(),&a.digest).unwrap();assert!(previous_release(&a).is_ok());let receipt=d.path().join("venbu-rollback/previous.json");let raw=fs::read_to_string(&receipt).unwrap();fs::write(&receipt,format!("{}{}",raw," ".repeat(4096))).unwrap();assert!(previous_release(&a).is_err());let mut value:serde_json::Value=serde_json::from_str(&raw).unwrap();value["unexpected"]=true.into();fs::write(receipt,serde_json::to_vec(&value).unwrap()).unwrap();assert!(previous_release(&a).is_err());}}

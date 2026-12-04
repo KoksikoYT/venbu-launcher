@@ -1,6 +1,6 @@
 use std::{fs,io::{Read,Cursor},path::{Path,PathBuf}};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
-const TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
+const TARGETS:&[&str]=crate::performance::CORE_TARGETS;
 fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  let mut z=zip::ZipArchive::new(input)?;
  let meta:serde_json::Value={let f=z.by_name("fabric.mod.json")?;serde_json::from_reader(f.take(1024*1024))?};

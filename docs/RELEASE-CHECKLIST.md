@@ -8,3 +8,6 @@
 - [ ] Third-party license/notice review and privacy/security review.
 - [ ] Real Partner Center identity, unsigned candidate rebuilt with it, package validation and Store certification. For standalone distribution, trusted publisher signing.
 - [ ] Publish only after owner approves release; no automatic release or tag from CI.
+
+### 2.9.16 additional release gates
+See [targeted reliability review](AUDIT-2.9.16.md). A successful CI run is not proof of actual game compatibility, FPS gains, production rollback or signing.

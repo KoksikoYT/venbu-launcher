@@ -282,9 +282,17 @@ jobs:
           if ($link.TargetPath -ne "$dest\venbu-launcher.exe" -or $link.IconLocation -notlike '*venbu-launcher.exe*') {throw 'Shortcut icon or target mismatch'}
           $check=Start-Process -FilePath "$dest/venbu-launcher.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($check.ExitCode -ne 0) {throw 'Installed launcher self-test failed'}
+          $sentinel = Join-Path $dest 'user-preserved-test.txt'
+          Set-Content -Path $sentinel -Value 'preserve user files'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon',"/DIR=$dest") -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path $sentinel)) { throw 'Reinstallation did not preserve user files' }
+          $check=Start-Process -FilePath "$dest/venbu-launcher.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($check.ExitCode -ne 0) {throw 'Reinstalled launcher self-test failed'}
           $uninstall=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
           $p=Start-Process -FilePath $uninstall.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe") -or (Test-Path $shortcut)) { throw 'Uninstall smoke test failed' }
+          if (!(Test-Path $sentinel) -or (Get-Content $sentinel -Raw).Trim() -ne 'preserve user files') { throw 'Uninstaller modified user files' }
+          Remove-Item -LiteralPath $sentinel -ErrorAction Stop
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-windows-installer

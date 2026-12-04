@@ -15,7 +15,8 @@ AppId=VenbuLauncher
 AppName=Venbu Launcher
 AppVersion={#AppVersion}
 AppPublisher=Venbu
-AppPublisherURL=https://github.com/MrVengance/venbu-launcher
+AppPublisherURL=https://mrvengance.github.io/venbu-launcher/
+AppUpdatesURL=https://github.com/MrVengance/venbu-launcher/releases
 AppSupportURL=https://github.com/MrVengance/venbu-launcher/issues
 DefaultDirName={localappdata}\Programs\Venbu Launcher
 DefaultGroupName=Venbu Launcher
@@ -32,6 +33,9 @@ SetupIconFile={#IconPath}
 UninstallDisplayIcon={app}\venbu-launcher.exe
 CloseApplications=yes
 RestartApplications=no
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
+UninstallDisplayName=Venbu Launcher
 [Languages]
 Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
