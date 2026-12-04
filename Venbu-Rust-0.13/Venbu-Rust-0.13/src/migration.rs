@@ -239,6 +239,7 @@ fn import_version_selected(src:&Path,root:&Path,mc:&str,selection:&ImportSelecti
  // Only normalize options when a valid pack was recovered or the source uses
  // a version-specific options file. Root-level ordinary imports stay byte exact.
  if selection.settings&&(extra_packs>0||selected.is_some()){match version_options(&src,selected,&version).and_then(|options|match options{Some(text)=>write_pack_options(&stage,&text,false),None=>Ok(false)}){Ok(_)=>{},Err(e)=>skipped.push(format!("Nie udało się odtworzyć aktywacji paczek: {e}"))}}
+ apply_exclusions(&stage,selection,&mut skipped)?;
  if n==0{return Err(invalid("Nie znaleziono plików gry do skopiowania."))}
  let disabled=crate::mod_library::disable_foreign_launcher(&stage).map_err(|e|invalid(&format!("Nie udało się odłączyć moda poprzedniego launchera: {e}")))?;
  for name in disabled{skipped.push(format!("Wyłączono (zachowano plik): {name}"));}
@@ -590,8 +591,8 @@ fn merge_tree(src:&Path,dst:&Path,archive:&Path,game:&Path,depth:u8,files:&mut u
 }
 
 #[derive(Clone,Debug)]
-pub struct ImportSelection{pub mods:bool,pub packs:bool,pub worlds:bool,pub settings:bool,pub servers:bool,pub other:bool}
-impl Default for ImportSelection{fn default()->Self{Self{mods:true,packs:true,worlds:true,settings:true,servers:true,other:true}}}
+pub struct ImportSelection{pub mods:bool,pub packs:bool,pub worlds:bool,pub settings:bool,pub servers:bool,pub other:bool,pub exclusions:String}
+impl Default for ImportSelection{fn default()->Self{Self{mods:true,packs:true,worlds:true,settings:true,servers:true,other:true,exclusions:String::new()}}}
 impl ImportSelection{
  fn includes(&self,name:&str)->bool{match name{
   "mods"|"venbu-imported-mod-sets"=>self.mods,
@@ -622,7 +623,7 @@ pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection
     let label=format!("{}: {}",i+1,m.name);
     if let Some(old)=names.insert(m.name.to_ascii_lowercase(),label.clone()){why.push(format!("duplikat nazwy: {old}"));}
     for id in &m.ids{if let Some(old)=ids.insert(id.clone(),label.clone()){why.push(format!("duplikat ID {id}: {old}"));}}
-    if !why.is_empty(){out.push(format!("  ! {} — {}",m.name,why.join("; ")));}
+    if !why.is_empty(){out.push(format!("  ! mods/{} — {}",m.name,why.join("; ")));}else{out.push(format!("  + mods/{}",m.name));}
     if out.len()>=2000{out.push("Raport ograniczony do 2000 pozycji.".into());return Ok(out.join("\n"))}
    }
   }
@@ -634,3 +635,77 @@ pub fn preview(sources:&[PathBuf],mc:&str,loader:&str,selection:&ImportSelection
  let sel=ImportSelection{worlds:false,..Default::default()};let result=import_selected(&src,&d.path().join("imports"),"1.21.4",&sel).unwrap();
  assert!(!result.path.join("saves").exists());assert!(result.path.join("options.txt").is_file());assert!(src.join("saves/world/level.dat").is_file());
 }}
+
+fn apply_exclusions(stage:&Path,selection:&ImportSelection,report:&mut Vec<String>)->io::Result<()>{
+ let mut rules=std::collections::BTreeSet::new();
+ for line in selection.exclusions.lines().map(str::trim).filter(|s|!s.is_empty()){
+  let (category,name)=line.split_once('/').ok_or_else(||invalid("Wykluczenie: wpisz kategoria/nazwa, np. mods/example.jar"))?;
+  if !matches!(category,"mods"|"resourcepacks"|"shaderpacks"|"saves"|"config"|"defaultconfigs")||!plain_component(name){return Err(invalid("Nieprawidłowe wykluczenie"))}
+  rules.insert((category.to_owned(),name.to_ascii_lowercase()));if rules.len()>2000{return Err(invalid("Zbyt wiele wykluczeń"))}
+ }
+ if rules.is_empty(){return Ok(())}
+ let mut queue=vec![];for category in ["mods","venbu-imported-mod-sets","resourcepacks","shaderpacks","saves","config","defaultconfigs"]{
+  let dir=stage.join(category);if safe_meta(&dir).is_ok_and(|m|m.is_dir()){queue.push((dir,if category=="venbu-imported-mod-sets"{"mods"}else{category},0u8));}
+ }
+ let mut count=0;
+ while let Some((dir,category,depth))=queue.pop(){
+  if depth>64{return Err(invalid("Za głęboka struktura wykluczeń"))}
+  for entry in fs::read_dir(dir)?{
+   let e=entry?;let p=e.path();let m=safe_meta(&p)?;count+=1;if count>MAX_FILES{return Err(invalid("Za dużo wpisów do filtrowania"))}
+   let name=e.file_name().to_string_lossy().to_ascii_lowercase();let normalized=crate::mod_library::disabled_base(&name).unwrap_or(&name);
+   if rules.contains(&(category.to_owned(),name.clone()))||rules.contains(&(category.to_owned(),normalized.to_owned())){
+    if m.is_dir(){fs::remove_dir_all(&p)?;}else if m.is_file(){fs::remove_file(&p)?;}
+    if report.len()<1000{report.push(format!("Pominięto na życzenie: {category}/{name}"));}
+   }else if m.is_dir()&&matches!(category,"mods"|"resourcepacks"|"shaderpacks"|"config"|"defaultconfigs"){queue.push((p,category,depth+1));}
+  }
+ }
+ Ok(())
+}
+
+// Add only new entries to an owned existing profile. Existing files are never
+// overwritten. Stage the complete plan first, then move entries and roll back
+// already moved additions if a subsequent operation fails.
+pub fn supplement(sources:&[PathBuf],target:&Path,base:&Path,mc:&str,loader:&str,selection:&ImportSelection)->Result<String,String>{
+ use crate::mod_library as lib;
+ let run=||->io::Result<String>{
+  if !crate::mod_sets::owned_instance(target,base){return Err(invalid("Uzupełnianie wymaga instancji należącej do Venbu"))}
+  crate::guardian::ensure_game_stopped(target).map_err(|e|invalid(&e.to_string()))?;
+  let target=target.canonicalize()?;
+  for source in sources{let source=game_root(source,mc)?;if source.starts_with(&target)||target.starts_with(&source){return Err(invalid("Źródło i cel nie mogą się zawierać"))}}
+  let work=tempfile::Builder::new().prefix(".supplement-").tempdir_in(base)?;
+  let root=work.path().join("normalized");
+  let imported=if sources.len()==1{import_selected(&sources[0],&root,mc,selection)}else{merge_selected(sources,&root,mc,loader,selection)}.map_err(|e|invalid(&e))?;
+  let game=imported.path;let stage=work.path().join("stage");fs::create_dir(&stage)?;
+  let mut files=0;let mut bytes=0;let mut skipped=Vec::new();let mut report=Vec::new();let mut moves=Vec::<(PathBuf,PathBuf)>::new();let mut folders=Vec::new();
+  let existing=lib::scan(&target).map_err(|e|invalid(&e.to_string()))?;
+  let mut ids=existing.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect::<std::collections::BTreeSet<_>>();
+  let mut names=existing.iter().map(|m|lib::disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>();
+  for category in ROOTS.iter().copied().filter(|n|selection.includes(n)){
+   let src=game.join(category);let Ok(meta)=safe_meta(&src)else{continue};let dst=target.join(category);
+   if meta.is_file(){if fs::symlink_metadata(&dst).is_ok(){report.push(format!("Zachowano istniejący {category}"));continue}let temp=stage.join(category);copy(&src,&temp,0,&mut files,&mut bytes,&mut skipped)?;if temp.is_file(){moves.push((temp,dst));}continue}
+   if !meta.is_dir(){continue}
+   match fs::symlink_metadata(&dst){Ok(_)=>{if !safe_meta(&dst)?.is_dir(){report.push(format!("Pominięto konflikt folderu {category}"));continue}},Err(e) if e.kind()==io::ErrorKind::NotFound=>folders.push(dst.clone()),Err(e)=>return Err(e)}
+   let sub=stage.join(category);fs::create_dir(&sub)?;
+   let mut entries=fs::read_dir(&src)?.collect::<Result<Vec<_>,_>>()?;entries.sort_by_key(|e|e.file_name());
+   for entry in entries{
+    let p=entry.path();let name=entry.file_name();let n=name.to_string_lossy();let dest=dst.join(&name);
+    if fs::symlink_metadata(&dest).is_ok(){report.push(format!("Zachowano istniejący {category}/{n}"));continue}
+    if category=="mods"{
+     let Ok(m)=lib::describe(&p)else{report.push(format!("Pominięto {category}/{n}: brak metadanych lub zestaw zagnieżdżony"));continue};
+     let key=lib::disabled_base(&m.name).unwrap_or(&m.name).to_ascii_lowercase();
+     if m.error.is_some()||lib::foreign_launcher(&m)||m.ids.contains("venbu_core")||!lib::supports(&m,loader)||lib::version_compatibility(&m,mc)==Some(false)||names.contains(&key)||!m.ids.is_disjoint(&ids){report.push(format!("Pominięto konflikt lub niezgodność {n}"));continue}
+     names.insert(key);if m.enabled{ids.extend(m.ids);}
+    }
+    let temp=sub.join(&name);copy(&p,&temp,0,&mut files,&mut bytes,&mut skipped)?;if fs::symlink_metadata(&temp).is_ok(){moves.push((temp,dest));}
+   }
+  }
+  if moves.is_empty(){return Ok(format!("Nie znaleziono nowych danych do uzupełnienia.\n{}",report.join("\n")))}
+  let mut created=Vec::new();let mut installed=Vec::new();
+  let result=(||->io::Result<()>{for f in folders{fs::create_dir(&f)?;created.push(f);}
+   for (src,dst) in moves{if fs::symlink_metadata(&dst).is_ok(){return Err(invalid("Pliki zmieniły się podczas uzupełniania"))}fs::rename(&src,&dst)?;installed.push((src,dst));}
+   Ok(())})();
+  if let Err(e)=result{let mut failed=false;for (src,dst) in installed.into_iter().rev(){failed|=fs::rename(dst,src).is_err();}for p in created.into_iter().rev(){let _=fs::remove_dir(p);}return Err(invalid(&format!("Uzupełnianie przerwane: {e}; cofnięcie niepełne: {failed}")))}
+  report.insert(0,format!("Uzupełniono istniejącą instancję: {}. Nowe pliki: {files}. Nie nadpisano istniejących danych.",target.display()));
+  report.extend(skipped);Ok(report.join("\n"))
+ };run().map_err(|e|e.to_string())
+}
