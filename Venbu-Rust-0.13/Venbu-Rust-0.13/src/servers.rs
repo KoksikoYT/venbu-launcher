@@ -5,7 +5,7 @@ pub struct Server{pub name:String,pub address:String,pub favorite:bool}
 pub fn parse_address(raw:&str)->Result<(String,u16),String>{
  let raw=raw.trim();if raw.is_empty()||raw.len()>253||raw.chars().any(|c|c.is_whitespace()||c.is_control())||raw.contains(['/', '\\','@','#','?']){return Err("Nieprawidłowy adres serwera".into())}
  let(host,port)=if let Some((h,p))=raw.rsplit_once(':'){(h,p.parse::<u16>().map_err(|_|"Nieprawidłowy port")?)}else{(raw,25565)};
- if host.is_empty()||port==0||!host.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-')){return Err("Wprowadź domenę lub IPv4, opcjonalnie :port".into())}
+ if host.is_empty()||!host.as_bytes()[0].is_ascii_alphanumeric()||port==0||!host.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-')){return Err("Wprowadź domenę lub IPv4, opcjonalnie :port".into())}
  Ok((host.to_owned(),port))
 }
 pub fn supports_quickplay(mc:&str)->bool{
