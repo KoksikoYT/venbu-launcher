@@ -18,6 +18,17 @@ defaults:
     working-directory: Venbu-Rust-0.13/Venbu-Rust-0.13
 
 jobs:
+  website-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate bilingual static website
+        working-directory: .
+        shell: bash
+        run: python website/validate.py
   build:
     runs-on: windows-latest
     timeout-minutes: 45
