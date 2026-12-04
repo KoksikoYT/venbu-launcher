@@ -3,14 +3,18 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.item.ItemStack;
 import net.minecraft.entity.EquipmentSlot;
-import java.util.ArrayList;
-import java.util.List;
 
 final class VenbuHud {
  private static final long[] LEFT=new long[64],RIGHT=new long[64];
  private static int leftCursor,rightCursor;
  private static long nextStats;
  private static String fps="FPS: —",ping="Ping: —",cps="CPS: 0 / 0";
+ private static final String[] PERCENT=new String[101];
+ static{for(int i=0;i<PERCENT.length;i++)PERCENT[i]=i+"%";}
+ private static final String[] EFFECT_ROWS=new String[5];
+ private static int effectCount,lastStatsMask;
+ private static java.lang.ref.WeakReference<Object> lastPlayer=new java.lang.ref.WeakReference<>(null);
+ private static int lastFps=-1,lastPing=-2,lastLeft=-1,lastRight=-1;
  private static final EquipmentSlot[] ARMOR={EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
  static void click(int button){
   long now=System.nanoTime();
@@ -23,15 +27,34 @@ final class VenbuHud {
  static void render(DrawContext c,MinecraftClient mc,int sw,int sh,boolean editing){
   if(!editing&&(mc.player==null||mc.world==null||mc.currentScreen!=null||mc.options.hudHidden))return;
   var profile=HudSettings.get(mc);
-  long now=System.nanoTime();
-  if(now>=nextStats){
-   nextStats=now+250_000_000L;
-   fps="FPS: "+mc.getCurrentFps();
-   var network=mc.getNetworkHandler();
-   var entry=network==null||mc.player==null?null:network.getPlayerListEntry(mc.player.getUuid());
-   ping=entry==null?"Ping: —":"Ping: "+Math.max(0,entry.getLatency())+" ms";
-   cps="CPS: "+count(LEFT,now)+" / "+count(RIGHT,now);
-  }
+  int mask=0;for(int i=0;i<HudSettings.KEYS.length;i++)if(HudSettings.widget(profile,i).enabled)mask|=1<<i;
+  if(mask==0)return;
+  // No clock reads, latency lookup or click counting unless the relevant
+  // widget is enabled. Rebuild strings only on a changed value.
+  int statsMask=mask&((1<<2)|(1<<3)|(1<<4)|(1<<6));
+  if(statsMask!=0){
+   long now=System.nanoTime();
+   if(now>=nextStats||statsMask!=lastStatsMask||lastPlayer.get()!=mc.player){
+    nextStats=now+250_000_000L;lastStatsMask=statsMask;if(lastPlayer.get()!=mc.player)lastPlayer=new java.lang.ref.WeakReference<>(mc.player);
+    if((mask&(1<<2))!=0){int value=mc.getCurrentFps();if(value!=lastFps){lastFps=value;fps="FPS: "+value;}}
+    if((mask&(1<<3))!=0){
+     var network=mc.getNetworkHandler();
+     var entry=network==null||mc.player==null?null:network.getPlayerListEntry(mc.player.getUuid());
+     int value=entry==null?-1:Math.max(0,entry.getLatency());
+     if(value!=lastPing){lastPing=value;ping=value<0?"Ping: —":"Ping: "+value+" ms";}
+    }
+    if((mask&(1<<4))!=0){int left=count(LEFT,now),right=count(RIGHT,now);if(left!=lastLeft||right!=lastRight){lastLeft=left;lastRight=right;cps="CPS: "+left+" / "+right;}}
+    if((mask&(1<<6))!=0){
+     effectCount=0;
+     if(mc.player!=null)for(var effect:mc.player.getStatusEffects()){
+      if(effectCount>=EFFECT_ROWS.length)break;
+      int seconds=Math.max(0,effect.getDuration()/20);
+      String duration=effect.isInfinite()?"∞":(seconds/60)+":"+((seconds%60<10?"0":"")+seconds%60);
+      EFFECT_ROWS[effectCount++]=effect.getEffectType().value().getName().getString()+" "+duration;
+     }
+    }
+   }
+  }else lastStatsMask=0;
   for(int i=0;i<HudSettings.KEYS.length;i++){
    var w=HudSettings.widget(profile,i);
    if(!w.enabled)continue;
@@ -47,7 +70,7 @@ final class VenbuHud {
   c.fill(0,0,w,h,0xb518191d);c.fill(0,0,2,h,color);
  }
  private static void text(DrawContext c,MinecraftClient mc,String text,int x,int y,int width,int color){
-  c.drawTextWithShadow(mc.textRenderer,mc.textRenderer.trimToWidth(text,Math.max(0,width)),x,y,color);
+  c.drawTextWithShadow(mc.textRenderer,mc.textRenderer.getWidth(text)<=width?text:mc.textRenderer.trimToWidth(text,Math.max(0,width)),x,y,color);
  }
  private static void item(DrawContext c,MinecraftClient mc,ItemStack stack,int x,int y){
   if(stack.isEmpty())return;
@@ -72,7 +95,7 @@ final class VenbuHud {
     var stack=mc.player.getEquippedStack(ARMOR[j]);item(c,mc,stack,x,1);
     if(!stack.isEmpty()&&stack.isDamageable()){
      int percent=Math.max(0,(int)(100L*(stack.getMaxDamage()-stack.getDamage())/Math.max(1,stack.getMaxDamage())));
-     text(c,mc,Integer.toString(percent)+"%",x,20,20,percent<20?0xffff6969:w.color);
+     text(c,mc,PERCENT[Math.min(100,percent)],x,20,20,percent<20?0xffff6969:w.color);
     }
    }
    if(editing&&mc.player==null)text(c,mc,"Armor HUD",5,10,width-10,w.color);
@@ -84,14 +107,9 @@ final class VenbuHud {
    key(c,mc,"S",22,20,mc.options.backKey.isPressed(),w.color);
    key(c,mc,"D",44,20,mc.options.rightKey.isPressed(),w.color);
   }else{
-   box(c,width,height,w.color);int row=0;
-   if(mc.player!=null)for(var effect:mc.player.getStatusEffects()){
-    if(row>=5)break;
-    int seconds=Math.max(0,effect.getDuration()/20);
-    String duration=effect.isInfinite()?"∞":(seconds/60)+":"+((seconds%60<10?"0":"")+seconds%60);
-    text(c,mc,effect.getEffectType().value().getName().getString()+" "+duration,5,3+row*12,width-9,w.color);row++;
-   }
-   if(row==0)text(c,mc,"Brak efektów",5,4,width-9,w.color);
+   box(c,width,height,w.color);
+   for(int row=0;row<effectCount;row++)text(c,mc,EFFECT_ROWS[row],5,3+row*12,width-9,w.color);
+   if(effectCount==0)text(c,mc,"Brak efektów",5,4,width-9,w.color);
   }
  }
  private static void key(DrawContext c,MinecraftClient mc,String s,int x,int y,boolean down,int color){
