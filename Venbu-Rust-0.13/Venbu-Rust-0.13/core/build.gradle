@@ -56,3 +56,10 @@ tasks.register('universalAgent', Jar) {
  manifest { attributes('Premain-Class': 'pl.venbu.universal.UniversalAgent') }
 }
 tasks.named('build') { dependsOn tasks.named('universalAgent') }
+
+tasks.register('hudLayoutCheck', JavaExec) {
+ dependsOn tasks.named('testClasses')
+ classpath = files(sourceSets.main.output, sourceSets.test.output)
+ mainClass = 'pl.venbu.core.HudLayoutTest'
+}
+tasks.named('check') { dependsOn tasks.named('hudLayoutCheck') }
