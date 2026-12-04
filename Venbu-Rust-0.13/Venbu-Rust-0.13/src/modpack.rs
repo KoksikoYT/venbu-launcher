@@ -35,7 +35,7 @@ fn read(path:&Path)->R<Pack>{
  if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=MAX_PACK){return Err("Invalid or oversized .mrpack file".into())}
  let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;if z.len()>25000{return Err("Archive exceeds entry limit".into())}
  let mut overrides=false;let mut count=0;let mut data=Vec::new();
- for i in 0..z.len(){let mut f=z.by_index(i)?;let n=f.name();if n=="modrinth.index.json"&&!f.is_dir(){count+=1;if count!=1||f.size()>MAX_INDEX{return Err("Invalid pack index".into())}(&mut f).take(MAX_INDEX+1).read_to_end(&mut data)?;if data.len() as u64>MAX_INDEX{return Err("Index too large".into())}}else if !f.is_dir(){overrides=true;}}
+ for i in 0..z.len(){let mut f=z.by_index(i)?;let n=f.name()?.into_owned();if n=="modrinth.index.json"&&!f.is_dir(){count+=1;if count!=1||f.size()>MAX_INDEX{return Err("Invalid pack index".into())}(&mut f).take(MAX_INDEX+1).read_to_end(&mut data)?;if data.len() as u64>MAX_INDEX{return Err("Index too large".into())}}else if !f.is_dir(){overrides=true;}}
  if count!=1{return Err("Missing pack index".into())}let value=serde_json::from_slice(&data)?;parse(&value,overrides)
 }
 fn preview(path:&Path,mc:&str,loader:&str)->R<String>{
@@ -81,7 +81,7 @@ fn stage_overrides(path:&Path,dir:&Path,stage:&Path)->R<Vec<(std::path::PathBuf,
  use std::io::Write;
  let mut zip=zip::ZipArchive::new(fs::File::open(path)?)?;if zip.len()>25000{return Err("Archive exceeds entry limit".into())}
  let extra=stage.join("extra");fs::create_dir(&extra)?;let mut files=Vec::new();let mut names=BTreeSet::new();let mut total=0u64;
- for i in 0..zip.len(){let mut f=zip.by_index(i)?;if f.is_dir(){continue}let name=f.name().to_owned();if f.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Symlink archive entry".into())}let Some((folder,file))=override_target(&name)?else{continue};
+ for i in 0..zip.len(){let mut f=zip.by_index(i)?;if f.is_dir(){continue}let name=f.name()?.into_owned();if f.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Symlink archive entry".into())}let Some((folder,file))=override_target(&name)?else{continue};
   if !names.insert(format!("{folder}/{}",file.to_ascii_lowercase())){return Err("Conflicting override paths".into())}
   let max=if folder=="resourcepacks"||folder=="shaderpacks"{512*1024*1024}else{1024*1024};let size=f.size();if size==0||size>max{return Err("Override size exceeds limit".into())}total=total.checked_add(size).ok_or("Override size overflow")?;if total>MAX_TOTAL||files.len()>=512{return Err("Too many override files".into())}
   let dest_dir=dir.join(folder);match fs::symlink_metadata(&dest_dir){Ok(_)=>{if !crate::mod_library::plain(&dest_dir)?.is_dir(){return Err("Unsafe override directory".into())}},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}let dest=dest_dir.join(file);match fs::symlink_metadata(&dest){Ok(_)=>return Err("Existing override file; no files changed".into()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}

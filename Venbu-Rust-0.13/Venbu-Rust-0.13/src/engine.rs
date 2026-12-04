@@ -324,7 +324,7 @@ fn unpack(p:&Path,dst:&Path)->R<()>{
  if z.len()>50_000{return Err("Archive has too many entries".into())}
  let mut seen=std::collections::HashSet::new();let mut total=0u64;
  for i in 0..z.len(){
-  let mut f=z.by_index(i)?;let name=f.name().trim_end_matches('/').to_owned();
+  let mut f=z.by_index(i)?;let name=f.name()?.trim_end_matches('/').to_owned();
   let rel=safe_relative(&name)?;
   if f.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Archive contains symbolic link".into())}
   if name=="META-INF"||name.starts_with("META-INF/")||f.is_dir(){continue}

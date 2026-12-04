@@ -94,7 +94,7 @@ fn extract_package(input:impl Read+std::io::Seek,stage:&Path)->R<()>{
  if zip.len()>256{return Err("Za dużo plików w pakiecie".into())}
  let mut total=0u64;let mut has_exe=false;
  for i in 0..zip.len(){
-  let mut entry=zip.by_index(i)?;let name=entry.name().to_owned();
+  let mut entry=zip.by_index(i)?;let name=entry.name()?.into_owned();
   if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
   if !allowed_entry(&name)||entry.unix_mode().is_some_and(|m|m&0o170000==0o120000){return Err("Niedozwolony plik aktualizacji".into())}
   total=total.checked_add(entry.size()).ok_or("Przekroczony rozmiar")?;
@@ -138,7 +138,7 @@ fn verify_prepared(input:impl Read+std::io::Seek,root:&Path)->R<()>{
  let mut archive=zip::ZipArchive::new(input)?;
  let mut expected=std::collections::BTreeSet::new();let mut total=0u64;
  if archive.len()>256{return Err("Za dużo plików w pakiecie".into())}
- for i in 0..archive.len(){let mut entry=archive.by_index(i)?;let name=entry.name().to_owned();if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
+ for i in 0..archive.len(){let mut entry=archive.by_index(i)?;let name=entry.name()?.into_owned();if entry.is_dir(){if name=="core-versions/"{continue}else{return Err("Nieznany katalog aktualizacji".into())}}
  if !allowed_entry(&name)||entry.unix_mode().is_some_and(|m|m&0o170000==0o120000)||!expected.insert(name.clone()){return Err("Nieprawidłowy plik pakietu".into())}
  total=total.checked_add(entry.size()).ok_or("Przekroczony rozmiar")?;if total>MAX_UNPACKED{return Err("Pakiet po rozpakowaniu jest za duży".into())}
  let path=root.join(&name);let meta=plain_meta(&path)?;if !meta.is_file()||meta.len()!=entry.size(){return Err("Zmieniono przygotowaną aktualizację".into())}
