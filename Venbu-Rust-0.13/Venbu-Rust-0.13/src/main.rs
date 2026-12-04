@@ -109,6 +109,12 @@ impl App {
   let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
   self.operation(ctx,"Przywracanie poprzedniej wersji moda…",move||engine::rollback_mod(&dir,&folder,&mc,loader).map_err(|e|e.to_string()));
  }
+ fn supplement_import(&mut self,sources:Vec<PathBuf>,ctx:&egui::Context){
+  if !self.import_idle(){return}
+  let selection=self.dashboard.selection.clone();let mc=self.cfg.mc.clone();let dir=self.cfg.active();
+  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
+  self.operation(ctx,"Uzupełnianie aktywnej instancji…",move||migration::supplement(&sources,&dir,&base(),&mc,loader,&selection));
+ }
  fn preview_import(&mut self,sources:Vec<PathBuf>,ctx:&egui::Context){
   if !self.import_idle(){return}
   let selection=self.dashboard.selection.clone();let mc=self.cfg.mc.clone();
@@ -301,7 +307,7 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
   Ok(outcome)=>{let n=outcome.files;let p=outcome.path;self.cfg.apply_profile_on_launch=false;
    if let Some(loader)=outcome.loader{self.cfg.fabric=loader=="fabric";self.cfg.quilt=loader=="quilt";self.cfg.forge=loader=="forge";self.cfg.neo=loader=="neoforge";}
    self.cfg.set_active(p.clone());if let Some(name)=name{let _=self.cfg.rename_folder(&p,&name);}self.reset_mods();self.save();self.tab=0;self.dashboard.page=1;
-   let mut message=format!("Zaimportowano {n} plików.\nInstancja: {}\nRaport: venbu-import-report.txt. Sprawdź zgodność wersji gry.",p.display());
+   let mut message=if n==0{format!("Przywrócono kopię do nowej instancji: {}. Sprawdź zgodność wersji gry.",p.display())}else{format!("Zaimportowano {n} plików.\nInstancja: {}\nRaport: venbu-import-report.txt. Sprawdź zgodność wersji gry.",p.display())};
    if let Some(loader)=outcome.loader{message.push_str(&format!("\nWykryty modloader: {loader}"));}
    for note in outcome.notes{message.push('\n');message.push_str(&note);}
    self.status=message.clone();self.import_result=Some(if let Some(e)=&self.settings_error{Err(format!("{message}\nPliki skopiowano, lecz zapis wyboru instancji nie powiódł się: {e}"))}else{Ok(message)});
