@@ -16,7 +16,6 @@ pub struct State{
  excluded_sources:std::collections::BTreeSet<usize>,
  pub(crate) selection:super::migration::ImportSelection,
  supplement_existing:bool,
- server_page:usize,
  // Cached read-only status. Do not query the filesystem at frame rate.
  stats:Option<(PathBuf,Instant,Stats)>,
  stats_rx:Option<mpsc::Receiver<(PathBuf,Stats)>>,
@@ -91,38 +90,6 @@ impl App{
    _=>self.overview_page(ui,ctx)
   }
  }
- fn servers_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
-  ui_shell::panel(ui,|ui|{
-   heading(ui,"Server Manager","Ulubione serwery Java i bezpośrednie uruchamianie gry.");
-   ui.horizontal_wrapped(|ui|{
-    ui.add(egui::TextEdit::singleline(&mut self.server_name).hint_text("Nazwa serwera").desired_width(150.));
-    ui.add(egui::TextEdit::singleline(&mut self.server_address).hint_text("Adres lub adres:port").desired_width(240.));
-    if ui.add_enabled(self.import_idle()&&self.cfg.servers.len()<128,egui::Button::new("Dodaj serwer")).clicked(){
-     let address=self.server_address.trim().to_owned();let name=self.server_name.trim().chars().take(80).collect::<String>();
-     match super::servers::parse_address(&address){
-      Ok(_) if !self.cfg.servers.iter().any(|s|s.address.eq_ignore_ascii_case(&address))=>{self.cfg.servers.push(super::servers::Server{name:if name.is_empty(){address.clone()}else{name},address,favorite:false});self.server_name.clear();self.server_address.clear();self.save();}
-      Ok(_)=>{self.status="Serwer już istnieje na liście.".into();}
-      Err(e)=>self.status=e,
-     }
-    }
-   });
-   ui.separator();
-   let mut rows=self.cfg.servers.iter().cloned().enumerate().collect::<Vec<_>>();rows.sort_by_key(|(_,s)|(!s.favorite,s.name.to_lowercase()));
-   let(first,end)=ui_shell::page_range(ui,&mut self.dashboard.server_page,rows.len(),5);
-   for (index,server) in rows.into_iter().skip(first).take(end-first){
-    ui.horizontal_wrapped(|ui|{
-     if ui.button(if server.favorite{"★"}else{"☆"}).clicked(){self.cfg.servers[index].favorite=!server.favorite;self.save();}
-     ui.add(egui::Label::new(RichText::new(format!("{} · {}",server.name,server.address)).strong()).truncate()).on_hover_text(&server.address);
-    });
-    ui.horizontal_wrapped(|ui|{
-     if ui.add_enabled(self.import_idle(),egui::Button::new("Sprawdź ping")).clicked(){let address=server.address.clone();self.operation(ctx,"Sprawdzanie statusu serwera…",move||super::servers::ping(&address).map(|s|format!("{address}: {s}")));}
-     if ui.add_enabled(self.can_play()&&super::servers::supports_quickplay(&self.cfg.mc),egui::Button::new("Quick Play").fill(GOLD)).clicked(){self.play_server(Some(server.address.clone()));}
-     if ui.add_enabled(self.import_idle(),egui::Button::new("Usuń z listy")).clicked(){if index<self.cfg.servers.len()&&self.cfg.servers[index].address==server.address{self.cfg.servers.remove(index);self.save();}}
-    });ui.separator();
-   }
-   ui.label(RichText::new("Quick Play: Minecraft 1.20+; ping jest pomiarem protokołu statusu, nie gwarancją opóźnienia w grze.").size(12.).color(MUTED));
-  });
- }
  fn overview_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let active=self.cfg.active();
   ui_shell::panel(ui,|ui|{
@@ -185,7 +152,7 @@ impl App{
   });
  }
  fn import_layout(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
-  self.import_page(ui,ctx);
+  egui::ScrollArea::vertical().id_salt("import-content").auto_shrink([false,false]).show(ui,|ui|self.import_page(ui,ctx));
  }
 
  fn import_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
@@ -215,7 +182,7 @@ impl App{
      let merge=count>1;
      let choice_name=|i:usize|{let v=&candidates[i];format!("{} · {} JAR · {} paczek",v.source.file_name().unwrap_or_default().to_string_lossy(),v.mods,v.packs)};
      let combo_width=(ui.available_width()-12.).max(80.);
-     if merge{ui.horizontal(|ui|{ui.label(RichText::new("Instancja główna").size(12.).color(MUTED));ui.add_enabled_ui(idle,|ui|{ui.menu_button("Wybierz źródła",|ui|{if ui.button("Zaznacz wszystkie").clicked(){self.dashboard.excluded_sources.clear();}egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{for i in 0..count{let primary=i==self.dashboard.choice;let mut selected=primary||!self.dashboard.excluded_sources.contains(&i);if ui.add_enabled(!primary,egui::Checkbox::new(&mut selected,choice_name(i))).on_hover_text(candidates[i].source.display().to_string()).changed(){if selected{self.dashboard.excluded_sources.remove(&i);}else{self.dashboard.excluded_sources.insert(i);}}}});});});});}
+     if merge{ui.horizontal(|ui|{ui.label(RichText::new(tr("Instancja główna")).size(12.).color(MUTED));ui.add_enabled_ui(idle,|ui|{ui.menu_button(tr("Wybierz źródła"),|ui|{if ui.button(tr("Zaznacz wszystkie")).clicked(){self.dashboard.excluded_sources.clear();}egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{for i in 0..count{let primary=i==self.dashboard.choice;let mut selected=primary||!self.dashboard.excluded_sources.contains(&i);if ui.add_enabled(!primary,egui::Checkbox::new(&mut selected,choice_name(i))).on_hover_text(candidates[i].source.display().to_string()).changed(){if selected{self.dashboard.excluded_sources.remove(&i);}else{self.dashboard.excluded_sources.insert(i);}}}});});});});}
      ui.add_enabled_ui(idle,|ui|{
       egui::ComboBox::from_id_salt("import-candidate").width(combo_width).height(230.).selected_text(choice_name(self.dashboard.choice)).show_ui(ui,|ui|{
        for (i,candidate) in candidates.iter().enumerate(){if ui.selectable_label(self.dashboard.choice==i,choice_name(i)).on_hover_text(candidate.source.display().to_string()).clicked(){self.dashboard.choice=i;}}
@@ -229,6 +196,7 @@ impl App{
      let source_text=if merge{format!("{} · {selected_count}/{count} źródeł do scalenia",chosen.source.display())}else{chosen.source.display().to_string()};
      ui.add(egui::Label::new(RichText::new(&source_text).size(12.).color(MUTED)).truncate()).on_hover_text(&source_text);
      let (mods,packs,worlds,settings)=(chosen.mods,chosen.packs,chosen.worlds,chosen.settings);
+     ui.small(tr("Statystyki wybranej instancji"));
      let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let p=ui.painter_at(rect);
      p.rect_filled(rect,egui::CornerRadius::same(8),Color32::from_rgb(32,33,36));
      let w=rect.width()/4.;
@@ -239,10 +207,11 @@ impl App{
      }
      ui.label(RichText::new(format!("Wersja {} · zamknij poprzednią grę.",self.cfg.mc)).size(12.).color(MUTED));
      ui.horizontal_wrapped(|ui|{let mut sources=vec![chosen.source.clone()];if merge{sources.extend(candidates.iter().enumerate().filter(|(i,_)|*i!=self.dashboard.choice&&!self.dashboard.excluded_sources.contains(i)).map(|(_,x)|x.source.clone()));}
-      ui.add_enabled_ui(idle,|ui|{ui.menu_button("Zakres i podgląd",|ui|{
+      ui.add_enabled_ui(idle,|ui|{ui.menu_button(tr("Zakres i podgląd"),|ui|{
        let sel=&mut self.dashboard.selection;ui.checkbox(&mut sel.mods,"Mody");ui.checkbox(&mut sel.packs,"Paczki i shadery");ui.checkbox(&mut sel.worlds,"Światy");ui.checkbox(&mut sel.settings,"Konfiguracje i bindy");ui.checkbox(&mut sel.servers,"Serwery");ui.checkbox(&mut sel.other,"Pozostałe dane");ui.label("Pomiń konkretne pozycje (jedna na linię, kategoria/nazwa)");ui.add(egui::TextEdit::multiline(&mut sel.exclusions).desired_rows(3).desired_width(230.).hint_text("mods/example.jar\nresourcepacks/Pack.zip\nsaves/World"));ui.checkbox(&mut self.dashboard.supplement_existing,"Uzupełnij aktywną instancję (bez nadpisywania)");
-       if ui.add_enabled(sel.any(),egui::Button::new(tr("Analizuj konflikty przed importem"))).clicked(){self.preview_import(vec![chosen.source.clone()],ctx);ui.close_menu();}
-       if ui.add_enabled(sel.any()&&selected_count>=2,egui::Button::new(tr("Analizuj scalanie"))).clicked(){self.preview_import(sources.clone(),ctx);ui.close_menu();}
+       let has_selection=sel.any();
+       if ui.add_enabled(has_selection,egui::Button::new(tr("Analizuj konflikty przed importem"))).clicked(){self.preview_import(vec![chosen.source.clone()],ctx);ui.close_menu();}
+       if ui.add_enabled(has_selection&&selected_count>=2,egui::Button::new(tr("Analizuj scalanie"))).clicked(){self.preview_import(sources.clone(),ctx);ui.close_menu();}
       });});
       if ui.button(tr("Zmień wersję")).clicked(){self.dashboard.page=2;}
      });
@@ -278,7 +247,7 @@ impl App{
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
   app.dashboard.stats=Some((instance.clone(),Instant::now(),Stats{mods:84,report:None}));
   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
-  for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.)]{
+  for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.),(2560.,1440.)]{
    for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
     app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.tools_page=sub;app.dashboard.merge_all=merge;
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};

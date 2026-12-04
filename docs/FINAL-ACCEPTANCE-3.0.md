@@ -1,4 +1,4 @@
-# Venbu 3.0 acceptance — development candidate 2.9.18
+# Venbu 3.0 acceptance — development candidate 2.9.20
 
 This checklist deliberately records **pending** runtime evidence. A green build is not gameplay certification. Do not publish 3.0 or claim comparative FPS gains solely from CI.
 
@@ -13,7 +13,7 @@ This checklist deliberately records **pending** runtime evidence. A green build 
 | Imports | Copy representative launcher instance; inspect mod activation, resource packs, worlds, settings, server list and original files | Pending |
 | Recovery | Real upgrade and rollback between two verified builds, ensure no loss of world/settings/account data | Pending |
 | Installer | Clean install, upgrade, shortcuts, uninstall; unsigned publisher warning recorded | CI plus manual test required |
-| Dependencies | Review resolved Cargo inventory and Gradle dependencies against current advisory databases, license obligations and package provenance | Pending review |
+| Dependencies | Inspect CI cargo-audit report for exact resolved lockfile; review Gradle advisories, licenses and package provenance separately | Pending audit result and manual review |
 | Performance | Follow benchmark protocol below; report both improvements and regressions | Pending measurements |
 
 ## Controlled FPS benchmark
@@ -25,10 +25,13 @@ Authentication and credential lifecycle, runtime downloads and trust boundaries,
 
 ## Candidate 3.0 changelog draft
 - Adaptive Core: measured CPU/GPU bottleneck guidance, frame stability and memory-aware launch scheduling.
-- Launcher: themes, optional animation reduction, readiness overview and recent notifications.
-- Mods: compatibility diagnostics, exact-version Modrinth profiles, selected local modpack overrides, resource and shader library.
+- Launcher: themes, optional animation reduction, simplified overview, four settings pages and a single diagnostics/backup page.
+- Mods: compatibility diagnostics, local .mrpack import with selected overrides, resource and shader library.
 - Reliability: diagnostic improvements, retained rollback copy validation, installer lifecycle checks.
 - Website: bilingual project information, public release separation and structured metadata.
-- Limitations: CurseForge requires approved API access; no Venbu Cloud; supported modpack subset only; runtime and FPS claims remain unverified.
+- Limitations: Modrinth and CurseForge browsing removed from the candidate GUI; no Venbu Cloud; supported modpack subset only; runtime and FPS claims remain unverified.
 
 Do not remove the pending labels without actual evidence.
+
+## Consolidated candidate 2.9.20
+The GUI cleanup and final stabilization are included in one candidate. Fixes address the Rust import borrow error from 2.9.19, bounded RAM/worker planning, root-only conflict reporting, invalid frame samples and exact installed EXE/Core checks. The advisory report is independent of candidate packaging; a green package is not proof of an advisory-free build. Manual runtime, compatibility, account authorization, graphics benchmarks, installer signing and full security review remain release gates. Do not mark the 3.0 candidate ready solely from these source edits.

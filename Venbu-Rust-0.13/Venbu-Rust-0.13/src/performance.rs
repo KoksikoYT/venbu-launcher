@@ -8,7 +8,7 @@ pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Pla
  let reserve=(total/8).clamp(2,8).max(if available<8{3}else{2});
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
  let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
- let auto_target=if available<=6{auto_target.min(3)}else{auto_target};
+ let auto_target=if available<=4{2}else if available<=6{auto_target.min(3)}else{auto_target};
  let ram=manual.unwrap_or(auto_target).clamp(2,cap);
  Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
@@ -33,7 +33,7 @@ pub fn mod_count(dir:&Path)->usize{fs::read_dir(dir.join("mods")).map(|r|r.flatt
 pub fn audit(dir:&Path)->Vec<String>{
  let rows=match crate::mod_library::scan(dir){Ok(rows)=>rows,Err(e)=>return vec![format!("Nie można odczytać folderu mods: {e}")]};
  let mut ids:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut issues=vec![];
- for m in rows.into_iter().filter(|m|m.enabled){
+ for m in rows.into_iter().filter(|m|m.enabled&&crate::mod_library::is_root_mod(dir,m)){
   if let Some(e)=m.error{issues.push(format!("{}: {e}",m.name));}
   for id in m.ids{ids.entry(id).or_default().push(m.name.clone());}
  }
@@ -44,7 +44,7 @@ pub fn audit(dir:&Path)->Vec<String>{
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
 pub fn asset_workers(cpus:usize,jobs:usize)->usize{cpus.saturating_div(2).clamp(1,12).min(jobs.max(1))}
-pub fn launch_workers(cpus:usize,jobs:usize,available_gib:u32)->usize{asset_workers(cpus,jobs).min(if available_gib<=4{2}else if available_gib<=8{4}else{12})}
+pub fn launch_workers(cpus:usize,jobs:usize,available_gib:u32)->usize{asset_workers(cpus,jobs).min(if available_gib<=2{1}else if available_gib<=4{2}else if available_gib<=8{4}else{12})}
 #[cfg(test)] mod worker_tests{use super::*;#[test]fn bounded(){assert_eq!(asset_workers(28,500),12);assert_eq!(asset_workers(2,500),1);assert_eq!(asset_workers(32,3),3);assert_eq!(asset_workers(0,0),1);}}
 
 pub fn jvm_flags(major:u64,zgc:bool,ram:u32)->Vec<&'static str>{
@@ -82,7 +82,7 @@ pub fn core_tier(mc:&str,fabric:bool,java:u64)->CoreTier{
  if java>=21&&core_supported(mc,fabric){CoreTier::Mapped}
  else if java>=8{CoreTier::Universal}else{CoreTier::Legacy}
 }
-pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::from_millis(if focused{150}else{1000})}
+pub fn poll_interval(focused:bool)->std::time::Duration{std::time::Duration::from_millis(if focused{150}else{1250})}
 #[cfg(test)]mod universal_tier_tests{use super::*;#[test]fn no_mapping_guess(){assert_eq!(core_tier("1.21.4",true,21),CoreTier::Mapped);assert_eq!(core_tier("1.21.5",true,21),CoreTier::Universal);assert_eq!(core_tier("1.8.9",false,8),CoreTier::Universal);assert_eq!(core_tier("1.21.4",false,21),CoreTier::Universal);assert_eq!(core_tier("old",false,7),CoreTier::Legacy);}#[test]fn background_polling(){assert!(poll_interval(false)>poll_interval(true));}}
 impl CoreSettings{
  // Persisted settings from previous versions cannot disable managed Core modules.
@@ -144,3 +144,5 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod pressure_launch_tests{use super::*;#[test]fn pressure_bounds_workers(){assert_eq!(launch_workers(28,500,4),2);assert_eq!(launch_workers(28,500,8),4);assert_eq!(launch_workers(28,500,24),12);assert_eq!(launch_workers(2,0,24),1);assert!(plan(32,6,400,None,false).ram<=3);}}
 
 #[cfg(test)]mod compatibility_matrix_tests{use super::*;#[test]fn mapped_core_and_jvm_matrix(){for mc in CORE_TARGETS{assert_eq!(core_tier(mc,true,21),CoreTier::Mapped);assert_eq!(core_tier(mc,false,21),CoreTier::Universal);assert_eq!(core_tier(mc,true,17),CoreTier::Universal);}for mc in ["1.8.9","1.12.2","1.16.5","1.18.2","1.20.1","1.21.5"]{assert_eq!(core_tier(mc,true,21),CoreTier::Universal);assert_eq!(core_tier(mc,false,8),CoreTier::Universal);}for major in [8,17,21,25]{for ram in [2,4,8,16]{let flags=jvm_flags(major,true,ram);assert!(flags.len()<=2);assert_eq!(flags.contains(&"-XX:+UseZGC"),major>=21&&ram>=4);assert_eq!(flags.contains(&"-XX:+ZGenerational"),major==21&&ram>=4);}}}}
+
+#[cfg(test)]mod final_resource_tests{use super::*;#[test]fn resource_bounds(){for total in 1..=128{for available in 0..=total{for mods in [0,25,26,81,161,301,10000]{let p=plan(total,available,mods,None,false);assert!((2..=16).contains(&p.ram));assert!(p.initial<=p.ram);assert!(p.ram<=((total/2).max(2)));}}}assert_eq!(launch_workers(32,100,2),1);assert_eq!(launch_workers(32,100,4),2);assert_eq!(launch_workers(32,100,8),4);}}

@@ -104,7 +104,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-dependency-inventory
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/cargo-dependencies.json
+          path: |
+            Venbu-Rust-0.13/Venbu-Rust-0.13/cargo-dependencies.json
+            Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.lock
           if-no-files-found: error
       - name: Restore Rust dependency build cache
         id: rust-cache
@@ -177,6 +179,30 @@ jobs:
             Venbu-Rust-0.13/Venbu-Rust-0.13/target/release
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
+  dependency-audit:
+    runs-on: ubuntu-latest
+    needs: [build]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: venbu-dependency-inventory
+          path: audit-input
+      - name: Install advisory scanner
+        run: cargo install cargo-audit --locked
+      - name: Audit exact resolved Cargo lockfile
+        run: cargo audit --file audit-input/Cargo.lock --json > audit-input/cargo-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: venbu-cargo-advisory-report
+          path: audit-input/
+          if-no-files-found: warn
   core-matrix:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -233,7 +259,7 @@ jobs:
           if-no-files-found: error
   package:
     runs-on: windows-latest
-    needs: [build, core-matrix]
+    needs: [build, core-matrix, website-tests]
     defaults:
       run:
         shell: pwsh
@@ -294,7 +320,8 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'venbu-installer-smoke'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon',"/DIR=$dest") -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dest/venbu-launcher.exe")) { throw 'Install smoke test failed' }
-          if (!(Test-Path "$dest/core-versions/venbu-core-1.21.4.jar")) { throw 'Core missing in installed folder' }
+          foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) { if (!(Test-Path "$dest/core-versions/venbu-core-$mc.jar")) { throw "Installed Core $mc missing" } }
+          if ((Get-FileHash "$dest/venbu-launcher.exe" -Algorithm SHA256).Hash -ne (Get-FileHash package/venbu-launcher.exe -Algorithm SHA256).Hash) { throw 'Installed EXE hash mismatch' }
           $shortcut=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Venbu Launcher.lnk'
           if (!(Test-Path $shortcut)) {throw 'Desktop shortcut missing'}
           $shell=New-Object -ComObject WScript.Shell

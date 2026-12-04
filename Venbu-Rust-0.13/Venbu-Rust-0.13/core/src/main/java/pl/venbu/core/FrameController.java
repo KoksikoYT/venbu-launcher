@@ -20,7 +20,7 @@ public final class FrameController {
  public FrameController(boolean detailedMetrics){this.detailedMetrics=detailedMetrics;}
 
  public int sample(long now,boolean active,int target){
-  if(!active){if(started||ready)reset();return 0;}
+  if(!active||target<=0){if(started||ready)reset();return 0;}
   if(lastTarget!=target){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);}
   if(!started){start(now);return level;}
   long dt=now-last;

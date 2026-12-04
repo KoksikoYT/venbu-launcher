@@ -35,15 +35,15 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
  let p=ui.painter_at(rect);
  let accent=crate::theme::accent(ui.ctx());
- let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.12)}else if enabled&&response.hovered(){1.0}else{0.0};
+ let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.10)}else if enabled&&response.hovered(){1.0}else{0.0};
  let base=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{accent}else{egui::Color32::from_rgb(32,33,36)};
  let target=if !enabled{base}else if selected{accent.gamma_multiply(1.12)}else{egui::Color32::from_rgb(48,49,53)};
  let mix=|a:u8,b:u8|((a as f32+(b as f32-a as f32)*hover).round())as u8;
  let fill=egui::Color32::from_rgb(mix(base.r(),target.r()),mix(base.g(),target.g()),mix(base.b(),target.b()));
  let ink=if !enabled{MUTED}else if selected{crate::theme::ink(accent)}else{egui::Color32::from_rgb(239,240,243)};
  p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{accent}else{BORDER}),egui::StrokeKind::Inside);
- if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{accent},18.);}
- let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
+ if icon!=usize::MAX&&rect.width()>=55.{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{accent},18.);}
+ let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX||rect.width()<55.{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
  fit_text(&p,text,label,15.,ink,false);response.on_hover_text(label)
 }
 pub fn draw_icon(p:&egui::Painter,c:egui::Pos2,kind:usize,color:egui::Color32,size:f32){
@@ -150,8 +150,8 @@ pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
- let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some();if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
- if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(200.).show_percentage());ui.label(format!("{done} / {total} · zasoby gry"));}}else{
+ let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
+ if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(ui.available_width().min(200.)).show_percentage());ui.label(format!("{} / {total} · {}",done.min(total),tr("Zasoby gry")));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
  ui.add(egui::Label::new(&summary).truncate()).on_hover_text(tr(&app.status));

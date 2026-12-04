@@ -10,6 +10,14 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Statystyki wybranej instancji"=>["Selected instance statistics","Statistik der gewählten Instanz","Statistiques de l’instance choisie","Estadísticas de la instancia elegida","Statistiche dell’istanza selezionata","Estatísticas da instância selecionada","Seçili örnek istatistikleri"],
+ "Instancja główna"=>["Primary instance","Hauptinstanz","Instance principale","Instancia principal","Istanza principale","Instância principal","Birincil örnek"],
+ "Wybierz źródła"=>["Choose sources","Quellen auswählen","Choisir les sources","Elegir fuentes","Scegli fonti","Escolher fontes","Kaynakları seç"],
+ "Zaznacz wszystkie"=>["Select all","Alle auswählen","Tout sélectionner","Seleccionar todo","Seleziona tutto","Selecionar tudo","Tümünü seç"],
+ "Zakres i podgląd"=>["Scope and preview","Umfang und Vorschau","Périmètre et aperçu","Alcance y vista previa","Ambito e anteprima","Escopo e prévia","Kapsam ve önizleme"],
+ "Analizuj konflikty przed importem"=>["Preview import conflicts","Importkonflikte prüfen","Analyser les conflits","Analizar conflictos","Analizza conflitti","Analisar conflitos","İçe aktarma çakışmalarını incele"],
+ "Uzupełnij aktywną instancję (bez nadpisywania)"=>["Supplement active instance (no overwrite)","Aktive Instanz ergänzen (ohne Überschreiben)","Compléter l’instance (sans écrasement)","Completar instancia (sin sobrescribir)","Completa istanza (senza sovrascrivere)","Completar instância (sem sobrescrever)","Etkin örneği tamamla (üzerine yazmadan)"],
+ "Zasoby gry"=>["Game assets","Spielressourcen","Ressources du jeu","Recursos del juego","Risorse di gioco","Recursos do jogo","Oyun varlıkları"],
  "Personalizacja"=>["Customization","Personalisierung","Personnalisation","Personalización","Personalizzazione","Personalização","Kişiselleştirme"],
  "Zasoby"=>["Resources","Ressourcen","Ressources","Recursos","Risorse","Recursos","Kaynaklar"],
  "Import modpacka"=>["Import modpack","Modpack importieren","Importer un modpack","Importar modpack","Importa modpack","Importar modpack","Mod paketi içe aktar"],
@@ -301,3 +309,5 @@ pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::P
  };row[lang.index()]
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn defaults_and_languages(){assert_eq!(Language::default(),Language::En);for lang in Language::ALL{set(lang);assert!(!tr("Zaloguj Microsoft").is_empty());assert_eq!(serde_json::from_str::<Language>(&serde_json::to_string(&lang).unwrap()).unwrap(),lang);}set(Language::En);assert_eq!(tr("Graj"),"Play");set(Language::Pl);assert_eq!(tr("Graj"),"Graj");}}
+
+#[cfg(test)]mod cleanup_labels{use super::*;#[test]fn translated_navigation(){for lang in Language::ALL{set(lang);for key in ["Personalizacja","Zasoby","Import modpacka","Importuj jako jedność","Automatyczne aktualizacje modów","Analizuj scalanie"]{assert!(!tr(key).is_empty());if lang!=Language::Pl{assert_ne!(tr(key),key);}}}set(Language::En);assert_eq!(tr("Personalizacja"),"Customization");set(Language::Pl);assert_eq!(tr("Personalizacja"),"Personalizacja");}}
