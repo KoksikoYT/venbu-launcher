@@ -552,10 +552,11 @@ fn safe_mod_filename(name:&str)->R<()>{
 }
 // Stable candidates only; the resolver chooses compatible releases and dependencies.
 const FPS_PROJECTS:&[&str]=&["sodium","embeddium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","badoptimizations","moreculling","dynamic-fps","ebe","particle-core","scalablelux","noisium","threadtweak"];
-fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{
+fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{fps_fingerprint_rows(mc,loader,&crate::mod_library::scan(dir)?)}
+fn fps_fingerprint_rows(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])->R<String>{
  let mut h=sha2::Sha256::new();
  h.update(format!("{}|{mc}|{loader}|{:?}",env!("CARGO_PKG_VERSION"),FPS_PROJECTS));
- for m in crate::mod_library::scan(dir)?{
+ for m in rows{
   if m.ids.contains("venbu_core"){continue}
   let meta=plain_meta(&m.path)?;
   h.update(m.name.as_bytes());h.update([0]);h.update(meta.len().to_le_bytes());
@@ -593,12 +594,13 @@ fn restore_fps_mods(dir:&Path,mc:&str,loader:&str)->R<()>{
  }
  Ok(())
 }
-pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{
+pub fn mods(dir:&Path,mc:&str,loader:&str)->R<String>{mods_with_rows(dir,mc,loader,None)}
+fn mods_with_rows(dir:&Path,mc:&str,loader:&str,rows:Option<&[crate::mod_library::ModFile]>)->R<String>{
  if loader=="vanilla"{return Ok("Vanilla: brak zgodnego modloadera dla paczki FPS".into())}
- prepare_mod_sets(dir,mc)?;
+ if rows.is_none(){prepare_mod_sets(dir,mc)?;}
 
  let cache=dir.join("venbu-fps-pack.state");
- let key=fps_fingerprint(dir,mc,loader)?;
+ let key=match rows{Some(previous)=>fps_fingerprint_rows(mc,loader,&crate::mod_library::scan_root_cached(dir,previous)?)?,None=>fps_fingerprint(dir,mc,loader)?};
  if fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
  restore_fps_mods(dir,mc,loader)?;
  let result=install_projects(dir,mc,loader,FPS_PROJECTS,true)?;
@@ -683,17 +685,19 @@ pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
 
-  let foreign=crate::mod_library::foreign_launcher_paths(dir)?;
+  let mut rows=crate::mod_library::scan(dir)?;
+  let foreign=rows.iter().filter(|m|m.enabled&&crate::mod_library::foreign_launcher(m)).map(|m|m.path.clone()).collect::<Vec<_>>();
   if !foreign.is_empty(){
    if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err(crate::mod_library::foreign_launcher_help(dir,&foreign).into())}
    crate::guardian::ensure_game_stopped(dir)?;
    let disabled=crate::mod_library::disable_foreign_launcher(dir)?;
    progress(&format!("Wyłączono mody poprzedniego launchera (pliki zachowano): {}",disabled.join(", ")));
+   rows=crate::mod_library::scan_root_cached(dir,&rows)?;
   }
   let loader=if neo{"neoforge"}else if forge{"forge"}else if use_quilt{"quilt"}else if use_fabric{"fabric"}else{"vanilla"};
-  let issues=crate::mod_library::preflight(dir,mc,loader)?;
+  let issues=crate::mod_library::preflight_rows(&rows,mc,loader);
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
-  if loader!="vanilla"{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods(dir,mc,loader)?;progress(&report);let issues=crate::mod_library::preflight(dir,mc,loader)?;if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}
+  if loader!="vanilla"{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods_with_rows(dir,mc,loader,Some(&rows))?;progress(&report);let updated=crate::mod_library::scan_root_cached(dir,&rows)?;let issues=crate::mod_library::preflight_rows(&updated,mc,loader);if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}
  }
  progress("Fast Launch: równoległa weryfikacja bibliotek");let libs=root.join("libraries");let natives=root.join("natives").join(mc);fs::create_dir_all(&natives)?;
  let (library_jobs,mut cp,native_jobs)=library_plan(&libs,&meta["libraries"],&fabric["libraries"])?;
