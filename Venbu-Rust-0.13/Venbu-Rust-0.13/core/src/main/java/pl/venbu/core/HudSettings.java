@@ -10,8 +10,8 @@ import java.util.*;
 final class HudSettings {
  static final String[] NAMES={"Inventory HUD","Armor HUD","FPS","Ping","CPS","Keystrokes","Potion HUD","Logo Venbu"};
  static final String[] KEYS={"inventory","armor","fps","ping","cps","keys","potions","logo"};
- static final int[] WIDTH={162,49,74,74,90,66,126,60};
- static final int[] HEIGHT={54,72,17,17,17,39,66,13};
+ static final int[] WIDTH=HudLayout.WIDTH;
+ static final int[] HEIGHT=HudLayout.HEIGHT;
  static final class Widget {
   boolean enabled;
   double x,y;
@@ -115,23 +115,11 @@ final class HudSettings {
   finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(Exception ignored){}}
  }
  static void resetWidget(MinecraftClient mc,int i){get(mc).widgets.put(KEYS[i],defaultWidget(i));}
- static int scaledWidth(Widget w,int i){return (int)Math.ceil(WIDTH[i]*w.scale);}
- static int scaledHeight(Widget w,int i){return (int)Math.ceil(HEIGHT[i]*w.scale);}
- private static int clamp(int n,int max){return Math.max(0,Math.min(n,Math.max(0,max)));}
- static int x(Widget w,int i,int screen){
-  int size=scaledWidth(w,i);
-  if(!w.anchored)return clamp((int)Math.round(w.x*Math.max(0,screen-size)),screen-size);
-  int x=switch(i){case 0->(screen-size)/2;case 1->screen/2+94;case 3->68;case 4->132;case 6->screen-size-5;default->5;};
-  return clamp(x,screen-size);
- }
- static int y(Widget w,int i,int screen){
-  int size=scaledHeight(w,i);
-  if(!w.anchored)return clamp(w.y<0?screen-48-size:(int)Math.round(w.y*Math.max(0,screen-size)),screen-size);
-  int y=switch(i){case 0->screen-45-size;case 1->screen-3-size;case 5->23;case 7->screen-size-5;default->5;};
-  return clamp(y,screen-size);
- }
+ static int scaledWidth(Widget w,int i){return HudLayout.width(i,w.scale);}
+ static int scaledHeight(Widget w,int i){return HudLayout.height(i,w.scale);}
+ static int x(Widget w,int i,int screen){return HudLayout.x(i,screen,w.scale,w.anchored,w.x);}
+ static int y(Widget w,int i,int screen){return HudLayout.y(i,screen,w.scale,w.anchored,w.y);}
  static void move(Widget w,int i,int sw,int sh,double x,double y){
-  w.anchored=false;w.x=Math.max(0,Math.min(1,x/Math.max(1,sw-scaledWidth(w,i))));
-  w.y=Math.max(0,Math.min(1,y/Math.max(1,sh-scaledHeight(w,i))));
+  w.anchored=false;w.x=HudLayout.normalized(x,sw,scaledWidth(w,i));w.y=HudLayout.normalized(y,sh,scaledHeight(w,i));
  }
 }
