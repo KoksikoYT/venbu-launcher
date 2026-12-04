@@ -38,6 +38,24 @@ pub fn owned_import(dir:&Path,imports:&Path)->bool{
  let (Ok(d),Ok(r))=(dir.canonicalize(),imports.canonicalize())else{return false};
  d.parent()==Some(r.as_path())&&d.file_name().is_some_and(|n|n.to_string_lossy().starts_with("import-"))
 }
+// Auto-repair is permitted only for instances inside Venbu's own roots.
+// Canonical paths and regular directory checks prevent changing external installs
+// through junctions or symlinks. External/shared instances retain explicit consent.
+pub fn owned_instance(dir:&Path,base:&Path)->bool{
+ if owned_import(dir,&base.join("imports")){return true}
+ let root=base.join("instances");
+ if !lib::plain(&root).is_ok_and(|m|m.is_dir())||!lib::plain(dir).is_ok_and(|m|m.is_dir()){return false}
+ let (Ok(d),Ok(r))=(dir.canonicalize(),root.canonicalize())else{return false};
+ d.parent()==Some(r.as_path())
+}
+#[cfg(test)]mod ownership_tests{
+ use super::*;
+ #[test]fn only_owned_imports_and_direct_instances(){
+  let d=tempfile::tempdir().unwrap();let base=d.path().join("Venbu");let imported=base.join("imports/import-test");let instance=base.join("instances/profile");let external=d.path().join("other/profile");let root=base.join("instances");
+  for p in [&imported,&instance,&external]{fs::create_dir_all(p).unwrap();}
+  assert!(owned_instance(&imported,&base));assert!(owned_instance(&instance,&base));assert!(!owned_instance(&external,&base));assert!(!owned_instance(&root,&base));
+ }
+}
 pub fn activate(dir:&Path,chosen:&Path,imports:&Path)->R<String>{
  if !owned_import(dir,imports){return Err("Najpierw zaimportuj folder do Venbu. Oryginalny launcher nie zostanie zmieniony.".into())}
  let root=dir.join("mods");let sets=folders(dir)?;
