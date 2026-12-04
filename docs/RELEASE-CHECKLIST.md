@@ -13,3 +13,5 @@
 See [targeted reliability review](AUDIT-2.9.16.md). A successful CI run is not proof of actual game compatibility, FPS gains, production rollback or signing.
 
 See [3.0 final acceptance and benchmark protocol](FINAL-ACCEPTANCE-3.0.md) for the remaining runtime evidence. Dependency inventory is an input to advisory review, not proof of vulnerability-free software.
+
+The Windows x64 release audit retains all findings, checks exact target reachability for the two reviewed non-Windows XML advisories and blocks all other vulnerabilities. Review the full report (including unmaintained dependencies) before stable publication. A non-Windows release must resolve its own dependencies and pass its own security gate.
