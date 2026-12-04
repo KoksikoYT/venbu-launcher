@@ -1124,6 +1124,7 @@ fn auto_update_pack(dir:&Path,mc:&str,loader:&str)->R<String>{
 }
 pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{update_project_impl(dir,mc,loader,project,false)}
 fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)->R<String>{
+ crate::guardian::ensure_game_stopped(dir)?;
  use crate::mod_library as lib;
  let c=client()?;let rows=lib::scan(dir)?;
  let known=installed_versions(&c,&rows)?;
@@ -1157,6 +1158,8 @@ fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)-
  let backup_root=dir.join("venbu-mod-update-backups");fs::create_dir_all(&backup_root)?;if !lib::plain(&backup_root)?.is_dir(){return Err("Invalid backup directory".into())}
  let backup=tempfile::Builder::new().prefix("previous-").tempdir_in(&backup_root)?.keep();
  let old_path=backup.join(&previous.name);
+ let receipt=serde_json::json!({"project":project,"old":previous.name,"new":name,"old_sha1":previous_hash,"new_sha1":hash,"mc":mc,"loader":loader,"managed":managed});
+ fs::write(backup.join("rollback.json"),serde_json::to_vec(&receipt)?)?;
  fs::rename(&previous.path,&old_path)?;
  if let Err(err)=lib::install_new(stage.path(),&dir.join("mods"),&[target]){
   if fs::rename(&old_path,&previous.path).is_err(){return Err(format!("Update failed. Original preserved at {}",old_path.display()).into())}return Err(err)
@@ -1197,3 +1200,37 @@ fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
 #[cfg(test)]mod smart_pack_v2_tests{use super::*;#[test]fn reverse_exact_requirements_are_protected(){let old=serde_json::json!({"id":"old"});let new=serde_json::json!({"id":"new"});let mut known=std::collections::BTreeMap::new();known.insert("other".to_owned(),serde_json::json!({"dependencies":[{"dependency_type":"required","project_id":"pack","version_id":"old"}]}));assert!(!reverse_update_compatible(&known,"pack",&old,&new));assert!(reverse_update_compatible(&known,"pack",&old,&old));known.insert("other".to_owned(),serde_json::json!({"dependencies":[{"dependency_type":"required","project_id":"pack"}]}));assert!(reverse_update_compatible(&known,"pack",&old,&new));}#[test]fn manifest_has_valid_checksum(){let good=serde_json::json!({"versions":[{"id":"1.21.4","sha1":"0123456789012345678901234567890123456789"}]});assert!(manifest_has_version(&good,"1.21.4"));assert!(!manifest_has_version(&good,"1.21.3"));assert!(!manifest_has_version(&serde_json::json!({"versions":[{"id":"1.21.4","sha1":"bad"}]}),"1.21.4"));}}
 
 #[cfg(test)]mod resume_integration_tests{use super::*;#[test]fn resumes_partial_body_with_matching_range(){use std::io::{BufRead,Write};let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);let mut requests=0;let mut resumed=false;while requests<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);let mut request=String::new();loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}request.push_str(&line);}requests+=1;if requests==1{socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcde").unwrap();}else if request.to_ascii_lowercase().contains("range: bytes=5-"){resumed=true;socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfghij").unwrap();break}else{socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcdefghij").unwrap();break}},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}resumed});let d=tempfile::tempdir().unwrap();let p=d.path().join("asset");let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let hash=format!("{:x}",Sha1::digest(b"abcdefghij"));let mut buffer=[0u8;2];let result=download_buffered(&client,||format!("http://{address}/asset"),&p,&hash,Some(10),&mut buffer);assert!(server.join().unwrap(),"expected HTTP Range");result.unwrap();assert_eq!(fs::read(p).unwrap(),b"abcdefghij");}}
+
+pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
+ use crate::mod_library as lib;
+ crate::guardian::ensure_game_stopped(dir)?;
+ let root=dir.join("venbu-mod-update-backups");
+ if !lib::plain(&root)?.is_dir()||!lib::plain(backup)?.is_dir(){return Err("Nieprawidłowy folder kopii".into())}
+ let root=root.canonicalize()?;let backup=backup.canonicalize()?;
+ if backup.parent()!=Some(root.as_path()){return Err("Wybierz kopię należącą do aktywnej instancji".into())}
+ let receipt_path=backup.join("rollback.json");
+ if !lib::plain(&receipt_path)?.is_file()||fs::metadata(&receipt_path)?.len()>65536{return Err("Brak prawidłowego manifestu cofnięcia".into())}
+ let receipt:Value=serde_json::from_slice(&fs::read(receipt_path)?)?;
+ if receipt["mc"].as_str()!=Some(mc)||receipt["loader"].as_str()!=Some(loader)||receipt["managed"]!=false{return Err("Inna wersja gry/loadera lub zarządzany FPS Pack".into())}
+ let old=s(&receipt["old"])?;let new=s(&receipt["new"])?;safe_mod_filename(old)?;safe_mod_filename(new)?;
+ if !lib::active_name(old)||!lib::active_name(new){return Err("Nieprawidłowa nazwa JAR".into())}
+ let old_path=backup.join(old);let mods=dir.join("mods");let current=mods.join(new);
+ if !lib::plain(&mods)?.is_dir()||!lib::plain(&old_path)?.is_file()||!lib::plain(&current)?.is_file(){return Err("Brak poprzedniego lub obecnego JAR".into())}
+ if !file_hash(&old_path)?.eq_ignore_ascii_case(s(&receipt["old_sha1"])?)||!file_hash(&current)?.eq_ignore_ascii_case(s(&receipt["new_sha1"])?) {return Err("JAR zmieniono po aktualizacji; cofnięcie przerwane".into())}
+ let before=lib::describe(&old_path)?;let after=lib::describe(&current)?;
+ if before.error.is_some()||after.error.is_some()||lib::managed_component(&before)||lib::managed_component(&after)||before.ids.is_disjoint(&after.ids)||!lib::supports(&before,loader)||lib::version_compatibility(&before,mc)==Some(false){return Err("Poprzedni JAR niezgodny".into())}
+ let rows=lib::scan(dir)?;
+ if rows.iter().filter(|m|m.path!=current).any(|m|m.name.eq_ignore_ascii_case(old)||!m.ids.is_disjoint(&before.ids)){return Err("Konflikt z innym modem".into())}
+ let mut trial=rows.into_iter().filter(|m|m.path!=current).collect::<Vec<_>>();trial.push(before);
+ let issues=lib::preflight_rows(&trial,mc,loader);if !issues.is_empty(){return Err(issues.join("\n").into())}
+ let provided=trial.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect::<std::collections::BTreeSet<_>>();
+ let previous=trial.last().ok_or("Brak poprzedniego moda")?;
+ if previous.required.iter().any(|id|!provided.contains(id)&&!matches!(id.as_str(),"minecraft"|"java"|"fabricloader"|"quilt_loader"|"forge"|"neoforge")){return Err("Brak wymaganej zależności poprzedniego moda (sprawdź też zależności wbudowane)".into())}
+ let recovery=tempfile::Builder::new().prefix("reverted-").tempdir_in(&root)?.keep();
+ let saved=recovery.join(new);
+ fs::rename(&current,&saved)?;
+ if let Err(e)=lib::install_new(&backup,&mods,&[old_path]){
+  if fs::rename(&saved,&current).is_err(){return Err(format!("Nie udało się cofnąć. Obecny JAR zachowany: {}",saved.display()).into())}return Err(e)
+ }
+ Ok(format!("Przywrócono {old}. Nowszy JAR zachowano: {}",saved.display()))
+}
