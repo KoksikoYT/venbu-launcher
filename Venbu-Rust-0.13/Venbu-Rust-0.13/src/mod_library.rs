@@ -454,3 +454,21 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
   assert_eq!(ids,["a_longer_replacement_id","c"].into_iter().map(str::to_owned).collect());
  }
 }
+
+// Repair only objectively incompatible ordinary mods and known foreign integrations.
+// No automatic guess for duplicate IDs, missing dependencies or unknown metadata.
+pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
+ crate::guardian::ensure_game_stopped(dir)?;
+ if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Automatyczna naprawa jest dostępna tylko dla instancji należących do Venbu. Użyj szczegółów diagnostyki dla zewnętrznego folderu.".into())}
+ let rows=scan(dir)?;let mut targets=Vec::new();let mut report=Vec::new();
+ for m in rows.iter().filter(|m|m.enabled&&!managed_component(m)){
+  let reason=if foreign_launcher(m){Some("integracja innego launchera")}else if loader!="vanilla"&&!m.loaders.is_empty()&&!supports(m,loader){Some("niezgodny modloader")}else if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){Some("niezgodna wersja Minecraft")}else{None};
+  if let Some(reason)=reason{targets.push((m.path.clone(),m.name.clone(),reason));}
+ }
+ // Preserve a backup before the first reversible rename.
+ if !targets.is_empty(){let p=crate::instances::backup(dir,&crate::base().join("backups"))?;report.push(format!("Kopia przed naprawą: {}",p.display()));}
+ for (p,name,reason) in targets{match crate::instances::toggle_mod(dir,&p){Ok(_)=>report.push(format!("Wyłączono {name}: {reason}")),Err(e)=>report.push(format!("Nie udało się wyłączyć {name}: {e}"))}}
+ if report.is_empty(){report.push("Nie wykryto jednoznacznych konfliktów możliwych do automatycznej naprawy.".into());}
+ report.push(dependency_report(dir,mc,loader)?);
+ Ok(report.join("\n"))
+}
