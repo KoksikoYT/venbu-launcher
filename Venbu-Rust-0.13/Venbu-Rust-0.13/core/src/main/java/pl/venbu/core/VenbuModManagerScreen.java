@@ -47,6 +47,7 @@ public final class VenbuModManagerScreen extends Screen {
     int bx=x+(i%cols)*(card+6),by=57+(i/cols)*rowHeight;
     var state=HudSettings.widget(p,i);
     addDrawableChild(ButtonWidget.builder(Text.literal(state.enabled?"WŁ.":"WYŁ."),b->toggle(index,b)).dimensions(bx+card-43,by,41,20).build());
+    addDrawableChild(ButtonWidget.builder(Text.literal("⚙"),b->client.setScreen(new HudEditorScreen(this,index))).dimensions(bx+card-65,by,20,20).build());
    }
    addDrawableChild(ButtonWidget.builder(Text.literal(HudSettings.perServer()?"Profile: serwer":"Profile: globalny"),b->{HudSettings.toggleProfiles();rebuild();}).dimensions(x,height-34,Math.min(142,w/2),20).build());
    addDrawableChild(ButtonWidget.builder(Text.literal("Reset HUD"),b->{HudSettings.reset(client);rebuild();}).dimensions(x+w-76,height-34,76,20).build());
@@ -77,9 +78,9 @@ public final class VenbuModManagerScreen extends Screen {
     int bx=x+(i%2)*(card+6),by=57+(i/2)*26;
     c.fill(bx,by,bx+card,by+20,0xff222429);
     c.fill(bx,by,bx+2,by+20,HudSettings.widget(p,i).enabled?0xffffca38:0xff666970);
-    c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(HudSettings.NAMES[i],Math.max(0,card-50)),bx+5,by+6,0xffeeeeee);
+    c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(HudSettings.NAMES[i],Math.max(0,card-72)),bx+5,by+6,0xffeeeeee);
    }
-   c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth("Prawy Shift: zamknij | Edytuj HUD: pozycja, skala i kolor",w),x,height-50,0xffa8abb3);
+   c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth("Prawy Shift: zamknij | ⚙: ustawienia osobne dla każdego modułu",w),x,height-50,0xffa8abb3);
   }else{
    int start=page*perPage,end=Math.min(filtered.size(),start+perPage);
    for(int i=start;i<end;i++){
