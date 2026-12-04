@@ -43,6 +43,8 @@ pub fn owned_import(dir:&Path,imports:&Path)->bool{
 // through junctions or symlinks. External/shared instances retain explicit consent.
 pub fn owned_instance(dir:&Path,base:&Path)->bool{
  if owned_import(dir,&base.join("imports")){return true}
+ let default=base.join("instance");
+ if lib::plain(&default).is_ok_and(|m|m.is_dir())&&lib::plain(dir).is_ok_and(|m|m.is_dir())&&dir.canonicalize().ok().zip(default.canonicalize().ok()).is_some_and(|(d,r)|d==r){return true}
  let root=base.join("instances");
  if !lib::plain(&root).is_ok_and(|m|m.is_dir())||!lib::plain(dir).is_ok_and(|m|m.is_dir()){return false}
  let (Ok(d),Ok(r))=(dir.canonicalize(),root.canonicalize())else{return false};
