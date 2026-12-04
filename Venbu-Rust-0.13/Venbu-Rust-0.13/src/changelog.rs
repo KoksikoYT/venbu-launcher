@@ -1,0 +1,71 @@
+//! Offline release notes. Keep the newest entry synchronized with Cargo.toml.
+use super::{App,egui,tr,ui_shell};
+pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
+struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
+const RELEASES:&[Release]=&[
+ Release{version:"2.9.7",title:("Co nowego?","What's new?"),notes:&[
+ ("Nowe okno zmian po pierwszym uruchomieniu wersji. Przycisk obok numeru wersji pozwala otworzyć historię ponownie.","A release notes window on first launch of each version. Reopen the history using the button next to the version.") ]},
+ Release{version:"2.9.6",title:("Import, naprawy i zarządzanie","Import, repair and management"),notes:&[
+ ("Smart Import: podgląd konfliktów, wybór danych i uzupełnianie istniejących instancji.","Smart Import: conflict preview, data selection and non-overwriting additions to existing instances."),
+ ("Smart Repair: odwracalne wyłączanie rozpoznanych niezgodnych modów z kopią przed naprawą.","Smart Repair: reversible disabling of recognized incompatible mods, backed up before changes."),
+ ("Smart Backup: odtwarzanie kopii jako niezależnej instancji.","Smart Backup: restore snapshots as independent instances."),
+ ("Server Manager: ulubione, ping statusu i Quick Play dla Minecraft 1.20+.","Server Manager: favorites, status ping and Quick Play for Minecraft 1.20+."),
+ ("Cofanie aktualizacji zwykłych modów z manifestem kopii i weryfikacją SHA-1.","Roll back ordinary mod updates with a backup manifest and SHA-1 verification.")]},
+ Release{version:"2.9.1",title:("Personalizacja HUD","HUD customization"),notes:&[
+ ("Przezroczysty Inventory HUD 3×9 oraz pionowy Armor HUD przy hotbarze.","Transparent 3×9 Inventory HUD and vertical Armor HUD next to the hotbar."),
+ ("Osobne ustawienia pozycji, skali, kolorów, tła i szczegółów każdego modułu; wyłączalne logo Venbu.","Independent position, scale, colors, background and detail settings for each module; optional Venbu logo.")]},
+ Release{version:"2.9.0",title:("Fast Launch 2.0","Fast Launch 2.0"),notes:&[
+ ("Równoległa weryfikacja bibliotek, mniej powtarzanych skanów modów i pomiary etapów startu.","Parallel library verification, fewer repeated mod scans and launch stage timings."),
+ ("Ograniczenie zbędnych pomiarów i alokacji podczas renderowania HUD.","Reduced unnecessary measurement and allocation during HUD rendering.")]},
+ Release{version:"2.8.3",title:("Venbu Mod Manager","Venbu Mod Manager"),notes:&[
+ ("Menu pod prawym Shiftem, moduły HUD i edytor, profile serwerów oraz lista załadowanych modów.","Right Shift menu, HUD modules and editor, server profiles and loaded mod list.")]},
+ Release{version:"2.8.2",title:("Diagnostyka i import","Diagnostics and import"),notes:&[
+ ("Dokładniejsze komunikaty Smart Repair, wybór źródeł do scalenia i subtelne animacje przycisków.","More precise Smart Repair diagnostics, selected-source merging and subtle button animations.")]},
+ Release{version:"2.8.1",title:("Spójne okno launchera","Integrated launcher window"),notes:&[
+ ("Własny pasek okna oraz dokładne instrukcje rozwiązywania konfliktów integracji innych launcherów.","Custom window controls and detailed instructions for resolving foreign launcher integration conflicts.")]},
+];
+fn version_key(v:&str)->Option<(u32,u32,u32)>{
+ let mut p=v.split('.');let key=(p.next()?.parse().ok()?,p.next()?.parse().ok()?,p.next()?.parse().ok()?);p.next().is_none().then_some(key)
+}
+pub fn should_show(seen:&str)->bool{seen!=CURRENT}
+fn visible(release:&Release,seen:&str,all:bool)->bool{
+ all||release.version==CURRENT||version_key(seen).zip(version_key(release.version)).is_some_and(|(old,new)|new>old)||seen.is_empty()
+}
+fn localized(pair:(&'static str,&'static str),polish:bool)->&'static str{if polish{pair.0}else{pair.1}}
+pub fn show(app:&mut App,ctx:&egui::Context){
+ if !app.changelog_open||!app.cfg.onboarding_done||app.update_ack.is_some()||app.update_busy||app.game_exit.is_some(){return}
+ let mut open=true;let mut dismiss=false;let polish=app.cfg.language==super::i18n::Language::Pl;
+ let size=ctx.screen_rect().size();let width=(size.x-64.).clamp(240.,620.);let height=(size.y-220.).clamp(100.,430.);
+ egui::Window::new(tr("Co nowego?")).id(egui::Id::new("venbu-changelog")).open(&mut open)
+  .anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).collapsible(false).resizable(false).default_width(width).show(ctx,|ui|{
+   ui.set_width(width);
+   ui.horizontal(|ui|{
+    ui.image((app.logo.id(),egui::vec2(48.,48.)));
+    ui.vertical(|ui|{ui.label(egui::RichText::new(format!("VENBU {CURRENT}")).size(24.).strong().color(ui_shell::GOLD));ui.label(tr("Historia aktualizacji"));});
+   });
+   ui.separator();
+   egui::ScrollArea::vertical().id_salt("release-notes").max_height(height).show(ui,|ui|{
+    for release in RELEASES.iter().filter(|r|visible(r,&app.cfg.last_seen_changelog,app.changelog_all)){
+     ui.label(egui::RichText::new(format!("{} · {}",release.version,localized(release.title,polish))).size(17.).strong().color(ui_shell::GOLD));
+     for note in release.notes{ui.label(format!("• {}",localized(*note,polish)));}
+     ui.add_space(6.);ui.separator();
+    }
+   });
+   ui.horizontal(|ui|{
+    if !app.changelog_all&&ui.small_button(tr("Pokaż starsze wersje")).clicked(){app.changelog_all=true;}
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+     if ui.add(egui::Button::new(egui::RichText::new(tr("Rozumiem")).strong().color(egui::Color32::BLACK)).fill(ui_shell::GOLD).min_size(egui::vec2(115.,32.))).clicked(){dismiss=true;}
+    });
+   });
+  });
+ if dismiss||!open{
+  let previous=std::mem::replace(&mut app.cfg.last_seen_changelog,CURRENT.to_owned());
+  if previous!=CURRENT{app.save();if app.settings_error.is_some(){app.cfg.last_seen_changelog=previous;}}
+  app.changelog_open=false;app.changelog_all=false;
+ }
+}
+#[cfg(test)]mod tests{use super::*;
+ #[test]fn version_change_is_detected(){assert!(should_show(""));assert!(should_show("2.8.1"));assert!(!should_show(CURRENT));}
+ #[test]fn release_notes_match_build(){assert_eq!(RELEASES[0].version,CURRENT);assert!(RELEASES.windows(2).all(|p|version_key(p[0].version)>version_key(p[1].version)));assert!(RELEASES.iter().all(|r|!r.notes.is_empty()));}
+ #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
+}
