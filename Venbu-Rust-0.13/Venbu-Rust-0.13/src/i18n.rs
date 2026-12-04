@@ -10,6 +10,12 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Personalizacja"=>["Customization","Personalisierung","Personnalisation","Personalización","Personalizzazione","Personalização","Kişiselleştirme"],
+ "Zasoby"=>["Resources","Ressourcen","Ressources","Recursos","Risorse","Recursos","Kaynaklar"],
+ "Import modpacka"=>["Import modpack","Modpack importieren","Importer un modpack","Importar modpack","Importa modpack","Importar modpack","Mod paketi içe aktar"],
+ "Importuj jako jedność"=>["Import as one","Als Einheit importieren","Importer en un seul ensemble","Importar como uno","Importa come unico","Importar como um","Tek olarak içe aktar"],
+ "Automatyczne aktualizacje modów"=>["Automatic mod updates","Automatische Mod-Updates","Mises à jour automatiques des mods","Actualizaciones automáticas de mods","Aggiornamenti automatici mod","Atualizações automáticas de mods","Otomatik mod güncellemeleri"],
+ "Analizuj scalanie"=>["Preview merge","Zusammenführung prüfen","Analyser la fusion","Analizar combinación","Analizza unione","Analisar união","Birleştirmeyi incele"],
  "Powiadomienia"=>["Notifications","Benachrichtigungen","Notifications","Notificaciones","Notifiche","Notificações","Bildirimler"],
  "Centrum powiadomień"=>["Notification center","Benachrichtigungszentrale","Centre de notifications","Centro de notificaciones","Centro notifiche","Centro de notificações","Bildirim merkezi"],
  "Wyczyść historię"=>["Clear history","Verlauf löschen","Effacer l’historique","Borrar historial","Cancella cronologia","Limpar histórico","Geçmişi temizle"],

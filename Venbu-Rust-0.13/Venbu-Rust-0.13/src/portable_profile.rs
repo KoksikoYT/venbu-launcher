@@ -42,48 +42,6 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   crate::theme::controls(app,ui,ctx);
   ui.label("Logo Venbu pozostaje bez zmian. Motyw obejmuje panele, nawigację, przyciski i grafikę startową.");
  });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
-  ui.heading("Smart FPS");
-  let old=app.cfg.core.target_fps;
-  egui::ComboBox::from_id_salt("smart-fps-target").selected_text(if old==0{"Auto (monitor)".to_owned()}else{format!("{old} FPS")}).show_ui(ui,|ui|{
-   for target in [0u16,30,60,90,120,144,165,180,240,300,360]{ui.selectable_value(&mut app.cfg.core.target_fps,target,if target==0{"Auto (monitor)".to_owned()}else{format!("{target} FPS")});}
-  });
-  if old!=app.cfg.core.target_fps{app.save();}
-  ui.label("Cel adaptacji Core, nie gwarancja FPS ani zmiana limitu gry. Dotyczy obsługiwanych wersji Fabric w profilu Najwięcej FPS.");
- });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
-  ui.heading("CurseForge");
-  ui.label("Oficjalne API: CURSEFORGE_API_KEY. Wyszukuj po nazwie lub instaluj zgodne wydania według ID projektu. Pliki z zablokowaną dystrybucją nie są pobierane.");
-  ui.horizontal_wrapped(|ui|{
-   ui.text_edit_singleline(&mut app.curse_query);
-   if ui.add_enabled(app.import_idle(),egui::Button::new("Szukaj w CurseForge")).clicked(){
-    let query=app.curse_query.clone();let mc=app.cfg.mc.clone();let loader=if app.cfg.neo{"neoforge"}else if app.cfg.forge{"forge"}else if app.cfg.quilt{"quilt"}else if app.cfg.fabric{"fabric"}else{"vanilla"};
-    app.operation(ctx,"CurseForge search…",move||crate::curseforge::search(&query,&mc,loader));
-   }
-   if ui.button("Otwórz CurseForge").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://www.curseforge.com/minecraft/mc-mods"));}
-  });
-  ui.horizontal_wrapped(|ui|{ui.label("ID projektu");ui.text_edit_singleline(&mut app.curse_project);if ui.add_enabled(app.import_idle(),egui::Button::new("Zainstaluj z zależnościami")).clicked(){let project=app.curse_project.trim().parse::<u64>();let dir=app.cfg.active();let mc=app.cfg.mc.clone();let loader=if app.cfg.neo{"neoforge"}else if app.cfg.forge{"forge"}else if app.cfg.quilt{"quilt"}else if app.cfg.fabric{"fabric"}else{"vanilla"};match project{Ok(id) if id>0=>app.operation(ctx,"CurseForge install…",move||crate::curseforge::install(&dir,&mc,loader,id)),_=>{app.status="Nieprawidłowe ID projektu".into();app.status_open=true;}}}
-  });
- });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
-  crate::share_mods::controls(app,ui,ctx);
-  ui.separator();crate::game_profile::controls(app,ui,ctx);
- });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
-  ui.heading("Auto Mod Update");
-  if ui.add_enabled(app.import_idle(),egui::Checkbox::new(&mut app.cfg.auto_update_mods,"Aktualizuj kompatybilne zwykłe mody przed startem")).changed(){app.save();}
-  ui.label("Domyślnie wyłączone. Tylko własne instancje Venbu, Modrinth, maksymalnie trzy projekty na cykl; kopia poprzedniego JAR-a i kontrola zależności.");
-  if ui.add_enabled(app.import_idle(),egui::Button::new("Aktualizuj teraz")).clicked(){let dir=app.cfg.active();let mc=app.cfg.mc.clone();let loader=if app.cfg.neo{"neoforge"}else if app.cfg.forge{"forge"}else if app.cfg.quilt{"quilt"}else if app.cfg.fabric{"fabric"}else{"vanilla"};app.operation(ctx,"Auto Mod Update…",move||crate::engine::update_ordinary_mods(&dir,&mc,loader).map_err(|e|e.to_string()));}
- });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
-  ui.heading("Safe Mode · zwykłe mody");
-  ui.label("Wyłącza zwykłe aktywne mody po utworzeniu kopii. Zarządzany Core i FPS Pack nie są usuwane. Przywracanie przez zakładkę Mody lub kopię zapasową.");
-  if ui.add_enabled(app.import_idle(),egui::Button::new("Utwórz kopię i wyłącz zwykłe mody")).clicked(){let dir=app.cfg.active();app.operation(ctx,"Safe Mode…",move||crate::mod_library::disable_ordinary_for_diagnostics(&dir).map_err(|e|e.to_string()));}
- });
+
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn profile_has_no_paths_or_secrets_and_roundtrips(){let mut c=Config::default();c.client_id="PRIVATE".into();c.theme=2;let d=tempfile::tempdir().unwrap();let p=d.path().join("profile.json");export(&p,&c).unwrap();assert!(export(&p,&c).is_err());let raw=fs::read_to_string(&p).unwrap();assert!(!raw.contains("PRIVATE"));assert!(!raw.contains("instance"));let mut other=Config::default();other.client_id="UNCHANGED".into();import(&p).unwrap().apply(&mut other).unwrap();assert_eq!(other.client_id,"UNCHANGED");assert_eq!(other.theme,2);}#[test]fn rejects_invalid_profiles(){let mut p=Profile::capture(&Config::default());p.mc="../bad".into();assert!(p.validate().is_err());p.mc="1.21.4".into();p.ram=99;assert!(p.validate().is_err());}}

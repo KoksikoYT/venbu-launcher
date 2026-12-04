@@ -96,7 +96,6 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
    ui.label(egui::RichText::new("VENBU").size(30.).strong().color(egui::Color32::WHITE));
    ui.add_space(8.);ui.separator();ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(13.).color(MUTED));
    if ui.small_button(tr("Co nowego?")).on_hover_text(tr("Historia aktualizacji")).clicked(){app.changelog_open=true;app.changelog_all=true;}
-   if ui.small_button(format!("{} ({})",tr("Powiadomienia"),app.notifications.len())).clicked(){app.notifications.open=true;}
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     ui.spacing_mut().item_spacing.x=4.;
     if window_control(ui,2,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
@@ -217,10 +216,8 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  let core_rect=egui::Rect::from_min_size(egui::pos2(x+126.,rect.top()+85.),egui::vec2(203.,30.));
  p.rect_filled(core_rect,13.,egui::Color32::from_rgba_unmultiplied(20,20,20,230));p.rect_stroke(core_rect,13.,egui::Stroke::new(1.,GOLD),egui::StrokeKind::Inside);
  p.text(core_rect.center(),egui::Align2::CENTER_CENTER,if mapped{"Venbu Core · obsługiwany"}else{"Universal Core · JVM"},egui::FontId::proportional(13.),GOLD);
- let gap=12.;let w=(rect.width()-36.-gap*3.)/4.;
- let active=app.cfg.active();
- let mods=app.dashboard.mod_count_label(&active);
- let values=[("FPS Pack",if loader=="Vanilla"{"Vanilla"}else{"Przy starcie"}.to_owned(),9),("RAM",if app.cfg.smart_ram{"Auto".to_owned()}else{format!("{} GB",app.cfg.ram)},1),("Mody",mods,1),("Auto Update",if app.cfg.auto_prepare_updates{"Auto"}else{"Ręcznie"}.to_owned(),4)];
+ let gap=12.;let w=(rect.width()-36.-gap)/2.;
+ let values=[("FPS Pack",if loader=="Vanilla"{"Vanilla"}else{"Przy starcie"}.to_owned(),9),("Auto Update",if app.cfg.auto_prepare_updates{"Auto"}else{"Ręcznie"}.to_owned(),4)];
  for(i,(key,value,icon))in values.into_iter().enumerate(){
   let chip=egui::Rect::from_min_size(egui::pos2(rect.left()+18.+i as f32*(w+gap),rect.bottom()-59.),egui::vec2(w,42.));
   p.rect_filled(chip,9.,egui::Color32::from_rgba_unmultiplied(29,30,33,239));p.rect_stroke(chip,9.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);

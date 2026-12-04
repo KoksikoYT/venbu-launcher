@@ -3,6 +3,7 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"2.9.19",title:("Uproszczony interfejs","GUI cleanup"),notes:&[("Mniej kart i przycisków; wspólne narzędzia diagnostyczne oraz kopie zapasowe.","Fewer tabs and buttons; combined diagnostics and backups."),("Import .mrpack, dwa przyciski importu i uproszczona biblioteka modów.","Local .mrpack import, two import actions and simplified mod library."),("Ustawienia RAM, personalizacja i zasoby; automatyczny zapis ustawień.","RAM settings, customization and resources; automatic settings persistence.")]},
  Release{version:"2.9.18",title:("Finalne poprawki","Final polish"),notes:&[
  ("Szybsze skracanie tekstu, przewijanie długich ustawień i uzupełnione tłumaczenia.","Faster text fitting, scrollable long settings pages and additional translations."),
  ("Mniejsze odpytywanie w tle, walidacja plików przed hashowaniem i poprawki licznika adaptacji.","Reduced background polling, file validation before hashing and adaptive counter safeguards."),
@@ -114,5 +115,5 @@ pub fn show(app:&mut App,ctx:&egui::Context){
 #[cfg(test)]mod tests{use super::*;
  #[test]fn version_change_is_detected(){assert!(should_show(""));assert!(should_show("2.8.1"));assert!(!should_show(CURRENT));}
  #[test]fn release_notes_match_build(){assert_eq!(RELEASES[0].version,CURRENT);assert!(RELEASES.windows(2).all(|p|version_key(p[0].version)>version_key(p[1].version)));assert!(RELEASES.iter().all(|r|!r.notes.is_empty()));}
- #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.18","2.9.17","2.9.16","2.9.15","2.9.14","2.9.13","2.9.12","2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
+ #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.19","2.9.18","2.9.17","2.9.16","2.9.15","2.9.14","2.9.13","2.9.12","2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
 }

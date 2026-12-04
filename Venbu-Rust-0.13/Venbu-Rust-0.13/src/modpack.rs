@@ -61,7 +61,7 @@ fn install(path:&Path,dir:&Path,mc:&str,loader:&str)->R<String>{
  let installed=commit_overrides(&extra)?;
  let count=match lib::install_new(stage.path(),&dst,&files){Ok(n)=>n,Err(e)=>{for path in installed.iter().rev(){let _=fs::remove_file(path);}return Err(e)}};Ok(format!("{}: {count} JARs installed, {matched} identical files retained, {} additional files imported. Pack requests loader {} {}. Launcher loader version selection remains independent; verify runtime compatibility before playing.",p.name,installed.len(),p.loader,p.loader_version))
 }
-pub(super) fn menu(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context,loader:&'static str){ui.menu_button("Modpack Manager",|ui|{
+pub(super) fn menu(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context,loader:&'static str){ui.menu_button(super::tr("Import modpacka"),|ui|{
  ui.small("Lokalne .mrpack: wymagane JAR i obsługiwane dodatkowe pliki (ZIP paczek, konfiguracje JSON/TOML/properties). Bez nadpisywania. Wersja loadera jest raportowana, nie instalowana automatycznie.");
  if ui.add_enabled(app.import_idle(),egui::Button::new("Podgląd .mrpack")).clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Modrinth pack",&["mrpack"]).pick_file(){let mc=app.cfg.mc.clone();app.operation(ctx,"Modpack preview…",move||preview(&path,&mc,loader).map_err(|e|e.to_string()));}}
  if ui.add_enabled(app.import_idle()&&loader!="vanilla",egui::Button::new("Zainstaluj .mrpack")).clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Modrinth pack",&["mrpack"]).pick_file(){let dir=app.cfg.active();let mc=app.cfg.mc.clone();app.operation(ctx,"Modpack installation…",move||install(&path,&dir,&mc,loader).map_err(|e|e.to_string()));}}
