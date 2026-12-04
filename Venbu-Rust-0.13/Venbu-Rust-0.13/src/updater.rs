@@ -376,7 +376,7 @@ fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration,valid
  stage_core_tree(&source.join("core-versions"),parent,tag)?;
  if current.digest==digest{validate(&current.path)?;return Ok(current)}
  let mut backup=tempfile::Builder::new().prefix(".venbu-previous-exe-").tempfile_in(parent)?;std::io::copy(&mut fs::File::open(&current.path)?,&mut backup)?;backup.as_file().sync_all()?;if exe_digest(backup.path())?!=anchor.digest{return Err("Previous executable checksum mismatch".into())}
- retain_previous(parent,backup.path(),&anchor.digest,&digest)?;
+
  let mut replacement=tempfile::Builder::new().prefix(".venbu-update-exe-").tempfile_in(parent)?;
  std::io::copy(&mut fs::File::open(&src)?,&mut replacement)?;replacement.as_file().sync_all()?;
  if exe_digest(replacement.path())?!=digest{return Err("Staged executable checksum mismatch".into())}
@@ -388,7 +388,7 @@ fn commit_anchor(source:&Path,anchor:&InstallAnchor,tag:&str,wait:Duration,valid
    Err(e)=>{if std::time::Instant::now()>=deadline{return Err(format!("Nie udało się podmienić zainstalowanego EXE: {}",e.error).into())}replacement=e.file;std::thread::sleep(Duration::from_millis(250));}
   }
  }
- let result=(||->R<InstallAnchor>{let updated=anchor_for(&current.path)?;if updated.digest!=digest{return Err("Installed executable checksum mismatch".into())}validate(&updated.path)?;Ok(updated)})();
+ let result=(||->R<InstallAnchor>{let updated=anchor_for(&current.path)?;if updated.digest!=digest{return Err("Installed executable checksum mismatch".into())}validate(&updated.path)?;retain_previous(parent,backup.path(),&anchor.digest,&digest)?;Ok(updated)})();
  match result{Ok(a)=>Ok(a),Err(e)=>{match backup.persist(&current.path){Ok(_)=>Err(format!("Test po instalacji nieudany; przywrócono poprzedni EXE: {e}").into()),Err(p)=>{let(_,saved)=p.file.keep()?;Err(format!("Test po instalacji nieudany; kopia poprzedniego EXE: {}",saved.display()).into())}}}}
 }
 pub fn commit_installed_update(anchor:InstallAnchor)->R<String>{
