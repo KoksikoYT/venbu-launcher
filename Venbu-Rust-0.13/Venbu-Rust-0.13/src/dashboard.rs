@@ -307,7 +307,7 @@ impl App{
  #[test]fn render_every_main_page_at_supported_layout_sizes(){
   let dir=tempfile::tempdir().unwrap();
   let instance=dir.path().join("test-game");std::fs::create_dir_all(instance.join("mods")).unwrap();
-  let ctx=egui::Context::default();super::super::configure_theme(&ctx);
+  let ctx=egui::Context::default();super::super::configure_theme(&ctx,0);
   let mut cfg=Config::default();cfg.language=super::super::i18n::Language::Pl;cfg.instance=instance.clone();cfg.onboarding_done=true;
   let mut app=super::super::create_app(&ctx,cfg,vec![],String::new(),None,None);
   app.folder_cache=Some((Instant::now(),vec![instance.clone(),dir.path().join("very-long-example-import-folder-name")]));
