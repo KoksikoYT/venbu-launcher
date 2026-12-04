@@ -49,13 +49,14 @@ public abstract class RenderMixin {
   if(active&&venbu$gpuEnabled&&venbu$gpu==null)venbu$gpu=new GpuTimer();
   boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(worldChanged||active!=venbu$wasActive){
+   if(venbu$gpu!=null)venbu$gpu.clearLatest();
    venbu$controller.reset();if(worldChanged)venbu$lastWorld=new java.lang.ref.WeakReference<>(mc.world);venbu$wasActive=active;
    venbu$seenWindow=0;venbu$policy.reset();venbu$coordinator.reset();if(venbu$smartChunks)ChunkUploadBudget.reset();venbu$targetPoll=0;venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active){venbu$memory.gcMillis();venbu$lastCpu=venbu$cpuTime();}
   }
   // In menus and unfocused windows, perform the transition cleanup once, not every frame.
-  if(!active&&!worldChanged&&(!venbu$adaptive||venbu$lastMask==0)&&venbu$gpu==null)return;
+  if(!active&&!worldChanged&&(!venbu$adaptive||venbu$lastMask==0)&&(venbu$gpu==null||!venbu$gpu.needsIdlePoll()))return;
   if(active&&(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0)){
    venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());
   }
