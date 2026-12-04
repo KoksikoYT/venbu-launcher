@@ -9,6 +9,7 @@ final class VenbuHud {
  private static int leftCursor,rightCursor;
  private static long nextStats;
  private static String fps="FPS: —",ping="Ping: —",cps="CPS: 0 / 0";
+ private static String fpsValue="—",pingValue="—",cpsValue="0 / 0";
  private static final String[] PERCENT=new String[101];
  static{for(int i=0;i<PERCENT.length;i++)PERCENT[i]=i+"%";}
  private static final String[] EFFECT_ROWS=new String[5],EFFECT_NAMES=new String[5];
@@ -36,14 +37,14 @@ final class VenbuHud {
    long now=System.nanoTime();
    if(now>=nextStats||statsMask!=lastStatsMask||lastPlayer.get()!=mc.player){
     nextStats=now+250_000_000L;lastStatsMask=statsMask;if(lastPlayer.get()!=mc.player)lastPlayer=new java.lang.ref.WeakReference<>(mc.player);
-    if((mask&(1<<2))!=0){int value=mc.getCurrentFps();if(value!=lastFps){lastFps=value;fps="FPS: "+value;}}
+    if((mask&(1<<2))!=0){int value=mc.getCurrentFps();if(value!=lastFps){lastFps=value;fpsValue=Integer.toString(value);fps="FPS: "+fpsValue;}}
     if((mask&(1<<3))!=0){
      var network=mc.getNetworkHandler();
      var entry=network==null||mc.player==null?null:network.getPlayerListEntry(mc.player.getUuid());
      int value=entry==null?-1:Math.max(0,entry.getLatency());
-     if(value!=lastPing){lastPing=value;ping=value<0?"Ping: —":"Ping: "+value+" ms";}
+     if(value!=lastPing){lastPing=value;pingValue=value<0?"—":value+" ms";ping="Ping: "+pingValue;}
     }
-    if((mask&(1<<4))!=0){int left=count(LEFT,now),right=count(RIGHT,now);if(left!=lastLeft||right!=lastRight){lastLeft=left;lastRight=right;cps="CPS: "+left+" / "+right;}}
+    if((mask&(1<<4))!=0){int left=count(LEFT,now),right=count(RIGHT,now);if(left!=lastLeft||right!=lastRight){lastLeft=left;lastRight=right;cpsValue=left+" / "+right;cps="CPS: "+cpsValue;}}
     if((mask&(1<<6))!=0){
      effectCount=0;
      if(mc.player!=null)for(var effect:mc.player.getStatusEffects()){
@@ -103,8 +104,7 @@ final class VenbuHud {
     }
    }
   }else if(i>=2&&i<=4){
-   box(c,width,height,w);String label=i==2?fps:i==3?ping:cps;
-   if(!w.details){int colon=label.indexOf(':');if(colon>=0)label=label.substring(colon+1).trim();}
+   box(c,width,height,w);String label=w.details?(i==2?fps:i==3?ping:cps):(i==2?fpsValue:i==3?pingValue:cpsValue);
    text(c,mc,label,4,4,width-6,w.color);
   }else if(i==5){
    key(c,mc,"W",22,0,mc.options.forwardKey.isPressed(),w);
@@ -112,13 +112,14 @@ final class VenbuHud {
    key(c,mc,"S",22,20,mc.options.backKey.isPressed(),w);
    key(c,mc,"D",44,20,mc.options.rightKey.isPressed(),w);
   }else if(i==6){
+   if(effectCount==0&&!editing)return;
    box(c,width,height,w);
    for(int row=0;row<effectCount;row++)text(c,mc,w.details?EFFECT_ROWS[row]:EFFECT_NAMES[row],4,3+row*12,width-7,w.color);
    if(effectCount==0&&editing)text(c,mc,"Potion HUD",4,4,width-7,w.color);
   }else if(i==7){
    box(c,width,height,w);
    // Original, compact text mark; not an image texture or extra render pass.
-   text(c,mc,"V",1,2,12,w.color);
+   for(int step=0;step<7;step++){int y=2+step;c.fill(1+step/2,y,3+step/2,y+1,w.color);c.fill(10-step/2,y,12-step/2,y+1,w.color);}
    if(w.details)text(c,mc,"VENBU",12,2,width-13,0xffeeeeee);
   }
  }
