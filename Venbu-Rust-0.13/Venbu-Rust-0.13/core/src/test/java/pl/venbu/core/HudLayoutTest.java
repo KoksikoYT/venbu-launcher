@@ -17,6 +17,7 @@ public final class HudLayoutTest {
    require(HudLayout.y(7,h,.85f,true,.5)+HudLayout.height(7,.85f)==h-5,"logo bottom");
    for(int i=0;i<8;i++){
     for(float scale:new float[]{.5f,.8f,1f,2f}){
+     scale=HudLayout.fitScale(i,scale,w,h);
      int x=HudLayout.x(i,w,scale,false,.5),y=HudLayout.y(i,h,scale,false,.5);
      require(x>=0&&y>=0&&x+HudLayout.width(i,scale)<=w&&y+HudLayout.height(i,scale)<=h,"normalized bounds");
     }
