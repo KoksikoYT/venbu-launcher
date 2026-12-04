@@ -1272,12 +1272,48 @@ pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
  }
 }
 
+
 pub(crate) fn share_mod_manifest(dir:&Path,mc:&str,loader:&str)->R<crate::share_mods::Manifest>{
+ use crate::share_mods::{Manifest,LockedMod};
  let c=client()?;let rows=crate::mod_library::scan(dir)?;let ordinary=rows.into_iter().filter(|m|m.enabled&&m.error.is_none()&&!crate::mod_library::managed_component(m)).collect::<Vec<_>>();
- let known=installed_versions(&c,&ordinary)?;let projects=known.iter().filter(|(_,v)|compatible(v,mc,loader)).map(|(p,_)|p.clone()).collect::<Vec<_>>();
- let unrecognized=ordinary.len().saturating_sub(projects.len());Ok(crate::share_mods::Manifest{schema:1,mc:mc.into(),loader:loader.into(),projects,unrecognized})
+ let known=installed_versions(&c,&ordinary)?;let hashes=ordinary.iter().map(|m|file_hash(&m.path)).collect::<R<std::collections::BTreeSet<_>>>()?;
+ let mut locked=Vec::new();
+ for (project,v) in known.iter().filter(|(_,v)|compatible(v,mc,loader)){
+  let hash=v["files"].as_array().into_iter().flatten().filter_map(|f|f["hashes"]["sha1"].as_str()).find(|h|hashes.contains(*h)).ok_or("Installed file hash not found")?;
+  locked.push(LockedMod{project:project.clone(),version:s(&v["id"])?.into(),sha1:hash.into()});
+ }
+ let projects=locked.iter().map(|m|m.project.clone()).collect::<Vec<_>>();let unrecognized=ordinary.len().saturating_sub(projects.len());Ok(Manifest{schema:2,mc:mc.into(),loader:loader.into(),projects,unrecognized,locked})
 }
 pub(crate) fn import_mod_manifest(dir:&Path,m:&crate::share_mods::Manifest)->R<String>{
  m.validate()?;crate::guardian::ensure_game_stopped(dir)?;if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Mod manifest import requires a Venbu-owned instance".into())}
- let projects=m.projects.iter().map(String::as_str).collect::<Vec<_>>();if projects.is_empty(){return Ok("No recognized projects to install.".into())}install_projects(dir,&m.mc,&m.loader,&projects,false)
+ if m.projects.is_empty(){return Ok("No recognized projects to install.".into())}
+ if m.schema==1{let projects=m.projects.iter().map(String::as_str).collect::<Vec<_>>();return install_projects(dir,&m.mc,&m.loader,&projects,false)}
+ use crate::mod_library as lib;
+ let c=client()?;let rows=lib::scan(dir)?;let known=installed_versions(&c,&rows)?;
+ let mut selected=known.clone();let mut cache=DependencyCache::default();
+ let hashes=rows.iter().filter(|r|r.enabled).map(|r|file_hash(&r.path)).collect::<R<std::collections::BTreeSet<_>>>()?;
+ // Resolve all locked versions first so unpinned dependencies cannot override explicit locks.
+ for lock in &m.locked{
+  let v=cache.get(&c,Some(&lock.version),Some(&lock.project),&m.mc,&m.loader)?;
+  if v["project_id"].as_str()!=Some(lock.project.as_str())||!compatible(&v,&m.mc,&m.loader)||!v["files"].as_array().is_some_and(|fs|fs.iter().any(|f|f["hashes"]["sha1"].as_str()==Some(lock.sha1.as_str()))){return Err("Exact mod version or checksum unavailable".into())}
+  if let Some(old)=known.get(&lock.project){if old["id"]!=v["id"]||!hashes.contains(&lock.sha1){return Err("Installed version differs from manifest; no files changed".into())}}
+  selected.insert(lock.project.clone(),v);
+ }
+ let mut deps=selected.clone();
+ for v in selected.values(){for dep in v["dependencies"].as_array().into_iter().flatten(){if dep["dependency_type"]!="required"{continue}let project=dep["project_id"].as_str();let version=dep["version_id"].as_str();
+  if let Some(old)=project.and_then(|id|deps.get(id)){if !compatible(old,&m.mc,&m.loader)||(version.is_some()&&old["id"].as_str()!=version){return Err("Required dependency conflicts with exact profile".into())}continue}
+  let next=cache.get(&c,version,project,&m.mc,&m.loader)?;if project.is_some()&&next["project_id"].as_str()!=project{return Err("Dependency project mismatch".into())}resolve_version(&c,next,&m.mc,&m.loader,&mut deps,&mut cache)?;
+ }}
+ validate_conflicts(&deps)?;if deps.len()>64{return Err("Dependency limit exceeded".into())}
+ let dst=dir.join("mods");fs::create_dir_all(&dst)?;if !lib::plain(&dst)?.is_dir(){return Err("Invalid mods folder".into())}
+ let stage=tempfile::tempdir_in(dir)?;let mut pending=Vec::new();let mut ids:std::collections::BTreeSet<_>=rows.iter().flat_map(|r|r.ids.iter().cloned()).collect();let mut names:std::collections::BTreeSet<_>=rows.iter().flat_map(|r|std::iter::once(r.name.to_ascii_lowercase()).chain(lib::disabled_base(&r.name).map(str::to_ascii_lowercase))).collect();
+ for (project,v) in &deps{if known.contains_key(project){continue}
+  let files=v["files"].as_array().ok_or("Missing files")?;
+  let f=if let Some(lock)=m.locked.iter().find(|l|&l.project==project){files.iter().find(|f|f["hashes"]["sha1"].as_str()==Some(lock.sha1.as_str()))}else{files.iter().find(|f|f["primary"]==true).or_else(||files.first())}.ok_or("Required file unavailable")?;
+  let name=s(&f["filename"])?;safe_mod_filename(name)?;let hash=s(&f["hashes"]["sha1"])?;if !lib::active_name(name)||!names.insert(name.to_ascii_lowercase())||hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("File collision or invalid mod metadata".into())}
+  let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com")||!url.username().is_empty()||url.password().is_some()||url.port().is_some(){return Err("Invalid Modrinth download URL".into())}
+  let target=stage.path().join(name);download(&c,url.as_str(),&target,hash)?;let row=lib::describe(&target)?;if row.error.is_some()||!lib::supports(&row,&m.loader)||lib::version_compatibility(&row,&m.mc)==Some(false)||!ids.is_disjoint(&row.ids)||lib::managed_component(&row){return Err("Incompatible or duplicate mod; existing files preserved".into())}ids.extend(row.ids);pending.push(target);
+ }
+ let now=lib::scan(dir)?;let snapshot=|rs:&[lib::ModFile]|rs.iter().map(|r|(r.name.clone(),r.ids.clone(),r.enabled)).collect::<Vec<_>>();if snapshot(&rows)!=snapshot(&now){return Err("Mods changed during import".into())}
+ let count=lib::install_new(stage.path(),&dst,&pending)?;Ok(format!("Exact profile imported: {count} JARs installed, matching existing versions preserved. {} unrecognized mods were not included.",m.unrecognized))
 }

@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"2.9.12",title:("Motywy i profile offline","Offline themes and profiles"),notes:&[
+ ("Usunięto klienta i backend Venbu Cloud oraz opcje synchronizacji.","Removed Venbu Cloud client, backend and synchronization options."),
+ ("Dokładne wersje modów Modrinth z kontrolą SHA-1, podgląd importu i przenośne ustawienia.","Exact Modrinth mod versions with SHA-1 checks, import preview and portable settings."),
+ ("Motywy nawigacji, własna grafika startowa oraz osobny import i eksport motywów.","Navigation themes, custom hero image and standalone theme import/export.")]},
  Release{version:"2.9.11",title:("Profile, motywy i integracje","Profiles, themes and integrations"),notes:&[
  ("Zachowywanie zweryfikowanej poprzedniej wersji EXE i ręczny rollback po aktualizacji.","Retained verified previous executable and manual rollback after an update."),
  ("Własne kolory paneli i akcentów; przenośne listy modów i instalacja przez Modrinth.","Custom panel and accent colors; portable mod lists and Modrinth installation."),
@@ -86,5 +90,5 @@ pub fn show(app:&mut App,ctx:&egui::Context){
 #[cfg(test)]mod tests{use super::*;
  #[test]fn version_change_is_detected(){assert!(should_show(""));assert!(should_show("2.8.1"));assert!(!should_show(CURRENT));}
  #[test]fn release_notes_match_build(){assert_eq!(RELEASES[0].version,CURRENT);assert!(RELEASES.windows(2).all(|p|version_key(p[0].version)>version_key(p[1].version)));assert!(RELEASES.iter().all(|r|!r.notes.is_empty()));}
- #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
+ #[test]fn upgrades_show_intermediate_releases(){let versions=RELEASES.iter().filter(|r|visible(r,"2.9.0",false)).map(|r|r.version).collect::<Vec<_>>();assert_eq!(versions,["2.9.12","2.9.11","2.9.10","2.9.9","2.9.8","2.9.7","2.9.6","2.9.1"]);assert!(RELEASES.iter().all(|r|visible(r,CURRENT,true)));}
 }

@@ -6,11 +6,11 @@ fn default_accent()->[u8;3]{[255,195,22]}
 fn default_background()->[u8;3]{[17,18,20]}
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Profile{schema:u8,mc:String,loader:String,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile_on_launch:bool,theme:u8,#[serde(default="default_accent")] theme_accent:[u8;3],#[serde(default="default_background")] theme_background:[u8;3]}
+pub(crate) struct Profile{schema:u8,mc:String,loader:String,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile_on_launch:bool,theme:u8,#[serde(default="default_accent")] theme_accent:[u8;3],#[serde(default="default_background")] theme_background:[u8;3],#[serde(default)] target_fps:u16}
 impl Profile{
- pub(crate) fn capture(c:&Config)->Self{Self{schema:1,mc:c.mc.clone(),loader:if c.neo{"neoforge"}else if c.forge{"forge"}else if c.quilt{"quilt"}else if c.fabric{"fabric"}else{"vanilla"}.to_owned(),ram:c.ram,smart_ram:c.smart_ram,zgc:c.zgc,profile:c.profile,apply_profile_on_launch:c.apply_profile_on_launch,theme:c.theme,theme_accent:c.theme_accent,theme_background:c.theme_background}}
- pub(crate) fn validate(&self)->Result<(),String>{if self.schema!=1||self.mc.is_empty()||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+'))||self.mc=="."||self.mc==".."||!(2..=16).contains(&self.ram)||self.profile>3||self.theme>4||!matches!(self.loader.as_str(),"vanilla"|"fabric"|"quilt"|"forge"|"neoforge"){return Err("Invalid or unsupported Venbu profile.".into())}Ok(())}
- pub(crate) fn apply(self,c:&mut Config)->Result<(),String>{self.validate()?;c.mc=self.mc;c.fabric=self.loader=="fabric";c.quilt=self.loader=="quilt";c.forge=self.loader=="forge";c.neo=self.loader=="neoforge";c.ram=self.ram;c.smart_ram=self.smart_ram;c.zgc=self.zgc;c.profile=self.profile;c.apply_profile_on_launch=self.apply_profile_on_launch;c.theme=self.theme;c.theme_accent=self.theme_accent;c.theme_background=self.theme_background;Ok(())}
+ pub(crate) fn capture(c:&Config)->Self{Self{schema:1,mc:c.mc.clone(),loader:if c.neo{"neoforge"}else if c.forge{"forge"}else if c.quilt{"quilt"}else if c.fabric{"fabric"}else{"vanilla"}.to_owned(),ram:c.ram,smart_ram:c.smart_ram,zgc:c.zgc,profile:c.profile,apply_profile_on_launch:c.apply_profile_on_launch,theme:c.theme,theme_accent:c.theme_accent,theme_background:c.theme_background,target_fps:c.core.target_fps}}
+ pub(crate) fn validate(&self)->Result<(),String>{if self.schema!=1||self.mc.is_empty()||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+'))||self.mc=="."||self.mc==".."||!(2..=16).contains(&self.ram)||self.profile>3||self.theme>4||crate::performance::normalize_target(self.target_fps)!=self.target_fps||!matches!(self.loader.as_str(),"vanilla"|"fabric"|"quilt"|"forge"|"neoforge"){return Err("Invalid or unsupported Venbu profile.".into())}Ok(())}
+ pub(crate) fn apply(self,c:&mut Config)->Result<(),String>{self.validate()?;c.mc=self.mc;c.fabric=self.loader=="fabric";c.quilt=self.loader=="quilt";c.forge=self.loader=="forge";c.neo=self.loader=="neoforge";c.ram=self.ram;c.smart_ram=self.smart_ram;c.zgc=self.zgc;c.profile=self.profile;c.apply_profile_on_launch=self.apply_profile_on_launch;c.theme=self.theme;c.theme_accent=self.theme_accent;c.theme_background=self.theme_background;c.core.target_fps=self.target_fps;Ok(())}
 }
 fn export(path:&Path,c:&Config)->Result<(),String>{
  let p=Profile::capture(c);p.validate()?;let data=serde_json::to_vec_pretty(&p).map_err(|e|e.to_string())?;
@@ -18,11 +18,6 @@ fn export(path:&Path,c:&Config)->Result<(),String>{
  let mut temp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;
  temp.write_all(&data).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;
  temp.persist_noclobber(path).map_err(|e|e.to_string())?;Ok(())
-}
-fn export_snapshot(dir:&Path,c:&Config)->Result<std::path::PathBuf,String>{
- if !crate::mod_library::plain(dir).is_ok_and(|m|m.is_dir()){return Err("Select a regular destination folder.".into())}
- let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
- let path=dir.join(format!("venbu-profile-{stamp}.json"));export(&path,c)?;Ok(path)
 }
 fn import(path:&Path)->Result<Profile,String>{
  if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()&&m.len()<=MAX_PROFILE){return Err("Profile must be a regular JSON file up to 16 KiB.".into())}
@@ -41,10 +36,11 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
-  ui.heading("Custom Themes · akcent kontrolek");let old=app.cfg.theme;
+  ui.heading("Custom Themes");let old=app.cfg.theme;
   ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald","Własny"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,label);}});
   let mut changed=old!=app.cfg.theme;if app.cfg.theme==4{ui.horizontal(|ui|{ui.label("Akcent");changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_accent).changed();ui.label("Tło");changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_background).changed();});}if changed{crate::apply_config_theme(ctx,&app.cfg);app.save();ctx.request_repaint();}
-  ui.label("Motywy zmieniają tło paneli i kontrolki; logo i część elementów marki pozostają złote. Motyw można przenosić przez eksport profilu.");
+  crate::theme::controls(app,ui,ctx);
+  ui.label("Logo Venbu pozostaje bez zmian. Motyw obejmuje panele, nawigację, przyciski i grafikę startową.");
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
@@ -73,18 +69,8 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  });
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
-  ui.heading("Venbu Cloud · folder synchronizowany");
-  ui.label("Ręczne migawki profilu w wybranym folderze synchronizowanym przez użytkownika. Nie jest to hostowana usługa Venbu Cloud. Odtwarzanie przez Importuj ustawienia.");
-  if ui.button("Zapisz migawkę profilu w folderze").clicked(){
-   if let Some(dir)=rfd::FileDialog::new().pick_folder(){app.status=export_snapshot(&dir,&app.cfg).map(|p|format!("Zapisano migawkę profilu: {}",p.display())).unwrap_or_else(|e|e);app.status_open=true;}
-  }
- });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{
   crate::share_mods::controls(app,ui,ctx);
  });
- ui.add_space(8.);
- ui_shell::panel(ui,|ui|{crate::cloud::controls(app,ui,ctx);});
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   ui.heading("Auto Mod Update");

@@ -36,14 +36,15 @@ pub fn fit_text(p:&egui::Painter,rect:egui::Rect,label:&str,size:f32,color:egui:
 pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,selected:bool,enabled:bool)->egui::Response{
  let (rect,response)=ui.allocate_exact_size(egui::vec2(width.max(24.),height),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
  let p=ui.painter_at(rect);
+ let accent=crate::theme::accent(ui.ctx());
  let hover=ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.12);
- let base=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{GOLD}else{egui::Color32::from_rgb(32,33,36)};
- let target=if !enabled{base}else if selected{egui::Color32::from_rgb(255,211,65)}else{egui::Color32::from_rgb(48,49,53)};
+ let base=if !enabled{egui::Color32::from_rgb(39,40,43)}else if selected{accent}else{egui::Color32::from_rgb(32,33,36)};
+ let target=if !enabled{base}else if selected{accent.gamma_multiply(1.12)}else{egui::Color32::from_rgb(48,49,53)};
  let mix=|a:u8,b:u8|((a as f32+(b as f32-a as f32)*hover).round())as u8;
  let fill=egui::Color32::from_rgb(mix(base.r(),target.r()),mix(base.g(),target.g()),mix(base.b(),target.b()));
- let ink=if !enabled{MUTED}else if selected{egui::Color32::from_rgb(17,17,14)}else{egui::Color32::from_rgb(239,240,243)};
- p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{GOLD}else{BORDER}),egui::StrokeKind::Inside);
- if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{GOLD},18.);}
+ let ink=if !enabled{MUTED}else if selected{crate::theme::ink(accent)}else{egui::Color32::from_rgb(239,240,243)};
+ p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{accent}else{BORDER}),egui::StrokeKind::Inside);
+ if icon!=usize::MAX{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{accent},18.);}
  let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
  fit_text(&p,text,label,15.,ink,false);response.on_hover_text(label)
 }
@@ -123,8 +124,8 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
   ui.add_space(12.);
   for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
    let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),49.),egui::Sense::click());let p=ui.painter_at(rect);
-   let active=app.tab==i;let color=if active{egui::Color32::from_rgb(20,19,15)}else{egui::Color32::from_rgb(224,225,230)};
-   if active||response.hovered(){p.rect_filled(rect,9.,if active{GOLD}else{egui::Color32::from_rgb(39,40,43)});}
+   let active=app.tab==i;let accent=crate::theme::accent(ctx);let color=if active{crate::theme::ink(accent)}else{egui::Color32::from_rgb(224,225,230)};
+   if active||response.hovered(){p.rect_filled(rect,9.,if active{accent}else{ui.visuals().widgets.hovered.bg_fill});}
    draw_icon(&p,egui::pos2(rect.left()+25.,rect.center().y),i,color,22.);
    fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+48.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,17.,color,true);
    if response.clicked(){app.tab=i;}
@@ -194,13 +195,13 @@ pub fn status(app:&mut App,ctx:&egui::Context){
 pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>(tr("Graj"),"Minecraft Java Edition"),1=>(tr("Mody"),tr("Biblioteka modów")),2=>(tr("Ustawienia"),tr("Dostosuj launcher do siebie")),3=>(tr("Narzędzia"),tr("Kopie zapasowe i naprawa gry")),_=>(tr("Aktualizacje"),tr("Zarządzaj wersją Venbu"))};ui.horizontal(|ui|{ui.label(egui::RichText::new(title).size(23.).strong());ui.label(egui::RichText::new(sub).size(12.).color(MUTED));});ui.add_space(4.);}
 pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  let width=ui.available_width();let (rect,_)=ui.allocate_exact_size(egui::vec2(width,207.),egui::Sense::hover());
- let p=ui.painter_at(rect);p.rect_filled(rect,12.,egui::Color32::from_rgb(26,27,30));
+ let p=ui.painter_at(rect);p.rect_filled(rect,12.,ui.visuals().window_fill);
  let landscape=egui::Rect::from_min_max(egui::pos2(rect.left()+rect.width()*0.43,rect.top()+1.),egui::pos2(rect.right()-1.,rect.bottom()-1.));
  let paint=ui.painter().with_clip_rect(landscape);
- let image_aspect=600./205.;
+ let texture=app.custom_hero.as_ref().unwrap_or(&app.hero_art);let size=texture.size();let image_aspect=size[0] as f32/size[1].max(1) as f32;
  let visible=landscape.width()/landscape.height()/image_aspect;
  let uv=if visible<=1.{egui::Rect::from_min_max(egui::pos2((1.-visible)*0.5,0.),egui::pos2((1.+visible)*0.5,1.))}else{egui::Rect::from_min_max(egui::pos2(0.,(1.-1./visible)*0.5),egui::pos2(1.,(1.+1./visible)*0.5))};
- paint.image(app.hero_art.id(),landscape,uv,egui::Color32::WHITE);
+ paint.image(texture.id(),landscape,uv,egui::Color32::WHITE);
  for i in 0..44{
   let t=i as f32/44.;let x=landscape.left()+landscape.width()*t*0.68;
   paint.rect_filled(egui::Rect::from_min_max(egui::pos2(x,landscape.top()),egui::pos2(x+landscape.width()*0.68/44.+1.,landscape.bottom())),0.,egui::Color32::from_rgba_unmultiplied(26,27,30,(255.*(1.-t).powf(1.2))as u8));
