@@ -30,3 +30,6 @@ Tools includes system readiness, old partial-download cleanup and a fixed-catego
 
 ## Discord and update startup recovery
 Enable Discord Rich Presence in Settings and provide the registered Discord application ID. The local desktop client must be running; launcher activity only. Updates preserve the previous executable and use a startup readiness handshake on compatible versions. If startup fails before readiness, the previous version is restarted. Existing shortcuts are not redirected permanently yet.
+
+## Recent development candidates (2.9.18)
+The Settings page includes Profiles / Themes and Packs / Shaders. Exported profiles omit account credentials; Modrinth manifests identify exact recognized versions. The Mods workspace provides a local .mrpack preview and installer for required client JAR files plus supported top-level configuration and ZIP pack overrides. Unsupported manifest entries and existing-file collisions are rejected. Loader version selection remains independent. The launcher does not provide hosted Venbu Cloud synchronization. Notification history is session-only. These are development features; consult public release notes before relying on them.

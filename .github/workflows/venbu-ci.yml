@@ -97,6 +97,15 @@ jobs:
             venbu-cargo-downloads-v1-${{ runner.os }}-
       - name: Resolve Cargo lockfile
         run: cargo generate-lockfile
+      - name: Export resolved dependency inventory
+        run: |
+          cargo metadata --locked --format-version 1 | Set-Content -Encoding utf8 cargo-dependencies.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venbu-dependency-inventory
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/cargo-dependencies.json
+          if-no-files-found: error
       - name: Restore Rust dependency build cache
         id: rust-cache
         uses: actions/cache/restore@v4

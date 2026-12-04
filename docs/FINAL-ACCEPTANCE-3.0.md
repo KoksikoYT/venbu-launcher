@@ -1,0 +1,34 @@
+# Venbu 3.0 acceptance — development candidate 2.9.18
+
+This checklist deliberately records **pending** runtime evidence. A green build is not gameplay certification. Do not publish 3.0 or claim comparative FPS gains solely from CI.
+
+| Area | Acceptance procedure | State |
+|---|---|---|
+| GUI | Windows 10/11, 100/125/150% DPI, 1280×720 and 2560×1440; navigate every page; check translations and reduced motion | Pending physical/VM test |
+| Authentication | Approved own OAuth registration; legitimate entitled account; verify cancellation, expiry and re-login | Pending approval and test |
+| Launch | Vanilla 1.8.9, 1.16.5, 1.20.1, 1.21.4; Fabric on six mapped Core versions; selected compatible Quilt/Forge/NeoForge setups | Pending real launches |
+| Profiles | Export/import exact Modrinth versions, options, keybinds, custom theme; verify original files and secret exclusion | Pending end-to-end |
+| Modpacks | .mrpack with allowed overrides; reject path traversal, conflicts, unsupported entries, wrong versions; test actual loader | Pending end-to-end |
+| Resource/shader packs | Import valid ZIP; confirm in game, reject invalid/duplicate archives | Pending |
+| Imports | Copy representative launcher instance; inspect mod activation, resource packs, worlds, settings, server list and original files | Pending |
+| Recovery | Real upgrade and rollback between two verified builds, ensure no loss of world/settings/account data | Pending |
+| Installer | Clean install, upgrade, shortcuts, uninstall; unsigned publisher warning recorded | CI plus manual test required |
+| Dependencies | Review resolved Cargo inventory and Gradle dependencies against current advisory databases, license obligations and package provenance | Pending review |
+| Performance | Follow benchmark protocol below; report both improvements and regressions | Pending measurements |
+
+## Controlled FPS benchmark
+Suggested initial machine: Windows 11, Core i7-14700K, RTX 4070, 32 GB RAM, 2560×1440.
+Use stable hardware settings. Keep the same game version, Java version, JVM heap, driver, world/route, graphics settings, resolution, refresh rate and mod set. Compare the same baseline with Core features off/on; separately compare whole launcher configurations only if their differences are disclosed. Warm up each condition for at least 2 minutes. Run at least three 120-second measurements per condition with alternating order. Record average FPS, p95 frametime, 1% low, stutter count, maximum heap and startup time. Use median across runs. Do not present low sample sizes as definitive. Do not alter live server gameplay or rules for the test. Save raw non-sensitive metrics locally and record exact candidate commit.
+
+## Remaining source-review scope
+Authentication and credential lifecycle, runtime downloads and trust boundaries, filesystem race resistance, archive bounds, all import paths, error recovery, native FFI, dependency advisories, installer signing. The prior targeted review is documented in AUDIT-2.9.16.md. This is not a completed full audit.
+
+## Candidate 3.0 changelog draft
+- Adaptive Core: measured CPU/GPU bottleneck guidance, frame stability and memory-aware launch scheduling.
+- Launcher: themes, optional animation reduction, readiness overview and recent notifications.
+- Mods: compatibility diagnostics, exact-version Modrinth profiles, selected local modpack overrides, resource and shader library.
+- Reliability: diagnostic improvements, retained rollback copy validation, installer lifecycle checks.
+- Website: bilingual project information, public release separation and structured metadata.
+- Limitations: CurseForge requires approved API access; no Venbu Cloud; supported modpack subset only; runtime and FPS claims remain unverified.
+
+Do not remove the pending labels without actual evidence.

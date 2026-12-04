@@ -11,3 +11,5 @@
 
 ### 2.9.16 additional release gates
 See [targeted reliability review](AUDIT-2.9.16.md). A successful CI run is not proof of actual game compatibility, FPS gains, production rollback or signing.
+
+See [3.0 final acceptance and benchmark protocol](FINAL-ACCEPTANCE-3.0.md) for the remaining runtime evidence. Dependency inventory is an input to advisory review, not proof of vulnerability-free software.
