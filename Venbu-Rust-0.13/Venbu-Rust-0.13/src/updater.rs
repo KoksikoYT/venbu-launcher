@@ -203,6 +203,7 @@ pub fn acknowledge(id:&str)->R<()>{
  let mut f=tempfile::NamedTempFile::new_in(&dir)?;f.write_all(b"ready-v1")?;f.as_file().sync_all()?;f.persist(dir.join("ready"))?;Ok(())
 }
 fn ready(dir:&Path)->bool{
+ if !plain_meta(dir).is_ok_and(|m|m.is_dir()){return false}
  let p=dir.join("ready");if !plain_meta(&p).is_ok_and(|m|m.is_file()&&m.len()==8){return false}
  fs::read(p).is_ok_and(|b|b==b"ready-v1")
 }
@@ -230,7 +231,7 @@ pub fn supervise(args:&[String])->R<()>{
  let deadline=std::time::Instant::now()+Duration::from_secs(35);
  loop{
   if child.try_wait()?.is_some(){return fallback()}
-  if ready(stage.path()){return Ok(())}
+  if ready(stage.path()){if child.try_wait()?.is_some(){return fallback()}return Ok(())}
   if std::time::Instant::now()>=deadline{
    // Only the just-spawned launcher, never a game or an arbitrary PID.
    // The process may exit naturally between try_wait and kill; still restore the prior launcher.
@@ -479,3 +480,5 @@ pub fn manual_rollback()->R<()>{
 #[cfg(test)]mod retained_rollback_tests{use super::*;#[test]fn checksum_and_target_bound(){let d=tempfile::tempdir().unwrap();let p=d.path().join("venbu-launcher.exe");fs::write(&p,b"MZold").unwrap();let old=exe_digest(&p).unwrap();let q=d.path().join("new.exe");fs::write(&q,b"MZnew").unwrap();let new=exe_digest(&q).unwrap();retain_previous(d.path(),&p,&old,&new).unwrap();assert!(previous_release(&anchor_for(&p).unwrap()).is_err());fs::copy(&q,&p).unwrap();let a=anchor_for(&p).unwrap();let copy=previous_release(&a).unwrap();assert_eq!(fs::read(&copy).unwrap(),b"MZold");fs::write(copy,b"MZtampered").unwrap();assert!(previous_release(&a).is_err());}}
 
 #[cfg(test)]mod rollback_receipt_tests{use super::*;#[test]fn rejects_unknown_fields_and_oversized_receipt(){let d=tempfile::tempdir().unwrap();let target=d.path().join("venbu-launcher.exe");let old=d.path().join("old.exe");fs::write(&target,b"MZnew").unwrap();fs::write(&old,b"MZold").unwrap();let a=anchor_for(&target).unwrap();retain_previous(d.path(),&old,&exe_digest(&old).unwrap(),&a.digest).unwrap();assert!(previous_release(&a).is_ok());let receipt=d.path().join("venbu-rollback/previous.json");let raw=fs::read_to_string(&receipt).unwrap();fs::write(&receipt,format!("{}{}",raw," ".repeat(4096))).unwrap();assert!(previous_release(&a).is_err());let mut value:serde_json::Value=serde_json::from_str(&raw).unwrap();value["unexpected"]=true.into();fs::write(receipt,serde_json::to_vec(&value).unwrap()).unwrap();assert!(previous_release(&a).is_err());}}
+
+#[cfg(test)]mod handover_regressions{use super::*;#[test]fn rejects_bad_ready_receipts(){let d=tempfile::tempdir().unwrap();let p=d.path().join("ready");fs::create_dir(&p).unwrap();assert!(!ready(d.path()));fs::remove_dir(&p).unwrap();for bytes in [b"ready-v0".as_slice(),b"ready-v1\n".as_slice(),b"".as_slice()]{fs::write(&p,bytes).unwrap();assert!(!ready(d.path()));}fs::write(&p,b"ready-v1").unwrap();assert!(ready(d.path()));}}

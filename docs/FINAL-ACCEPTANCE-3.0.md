@@ -38,3 +38,6 @@ The GUI cleanup and final stabilization are included in one candidate. Fixes add
 
 ## GUI cleanup follow-up
 Removed unreachable browser, chart and rollback UI handlers and duplicated dashboard activity polling; core safety and backend tests are retained. The merge preview and action share an ordered, deduplicated source selection. Legacy profiles cannot silently restore removed manual graphics/GC/target options. Ordinary mod changes check that the game is stopped. These changes require the new candidate CI run and physical Windows testing; the previous successful substeps do not certify the new commit.
+
+## Final candidate follow-up
+The retained instance/import/packs/theme controls received more translations; dynamic diagnostics may still be untranslated. Asset progress notifications are rate-limited to reduce queue pressure. File repair and backup now check the active game process, merge preview/actions enforce the 64-source bound, and the installer verifies each installed Core JAR against the staged package. Update readiness rejects invalid receipt directories and checks child exit before accepting readiness. These are targeted improvements, not a full source or runtime certification. The release checklist still requires actual benchmark data, OAuth approval, exact-commit audit results and real Windows gameplay testing.

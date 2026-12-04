@@ -167,23 +167,23 @@ pub fn status(app:&mut App,ctx:&egui::Context){
    let text=tr(&app.status);let mut lines=Vec::new();for line in text.lines(){let chars=line.chars().collect::<Vec<_>>();if chars.is_empty(){lines.push(String::new());}else{for part in chars.chunks(74){lines.push(part.iter().collect::<String>());}}}let (first,end)=page_range(ui,&mut app.status_page,lines.len(),12);for line in &lines[first..end]{ui.label(line);}
    if let Some(dir)=app.foreign_repair.clone().filter(|_|app.status.contains(crate::mod_library::FOREIGN_LAUNCHER_MESSAGE)){
     ui.separator();
-    ui.label(egui::RichText::new("Co zrobić?").strong().size(18.).color(GOLD));
+    ui.label(egui::RichText::new(super::tr("Co zrobić?")).strong().size(18.).color(GOLD));
     ui.label("1. Zamknij Minecraft i poprzedni launcher.\n2. Wyłącz wykryte mody lub otwórz folder mods i dopisz .disabled do wymienionych plików JAR.\n3. Kliknij GRAJ ponownie.");
     ui.label(egui::RichText::new("Wyłączenie zmienia nazwy plików w tym folderze. Jeżeli korzystasz z niego także w innym launcherze, wybierz import do nowej instancji, aby nie zmieniać oryginału.").size(13.).color(MUTED));
     ui.horizontal_wrapped(|ui|{
-     if ui.button("Otwórz folder mods").clicked(){
+     if ui.button(super::tr("Otwórz folder mods")).clicked(){
       let folder=dir.join("mods");if folder.is_dir(){let _=std::process::Command::new("explorer.exe").arg(folder).spawn();}
      }
-     if ui.add_enabled(app.import_idle(),egui::Button::new("Wyłącz wykryte mody").fill(GOLD).stroke(egui::Stroke::NONE)).clicked(){app.repair_foreign_integration(dir.clone(),ctx);}
+     if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Wyłącz wykryte mody")).fill(GOLD).stroke(egui::Stroke::NONE)).clicked(){app.repair_foreign_integration(dir.clone(),ctx);}
      if ui.button("Importuj do Venbu").clicked(){app.tab=0;app.dashboard.page=3;}
     });
    }
    if let Some(dir)=app.launch_diagnostic.clone(){
     ui.separator();
     ui.horizontal_wrapped(|ui|{
-     if ui.add_enabled(app.import_idle(),egui::Button::new("Analizuj problem · Smart Repair")).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
-     if ui.button("Otwórz folder mods").clicked(){let _=open_folder(&dir.join("mods"));}
-     if ui.button("Przejdź do modów").clicked(){app.tab=1;}
+     if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Analizuj problem · Smart Repair"))).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
+     if ui.button(super::tr("Otwórz folder mods")).clicked(){let _=open_folder(&dir.join("mods"));}
+     if ui.button(super::tr("Przejdź do modów")).clicked(){app.tab=1;}
     });
    }
    if ui.button(tr("Kopiuj tekst")).clicked(){ctx.copy_text(app.status.clone());}

@@ -320,7 +320,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'venbu-installer-smoke'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=desktopicon',"/DIR=$dest") -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dest/venbu-launcher.exe")) { throw 'Install smoke test failed' }
-          foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) { if (!(Test-Path "$dest/core-versions/venbu-core-$mc.jar")) { throw "Installed Core $mc missing" } }
+          foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) { if (!(Test-Path "$dest/core-versions/venbu-core-$mc.jar")) { throw "Installed Core $mc missing" }; if ((Get-FileHash "$dest/core-versions/venbu-core-$mc.jar" -Algorithm SHA256).Hash -ne (Get-FileHash "package/core-versions/venbu-core-$mc.jar" -Algorithm SHA256).Hash) { throw "Installed Core $mc hash mismatch" } }
           if ((Get-FileHash "$dest/venbu-launcher.exe" -Algorithm SHA256).Hash -ne (Get-FileHash package/venbu-launcher.exe -Algorithm SHA256).Hash) { throw 'Installed EXE hash mismatch' }
           $shortcut=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Venbu Launcher.lnk'
           if (!(Test-Path $shortcut)) {throw 'Desktop shortcut missing'}

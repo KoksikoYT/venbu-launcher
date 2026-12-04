@@ -28,7 +28,7 @@ fn import(path:&Path)->Result<Profile,String>{
 pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  ui_shell::panel(ui,|ui|{
   ui.heading(super::tr("Profile Venbu"));
-  ui.label("Przenośne ustawienia: wersja gry, loader, RAM, profil wydajności i akcent UI. Bez kont, tokenów, modów, światów i ścieżek lokalnych.");
+  ui.label(super::tr("Przenośne ustawienia: wersja gry, loader, RAM, profil wydajności i akcent UI. Bez kont, tokenów, modów, światów i ścieżek lokalnych."));
   ui.horizontal_wrapped(|ui|{
    if ui.button(super::tr("Eksportuj profil")).clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("venbu-profile.json").add_filter("Venbu JSON",&["json"]).save_file(){app.status=export(&path,&app.cfg).map(|_|"Zapisano profil (bez nadpisywania plików).".into()).unwrap_or_else(|e|e);app.status_open=true;}}
    if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Importuj ustawienia"))).on_hover_text("Zastępuje tylko ustawienia wymienione powyżej; nie kopiuje plików gry.").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Venbu JSON",&["json"]).pick_file(){match import(&path).and_then(|p|p.apply(&mut app.cfg)){Ok(())=>{app.reset_mods();app.save();crate::apply_config_theme(ctx,&app.cfg);app.status=if app.settings_error.is_none(){"Zaimportowano ustawienia profilu.".into()}else{"Profil wczytany, ale zapis ustawień nie powiódł się.".into()};},Err(e)=>app.status=e}app.status_open=true;}}
@@ -40,7 +40,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald","Własny"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,super::tr(label));}});
   let mut changed=old!=app.cfg.theme;if app.cfg.theme==4{ui.horizontal(|ui|{ui.label(super::tr("Akcent"));changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_accent).changed();ui.label(super::tr("Tło"));changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_background).changed();});}if changed{crate::apply_config_theme(ctx,&app.cfg);app.save();ctx.request_repaint();}
   crate::theme::controls(app,ui,ctx);
-  ui.label("Logo Venbu pozostaje bez zmian. Motyw obejmuje panele, nawigację, przyciski i grafikę startową.");
+  ui.label(super::tr("Logo Venbu pozostaje bez zmian. Motyw obejmuje panele, nawigację, przyciski i grafikę startową."));
  });
 
 }

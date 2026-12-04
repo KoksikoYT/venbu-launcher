@@ -34,7 +34,7 @@ pub fn load_hero(ctx:&egui::Context)->Result<egui::TextureHandle,String>{let b=r
 fn install_hero(ctx:&egui::Context,p:&Path)->Result<egui::TextureHandle,String>{let img=decode(&read_bounded(p,MAX_IMAGE)?)?;let root=crate::base();fs::create_dir_all(&root).map_err(|e|e.to_string())?;if !crate::mod_library::plain(&root).is_ok_and(|m|m.is_dir()){return Err("Invalid Venbu settings directory".into())}let mut out=tempfile::NamedTempFile::new_in(&root).map_err(|e|e.to_string())?;image::DynamicImage::ImageRgba8(img.clone()).write_to(&mut out,image::ImageFormat::Png).map_err(|e|e.to_string())?;out.as_file().sync_all().map_err(|e|e.to_string())?;out.persist(hero_path()).map_err(|e|e.to_string())?;Ok(texture(ctx,&img))}
 pub fn controls(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  if ui.checkbox(&mut app.cfg.reduce_motion,super::tr("Ogranicz animacje interfejsu")).changed(){super::apply_config_theme(ctx,&app.cfg);app.save();}
- ui.horizontal(|ui|{let color=accent(ctx);ui.colored_label(color,"● Akcent");ui.label("Podgląd motywu");});
+ ui.horizontal(|ui|{let color=accent(ctx);ui.colored_label(color,"● Akcent");ui.label(super::tr("Podgląd motywu"));});
  ui.horizontal_wrapped(|ui|{
   if ui.button(super::tr("Eksportuj motyw")).clicked(){if let Some(p)=rfd::FileDialog::new().set_file_name("venbu-theme.json").save_file(){app.status=serde_json::to_vec_pretty(&Theme::capture(&app.cfg)).map_err(|e|e.to_string()).and_then(|b|write_new(&p,&b)).map(|_|"Zapisano motyw".into()).unwrap_or_else(|e|e);app.status_open=true;}}
   if ui.button(super::tr("Importuj motyw")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Venbu Theme",&["json"]).pick_file(){let r=read_bounded(&p,MAX_THEME).and_then(|b|serde_json::from_slice::<Theme>(&b).map_err(|e|e.to_string())).and_then(|t|t.apply(&mut app.cfg));if r.is_ok(){super::apply_config_theme(ctx,&app.cfg);app.save();}app.status=r.map(|_|"Wczytano motyw".into()).unwrap_or_else(|e|e);app.status_open=true;}}
@@ -44,6 +44,6 @@ pub fn controls(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   if ui.button(super::tr("Własna grafika startowa")).clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Grafika",&["png","jpg","jpeg"]).pick_file(){match install_hero(ctx,&p){Ok(t)=>{app.custom_hero=Some(t);app.status="Zapisano grafikę".into();},Err(e)=>app.status=e}app.status_open=true;}}
   if ui.add_enabled(app.custom_hero.is_some(),egui::Button::new(super::tr("Przywróć grafikę Venbu"))).clicked(){match fs::remove_file(hero_path()){Ok(())=>{app.custom_hero=None;app.status="Przywrócono grafikę".into();},Err(e)=>app.status=e.to_string()}app.status_open=true;}
  });
- ui.small("Plik motywu zawiera kolory, nie obraz. Własny PNG/JPEG jest zapisywany lokalnie.");
+ ui.small(super::tr("Plik motywu zawiera kolory, nie obraz. Własny PNG/JPEG jest zapisywany lokalnie."));
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn theme_roundtrip_without_account(){let mut c=Config::default();c.theme=4;c.theme_accent=[1,2,3];let raw=serde_json::to_vec(&Theme::capture(&c)).unwrap();let t:Theme=serde_json::from_slice(&raw).unwrap();let mut other=Config::default();t.apply(&mut other).unwrap();assert_eq!(other.theme_accent,[1,2,3]);assert!(decode(b"not an image").is_err());assert_eq!(ink(egui::Color32::BLACK),egui::Color32::WHITE);assert_eq!(ink(egui::Color32::WHITE),egui::Color32::BLACK);}}
