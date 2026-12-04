@@ -35,7 +35,7 @@ public abstract class RenderMixin {
  @Unique private long venbu$lastCpu=-1;
  @Unique private final boolean venbu$gpuEnabled=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming");
  @Unique private GpuTimer venbu$gpu;
- @Unique private boolean venbu$timing,venbu$wasActive;
+ @Unique private boolean venbu$timing,venbu$wasActive,venbu$chunkArmed;
  @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
 
@@ -98,7 +98,12 @@ public abstract class RenderMixin {
    venbu$reporter.publish(new MetricsReporter.Sample(venbu$controller.fps,venbu$controller.p95,venbu$controller.low,venbu$controller.low01,used/1048576,gc,AdaptivePolicy.memoryPressure(used,max),AdaptivePolicy.pressureLevel(used,max,gc,elapsed),venbu$effectiveTarget,measuredMask==0?0:(measuredMask&(ModulePolicy.CHUNKS|ModulePolicy.ENTITIES))!=0?2:1,venbu$controller.windowFrames,venbu$controller.windowNanos,venbu$controller.retainedSamples,elapsed,measuredMask,venbu$policy.rejected(),measuredTrial,venbu$controller.windowStutters,venbu$controller.maxFrameMs,venbu$alternateRenderer,renderMs,venbu$policy.learned(),cpuBusy,gpuMs,bottleneck,venbu$vram.totalMiB(),venbu$vram.freeMiB(),venbu$occlusion.owners()));
    venbu$renderTotal=venbu$renderCount=0;
   }
-  if(venbu$smartChunks&&active&&level>=1&&mc.isInSingleplayer())ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.ready?venbu$coordinator.p95():0,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
+  // Budgeting is part of the measured CHUNKS trial, not an independent
+  // hidden throttle. Never constrain uploads on multiplayer or Sodium.
+  if(venbu$smartChunks&&active&&(venbu$actualMask&ModulePolicy.CHUNKS)!=0&&mc.isInSingleplayer()){
+   ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.p95,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
+   venbu$chunkArmed=true;
+  }
   if(venbu$gpu!=null)venbu$gpu.begin(active,now);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
@@ -106,7 +111,7 @@ public abstract class RenderMixin {
  @Unique private long venbu$cpuTime(){if(venbu$threadCpu==null||!venbu$threadCpu.isCurrentThreadCpuTimeSupported()||!venbu$threadCpu.isThreadCpuTimeEnabled())return -1;return venbu$threadCpu.getCurrentThreadCpuTime();}
  @Inject(method="render",at=@At("RETURN"))
  private void venbu$renderEnd(boolean tick,CallbackInfo ci){
-  if(venbu$smartChunks)ChunkUploadBudget.disarm();
+  if(venbu$chunkArmed){ChunkUploadBudget.disarm();venbu$chunkArmed=false;}
   if(venbu$gpu!=null)venbu$gpu.end();
   if(venbu$timing){venbu$timing=false;long dt=System.nanoTime()-venbu$renderStart;if(dt>0&&dt<=2_000_000_000L){venbu$renderTotal+=dt;venbu$renderCount++;}}
  }
