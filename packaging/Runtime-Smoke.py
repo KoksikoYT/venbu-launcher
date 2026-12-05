@@ -1,0 +1,144 @@
+"""Run a real local Fabric development client under a CI-only X11 display.
+No personal accounts, server connections, production OAuth, FPS assertions or
+Windows hardware claims. The normal case opens the in-game mod library;
+the safe case verifies it is not injected. A failed/incomplete run blocks packaging.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "Venbu-Rust-0.13/Venbu-Rust-0.13/core"
+EVIDENCE = ROOT / "runtime-smoke-evidence"
+FATAL = re.compile(r"IllegalClassLoadError|Mixin transformation of .* failed|Mixin apply for mod venbu_core failed|---- Minecraft Crash Report ----|Uncaught exception in thread \"(?:main|Render thread)\"|Exception in thread \"(?:main|Render thread)\"", re.I)
+MARKER = "VENBU_SMOKE_MANAGER_OPENED"
+
+def fatal(text):
+    return bool(FATAL.search(text))
+
+def ready(text):
+    return ("Reloading ResourceManager" in text and
+            re.search(r"Created: .*atlas", text, re.I) is not None)
+
+def read_tail(path):
+    if not path.exists():
+        return ""
+    with path.open("rb") as f:
+        f.seek(max(0, path.stat().st_size - 4 * 1024 * 1024))
+        return f.read().decode("utf-8", errors="replace")
+
+def visible_window():
+    r = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Minecraft"],
+                       capture_output=True, text=True, timeout=5)
+    return r.stdout.splitlines()[0].strip() if r.returncode == 0 and r.stdout.strip() else None
+
+def press_shift(window):
+    subprocess.run(["xdotool", "windowfocus", window], check=True, timeout=5)
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "Shift_R"], check=True, timeout=5)
+
+def stop(process):
+    # Only the process group created for this isolated CI test.
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+
+def run_case(safe):
+    label = "safe" if safe else "normal"
+    path = EVIDENCE / (label + ".log")
+    env = os.environ.copy()
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["ALSOFT_DRIVERS"] = "null"
+    env["JAVA_TOOL_OPTIONS"] = " ".join([
+        "-Dvenbu.runtimeSmoke=true", "-Dvenbu.safeMode=" + str(safe).lower(),
+        "-Dvenbu.metrics=" + str(not safe).lower(),
+        "-Dvenbu.adaptive=" + str(not safe).lower(), "-Dvenbu.modules=15",
+        "-Dvenbu.smartChunks=true", "-Dvenbu.experimentalHudCache=true",
+    ])
+    with path.open("wb") as out:
+        proc = subprocess.Popen(
+            ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "runClient"],
+            env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 600
+            ready_since = None
+            window = None
+            while time.monotonic() < deadline:
+                log = read_tail(path)
+                if proc.poll() is not None or fatal(log):
+                    raise RuntimeError(label + ": client crashed or exited; see log")
+                window = visible_window()
+                if window and ready(log):
+                    if ready_since is None:
+                        ready_since = time.monotonic()
+                    if time.monotonic() - ready_since >= 15:
+                        break
+                else:
+                    ready_since = None
+                time.sleep(2)
+            else:
+                raise RuntimeError(label + ": title-window/resource readiness timed out")
+            if safe:
+                press_shift(window)
+                for _ in range(10):
+                    time.sleep(1)
+                    log = read_tail(path)
+                    if proc.poll() is not None or fatal(log) or MARKER in log or not visible_window():
+                        raise RuntimeError("Safe mode did not remain healthy with the manager disabled")
+            else:
+                for _ in range(3):
+                    press_shift(window)
+                    for _ in range(5):
+                        time.sleep(1)
+                        log = read_tail(path)
+                        if proc.poll() is not None or fatal(log):
+                            raise RuntimeError("Core manager crashed")
+                        if MARKER in log:
+                            break
+                    if MARKER in log:
+                        break
+                else:
+                    raise RuntimeError("Mod Manager screen was not opened")
+                for _ in range(10):
+                    time.sleep(1)
+                    if proc.poll() is not None or fatal(read_tail(path)) or not visible_window():
+                        raise RuntimeError("Client became unhealthy after opening the manager")
+        finally:
+            stop(proc)
+
+class RecognitionTests(unittest.TestCase):
+    def test_crash_and_warning(self):
+        self.assertTrue(fatal("Caused by: IllegalClassLoadError: ordinary class in mixin package"))
+        self.assertFalse(fatal("WARN Error loading optional compatibility class"))
+    def test_readiness(self):
+        self.assertTrue(ready("Reloading ResourceManager: vanilla\nCreated: 1024x1024x0 minecraft:textures/atlas/blocks.png-atlas"))
+        self.assertFalse(ready("Reloading ResourceManager: vanilla"))
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        unittest.main(argv=[sys.argv[0]])
+    else:
+        EVIDENCE.mkdir(exist_ok=True)
+        result = EVIDENCE / "result.json"
+        if result.exists():
+            result.unlink()
+        run_case(False)
+        run_case(True)
+        result.write_text(json.dumps({
+            "schema": 1, "commit": os.environ["GITHUB_SHA"],
+            "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "normal": True, "safe": True, "manager": True,
+            "scope": "Fabric Loom 1.21.4 Linux X11 software-rendered development client"
+        }, indent=2), encoding="utf-8")

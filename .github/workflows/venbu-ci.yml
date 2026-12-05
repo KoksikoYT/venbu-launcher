@@ -28,7 +28,10 @@ jobs:
       - name: Validate bilingual static website
         working-directory: .
         shell: bash
-        run: python website/validate.py
+        run: |
+          python website/validate.py
+          python packaging/Runtime-Smoke.py --self-test
+          python packaging/Compare-FPS.py --self-test
   build:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -265,6 +268,7 @@ jobs:
             $expectedMixins=@('CrashReportMixin','ModManagerMixin','RenderMixin','DebugHudMixin','ChunkUploadMixin','WorldRenderScopeMixin','SpriteLookupMixin','ParticleSpriteMixin')
             if ($mix.client.Count -ne $expectedMixins.Count) { throw 'Unexpected Mixin count' }
             foreach ($removed in @('HudRuntime','VenbuHud','HudEditorScreen','HudSettings','HudLayout','mixin/HudMixin','mixin/CpsMixin')) { if ($zip.GetEntry("pl/venbu/core/$removed.class")) { throw "Removed Venbu HUD class present: $removed" } }
+            foreach ($entry in $zip.Entries) { if ($entry.FullName -match '^pl/venbu/core/mixin/(.+)\.class$' -and $Matches[1] -notin $expectedMixins) { throw "Unexpected class in Mixin namespace: $($entry.FullName)" } }
             foreach ($class in $expectedMixins) { if ($class -notin $mix.client -or !$zip.GetEntry("pl/venbu/core/mixin/$class.class") -or $zip.GetEntry("pl/venbu/core/$class.class")) { throw "Invalid Mixin placement: $class" } }
             foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','OcclusionManager','ModManagerRuntime','VenbuModManagerScreen')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
@@ -332,7 +336,7 @@ jobs:
       - name: Require actual client smoke evidence
         run: |
           $e=Get-Content runtime-smoke-evidence/result.json -Raw | ConvertFrom-Json
-          if ($e.commit -ne $env:GITHUB_SHA -or $e.normal -ne $true -or $e.safe -ne $true -or $e.manager -ne $true) { throw 'Runtime smoke evidence incomplete' }
+          if (($e.commit -ne $env:GITHUB_SHA) -or ([string]$e.run_id -ne $env:GITHUB_RUN_ID) -or ([string]$e.attempt -ne $env:GITHUB_RUN_ATTEMPT) -or $e.normal -ne $true -or $e.safe -ne $true -or $e.manager -ne $true) { throw 'Runtime smoke evidence incomplete' }
       - name: Verify package layout
         run: |
           if (!(Test-Path package/venbu-launcher.exe)) { throw 'Launcher missing' }
@@ -389,6 +393,8 @@ jobs:
           if ($p.ExitCode -ne 0 -or !(Test-Path $sentinel)) { throw 'Reinstallation did not preserve user files' }
           $check=Start-Process -FilePath "$dest/venbu-launcher.exe" -ArgumentList '--self-test' -Wait -PassThru
           if ($check.ExitCode -ne 0) {throw 'Reinstalled launcher self-test failed'}
+          if ((Get-FileHash "$dest/venbu-launcher.exe" -Algorithm SHA256).Hash -ne (Get-FileHash package/venbu-launcher.exe -Algorithm SHA256).Hash) { throw 'Reinstalled executable hash mismatch' }
+          foreach ($mc in @('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')) { if ((Get-FileHash "$dest/core-versions/venbu-core-$mc.jar" -Algorithm SHA256).Hash -ne (Get-FileHash "package/core-versions/venbu-core-$mc.jar" -Algorithm SHA256).Hash) { throw "Reinstalled Core $mc hash mismatch" } }
           $uninstall=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
           $p=Start-Process -FilePath $uninstall.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$dest/venbu-launcher.exe") -or (Test-Path $shortcut)) { throw 'Uninstall smoke test failed' }

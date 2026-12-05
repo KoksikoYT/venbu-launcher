@@ -351,7 +351,7 @@ impl App{
  let active_dir=self.cfg.active();
  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
  if self.mod_context.as_ref()!=Some(&active_dir){self.reset_mods();self.mod_context=Some(active_dir.clone());}
- if (focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=6){
+ if (focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=if self.tab==1{6}else{30}){
  let path=active_dir.clone();let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path).map(|(_,_,rows)|rows.clone());let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
  let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{
  let rows=mod_library::scan_live_cached(&path,previous.as_deref().map(Vec::as_slice).unwrap_or(&[])).map_err(|e|e.to_string())?;let sets=mod_sets::folders_from_rows(&path,&rows);Ok((rows,sets,None))
@@ -359,7 +359,7 @@ impl App{
  });
  }
  if self.mod_scan.is_some(){ctx.request_repaint_after(poll);}
- if focused&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(){if let Some((p,t,_))=&self.mod_cache{if p==&active_dir{ctx.request_repaint_after(std::time::Duration::from_secs(6).saturating_sub(t.elapsed()));}}}
+ if focused&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(){if let Some((p,t,_))=&self.mod_cache{if p==&active_dir{ctx.request_repaint_after(std::time::Duration::from_secs(if self.tab==1{6}else{30}).saturating_sub(t.elapsed()));}}}
  let rows=self.mod_cache.as_ref().filter(|(p,_,_)|p==&active_dir).map(|(_,_,rows)|rows.clone()).unwrap_or_else(||{static EMPTY:std::sync::OnceLock<std::sync::Arc<Vec<mod_library::ModFile>>>=std::sync::OnceLock::new();EMPTY.get_or_init(Default::default).clone()});
  let view=self.library_view(&rows,&active_dir);
  let browsing=self.cfg.mc.clone();

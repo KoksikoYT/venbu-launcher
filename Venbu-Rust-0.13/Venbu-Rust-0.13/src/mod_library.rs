@@ -160,7 +160,7 @@ impl LibraryView{
   for &i in &chosen{let m=&rows[i];let direct=is_root_mod(dir,m);
    if direct{if m.enabled{on+=1}else{off+=1}}
    let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,4=>m.error.is_some()||foreign_launcher(m),_=>false};
-   if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(i);}
+   if matches_filter&&mod_query_matches(m,&root,query){visible.push(i);}
   }
   let loader=detected_loader(chosen.iter().map(|&i|&rows[i]).filter(|m|is_root_mod(dir,m)));
   Self{rows,root,query:query.to_owned(),filter,scope:Some(current.to_owned()),current:current.to_owned(),groups,visible,on,off,loader}
@@ -173,7 +173,7 @@ impl LibraryView{
    let direct=m.path.parent()==Some(root.as_path());
    if direct{if m.enabled{on+=1}else{off+=1}}
    let matches_filter=match filter{0=>true,1=>direct&&m.enabled,2=>direct&&!m.enabled,3=>!direct,_=>false};
-   if matches_filter&&(query.is_empty()||m.path.strip_prefix(&root).unwrap_or(&m.path).to_string_lossy().to_lowercase().contains(query)||m.ids.iter().any(|id|id.to_lowercase().contains(query))){visible.push(index);}
+   if matches_filter&&mod_query_matches(m,&root,query){visible.push(index);}
   }
   let loader=detected_loader(rows.iter().filter(|m|m.path.parent()==Some(root.as_path())&&scope.is_none_or(|v|in_version_folder(dir,m,v,&groups))));
   Self{rows,root,query:query.to_owned(),filter,scope:scope.map(str::to_owned),current:current.to_owned(),groups,visible,on,off,loader}
@@ -187,6 +187,12 @@ impl LibraryView{
  pub fn matches_scoped(&self,rows:&std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,scope:Option<&str>,current:&str)->bool{
   std::sync::Arc::ptr_eq(&self.rows,rows)&&self.root==dir.join("mods")&&self.query==query&&self.filter==filter&&self.scope.as_deref()==scope&&self.current==current
  }
+}
+fn mod_query_matches(m:&ModFile,root:&Path,query:&str)->bool{
+ if query.is_empty(){return true}
+ let path=m.path.strip_prefix(root).unwrap_or(&m.path).to_string_lossy().to_lowercase();
+ let ids=m.ids.iter().map(|id|id.to_lowercase()).collect::<Vec<_>>();
+ query.split_whitespace().all(|word|path.contains(word)||ids.iter().any(|id|id.contains(word)))
 }
 // Conservative local compatibility; unsupported syntax is unknown, not compatible.
 pub const UNKNOWN_VERSION:&str="Nieustalona wersja";
@@ -505,3 +511,5 @@ pub fn disable_ordinary_for_diagnostics(dir:&Path)->R<String>{
 }
 
 #[cfg(test)]mod final_compatibility_tests{use super::*;#[test]fn only_unambiguous_fabric_ranges_are_blocking(){assert!(hard_version_rule(">=1.21.1 <1.21.4","fabric"));assert!(!hard_version_rule(">=1.21.1 <1.21.4","forge"));assert!(!hard_version_rule("~1.21.1","fabric"));assert!(!hard_version_rule(">=1.21.1 || 1.21.4","fabric"));assert_eq!(version_rule(">=1.21.1 <1.21.4","1.21.4"),Some(false));}}
+
+#[cfg(test)]mod final_mod_search_tests{use super::*;#[test]fn searches_across_filename_and_id(){let root=Path::new("mods");let m=ModFile{path:root.join("Fabric-Example.jar"),name:"Fabric-Example.jar".into(),enabled:true,ids:BTreeSet::from(["example_id".into()]),loaders:BTreeSet::new(),mc_rules:vec![],required:BTreeSet::new(),error:None,stamp:None};assert!(mod_query_matches(&m,root,"fabric example_id"));assert!(!mod_query_matches(&m,root,"fabric absent"));assert!(mod_query_matches(&m,root,""));}}
