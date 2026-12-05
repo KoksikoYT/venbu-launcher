@@ -154,6 +154,7 @@ impl App {
    let mut phase="Przygotowanie";let mut phase_start=started;let mut timings=Vec::new();let mut last_progress=started;
    let mut updated_receipts=Vec::new();
    let loader=if cfg.neo{"neoforge"}else if cfg.forge{"forge"}else if cfg.quilt{"quilt"}else if cfg.fabric{"fabric"}else{"vanilla"};
+   if !cfg.core.safe_mode&&cfg.instance.is_dir(){match instances::apply_pending_mods(&cfg.instance,&cfg.mc,loader){Ok(n) if n>0=>{let _=tx.send(Event::Status(format!("Applied {n} queued mod changes")));},Ok(_)=>{},Err(e)=>{let _=tx.send(Event::GameStarted(Err(format!("Pending mod changes: {e}. Tools → cancel pending mod changes.")),cfg.instance.clone()));return;}}}
    if cfg.auto_update_mods&&!cfg.core.safe_mode&&(cfg.fabric||cfg.quilt||cfg.forge||cfg.neo)&&cfg.instance.is_dir()&&mod_sets::owned_instance(&cfg.instance,&base()){
     let loader=if cfg.neo{"neoforge"}else if cfg.forge{"forge"}else if cfg.quilt{"quilt"}else{"fabric"};
     let _=tx.send(Event::Status("Auto Mod Update: checking compatible ordinary mods…".into()));
@@ -440,6 +441,7 @@ impl App{
  if ui.add_enabled(self.import_idle(),egui::Button::new(tr("Smart Repair · napraw rozpoznane konflikty"))).on_hover_text("Tworzy kopię i wyłącza tylko jednoznacznie niezgodne mody w instancji Venbu.").clicked(){let dir=self.cfg.active();let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};self.operation(ctx,"Smart Repair…",move||mod_library::smart_repair(&dir,&mc,loader).map_err(|e|e.to_string()));}
  if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(tr("Sprawdź ostatni log gry")).min_size(egui::vec2(240.,34.))).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Analizowanie logu gry…".into();std::thread::spawn(move||{let _=tx.send(Event::Done(diagnostics::inspect(&dir),false));});}
  if ui.add_enabled(self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(tr("Napraw pliki gry")).min_size(egui::vec2(240.,34.))).clicked(){self.prepare_game_files();}
+ if self.cfg.active().join("venbu-pending-mods.txt").is_file()&&ui.add_enabled(self.import_idle(),egui::Button::new(tr("Anuluj oczekujące zmiany modów"))).clicked(){let dir=self.cfg.active();self.operation(ctx,"Pending mods…",move||instances::clear_pending_mods(&dir).map_err(|e|e.to_string()));}
  if ui.add_enabled(self.import_idle(),egui::Button::new(tr("Analiza miejsca na dysku"))).clicked(){let dir=self.cfg.active();self.operation(ctx,"Smart Storage…",move||diagnostics::storage_report(&dir));}
  });});
  ui.add_space(10.);
@@ -538,10 +540,10 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  theme::set_preset_accent(ctx,theme);
  let mut style=(*ctx.style()).clone();
  style.animation_time=0.12;
- style.spacing.item_spacing=egui::vec2(10.,8.);
- style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(16.));
- style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(15.));
- style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(21.));
+ style.spacing.item_spacing=egui::vec2(10.,7.);
+ style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(15.));
+ style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(14.));
+ style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(23.));
  style.spacing.window_margin=egui::Margin::same(18);
  style.spacing.button_padding=egui::vec2(10.,5.);
  style.spacing.interact_size.y=35.;
@@ -552,18 +554,18 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  v.widgets.hovered.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.active.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.open.fg_stroke.color=egui::Color32::from_rgb(235,238,244);
- v.panel_fill=egui::Color32::from_rgb(17,18,20);
- v.window_fill=egui::Color32::from_rgb(26,27,30);
+ v.panel_fill=egui::Color32::from_rgb(18,20,24);
+ v.window_fill=egui::Color32::from_rgb(27,30,35);
  v.extreme_bg_color=egui::Color32::from_rgb(12,13,15);
  v.selection.bg_fill=egui::Color32::from_rgb(100,77,0);
  v.widgets.inactive.bg_fill=egui::Color32::from_rgb(34,35,38);v.widgets.inactive.bg_stroke=egui::Stroke::new(1.,egui::Color32::from_rgb(62,64,69));
  v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(35,37,41);
- v.widgets.hovered.bg_fill=egui::Color32::from_rgb(71,61,22);
- v.widgets.hovered.weak_bg_fill=egui::Color32::from_rgb(71,61,22);
+ v.widgets.hovered.bg_fill=egui::Color32::from_rgb(47,51,58);
+ v.widgets.hovered.weak_bg_fill=egui::Color32::from_rgb(47,51,58);
  v.widgets.active.bg_fill=egui::Color32::from_rgb(91,74,14);
  v.widgets.active.weak_bg_fill=egui::Color32::from_rgb(91,74,14);
  v.widgets.open.bg_fill=egui::Color32::from_rgb(35,37,41);v.widgets.open.weak_bg_fill=v.widgets.open.bg_fill;
- for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active,&mut v.widgets.open] {w.corner_radius=egui::CornerRadius::same(8);}
+ for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active,&mut v.widgets.open] {w.corner_radius=egui::CornerRadius::same(6);}
  if theme!=0{
   let (selection,hover,active)=match theme{1=>((38,78,129),(34,57,88),(40,75,116)),2=>((85,49,126),(58,39,79),(76,50,106)),_=>((26,91,67),(29,65,52),(34,88,68))};
   let color=|(r,g,b)|egui::Color32::from_rgb(r,g,b);

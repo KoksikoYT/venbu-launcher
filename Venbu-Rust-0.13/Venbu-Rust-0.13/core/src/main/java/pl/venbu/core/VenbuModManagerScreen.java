@@ -1,62 +1,55 @@
 package pl.venbu.core;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
-
-/** Read-only loaded mod library; no gameplay HUD or HUD configuration. */
+/** In-game mod file library. Changes are applied by the launcher at the next normal launch. */
 public final class VenbuModManagerScreen extends Screen {
- private record Entry(String id,String name,String version){}
+ private record Entry(String name,String details,PendingMods.Entry file){}
  private final Screen parent;
- private List<Entry> loaded,filtered;
+ private List<Entry> all=List.of(),filtered=List.of();
+ private final List<ButtonWidget> buttons=new ArrayList<>();
  private TextFieldWidget search;
+ private PendingMods pending;
+ private String message="";
  private int page,perPage=8;
  public VenbuModManagerScreen(Screen parent){super(Text.literal("Venbu Mod Manager"));this.parent=parent;}
  private void loadLibrary(){
-  if(loaded!=null)return;
-  var list=new ArrayList<Entry>();
-  for(var container:FabricLoader.getInstance().getAllMods()){
-   var m=container.getMetadata();list.add(new Entry(m.getId(),m.getName(),m.getVersion().getFriendlyString()));
-  }
-  list.sort(Comparator.comparing(Entry::name,String.CASE_INSENSITIVE_ORDER).thenComparing(Entry::id));
-  loaded=List.copyOf(list);filtered=loaded;
+  List<Entry> list=new ArrayList<>();
+  try{pending=new PendingMods(FabricLoader.getInstance().getGameDir());for(var f:pending.list())list.add(new Entry(f.name(),f.enabled()?"JAR enabled on disk":"JAR disabled on disk",f));}
+  catch(Exception e){pending=null;message="Cannot read pending changes. Use launcher Tools."; }
+  for(var c:FabricLoader.getInstance().getAllMods()){var m=c.getMetadata();list.add(new Entry(m.getName(),m.getId()+" · "+m.getVersion().getFriendlyString()+" · loaded",null));}
+  all=List.copyOf(list);
  }
  @Override protected void init(){
-  int w=Math.max(100,Math.min(560,width-24)),x=(width-w)/2;
-   loadLibrary();
-   String old=search==null?"":search.getText();
-   perPage=Math.max(1,(height-132)/27);
-   search=new TextFieldWidget(textRenderer,x,57,w,20,Text.literal("Szukaj modów"));
-   search.setMaxLength(128);search.setText(old);search.setChangedListener(this::filter);addDrawableChild(search);
-   addDrawableChild(ButtonWidget.builder(Text.literal("◀"),b->{if(page>0)page--;}).dimensions(x,height-34,42,20).build());
-   addDrawableChild(ButtonWidget.builder(Text.literal("▶"),b->{if((page+1)*perPage<filtered.size())page++;}).dimensions(x+48,height-34,42,20).build());
-   addDrawableChild(ButtonWidget.builder(Text.literal("Powrót"),b->close()).dimensions(x+w-76,height-34,76,20).build());
-   filter(old);
+  int w=Math.max(100,Math.min(660,width-24)),x=(width-w)/2;
+  loadLibrary();String old=search==null?"":search.getText();perPage=Math.max(1,(height-144)/30);
+  search=new TextFieldWidget(textRenderer,x,45,w,20,Text.literal("Search mods"));search.setMaxLength(128);search.setText(old);search.setChangedListener(this::filter);addDrawableChild(search);
+  buttons.clear();
+  for(int i=0;i<perPage;i++){final int index=i;buttons.add(addDrawableChild(ButtonWidget.builder(Text.literal(""),b->toggle(index)).dimensions(x+w-90,75+i*30,88,22).build()));}
+  addDrawableChild(ButtonWidget.builder(Text.literal("<"),b->{if(page>0)page--;}).dimensions(x,height-34,36,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal(">"),b->{if((page+1)*perPage<filtered.size())page++;}).dimensions(x+42,height-34,36,20).build());
+  addDrawableChild(ButtonWidget.builder(Text.literal("Done"),b->close()).dimensions(x+w-76,height-34,76,20).build());filter(old);
  }
- private void filter(String raw){
-  String q=raw.toLowerCase(Locale.ROOT).trim();
-  filtered=q.isEmpty()?loaded:loaded.stream().filter(e->e.name.toLowerCase(Locale.ROOT).contains(q)||e.id.toLowerCase(Locale.ROOT).contains(q)).toList();
-  page=0;
- }
+ private void filter(String raw){String q=raw.toLowerCase(Locale.ROOT).trim();filtered=all.stream().filter(e->e.name.toLowerCase(Locale.ROOT).contains(q)||e.details.toLowerCase(Locale.ROOT).contains(q)).toList();page=0;}
+ private void toggle(int index){int i=page*perPage+index;if(i>=filtered.size()||pending==null)return;var f=filtered.get(i).file;if(f==null)return;try{pending.toggle(f);message="Saved for next normal launch. Current game unchanged.";}catch(Exception e){message="Change not saved. Check launcher Tools.";}}
  @Override public void render(DrawContext c,int mouseX,int mouseY,float delta){
-  c.fill(0,0,width,height,0xee101113);
-  int w=Math.max(100,Math.min(560,width-24)),x=(width-w)/2;
-  c.drawTextWithShadow(textRenderer,"VENBU / MOD MANAGER",x,11,0xffffca38);
-   int start=page*perPage,end=Math.min(filtered.size(),start+perPage);
-   for(int i=start;i<end;i++){
-    Entry e=filtered.get(i);int y=83+(i-start)*27;
-    c.fill(x,y,x+w,y+24,0xff222429);c.fill(x,y,x+2,y+24,0xffffca38);
-    c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(e.name,w-18),x+9,y+3,0xfff0f0f3);
-    c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(e.id+" • "+e.version,w-18),x+9,y+14,0xff9fa2ab);
-   }
-   c.drawTextWithShadow(textRenderer,""+(page+1)+"/"+Math.max(1,(filtered.size()+perPage-1)/perPage)+" • "+filtered.size(),x+100,height-28,0xffb9bbc2);
-  super.render(c,mouseX,mouseY,delta);
+  c.fill(0,0,width,height,0xf0111317);int w=Math.max(100,Math.min(660,width-24)),x=(width-w)/2;
+  c.drawTextWithShadow(textRenderer,"Venbu · Mod Manager",x,11,0xffeeeeee);
+  c.drawTextWithShadow(textRenderer,"Next launch only · "+(pending==null?0:pending.count())+" pending",x,26,0xffffca38);
+  int start=page*perPage;
+  for(int n=0;n<perPage;n++){int i=start+n;ButtonWidget b=buttons.get(n);b.visible=i<filtered.size();b.active=false;if(!b.visible)continue;
+   Entry e=filtered.get(i);int y=73+n*30;c.fill(x,y,x+w,y+26,0xff20242a);
+   c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(e.name,w-108),x+8,y+3,0xfff0f0f3);
+   c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(e.details,w-108),x+8,y+15,0xffaeb3be);
+   if(e.file!=null&&pending!=null&&!pending.protectedFile(e.file)){b.active=true;boolean want=pending.desired(e.file);b.setMessage(Text.literal(want==e.file.enabled()?(want?"Disable":"Enable"):(want?"ON next":"OFF next")));}
+   else{b.setMessage(Text.literal("Read only"));}
+  }
+  c.drawTextWithShadow(textRenderer,textRenderer.trimToWidth(message,w),x,height-50,0xffb7bcc7);
+  c.drawTextWithShadow(textRenderer,(page+1)+"/"+Math.max(1,(filtered.size()+perPage-1)/perPage)+" · "+filtered.size(),x+90,height-28,0xffb7bcc7);super.render(c,mouseX,mouseY,delta);
  }
  @Override public void close(){if(client!=null)client.setScreen(parent);}
  @Override public boolean shouldPause(){return parent!=null&&parent.shouldPause();}

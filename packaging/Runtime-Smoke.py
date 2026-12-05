@@ -72,6 +72,12 @@ def run_case(safe):
         "-Dvenbu.adaptive=" + str(not safe).lower(), "-Dvenbu.modules=15",
         "-Dvenbu.smartChunks=true", "-Dvenbu.experimentalHudCache=true",
     ])
+    run_dir = CORE / "run"
+    run_dir.mkdir(exist_ok=True)
+    options = run_dir / "options.txt"
+    existing = options.read_text(encoding="utf-8").splitlines() if options.exists() else []
+    existing = [line for line in existing if not line.startswith("onboardAccessibility:")]
+    options.write_text("\n".join(existing + ["onboardAccessibility:false"]) + "\n", encoding="utf-8")
     with path.open("wb") as out:
         proc = subprocess.Popen(
             ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "-Pmc="+MC, "-Pyarn="+YARN, "-PjavaMajor=21", "runClient"],

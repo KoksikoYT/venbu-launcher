@@ -3,7 +3,7 @@
 <img src="branding/venbu-icon.png" width="96" alt="Venbu gold V logo">
 Independent, free Windows x64 launcher for Minecraft: Java Edition with a Rust/egui frontend and optional Fabric optimization Core.
 
-**Development candidate 2.9.24 — not a certified or published stable release.** Not an official Minecraft product, not approved by or associated with Mojang or Microsoft. A legitimate Minecraft Java entitlement and the official Microsoft account authentication flow are required. No game binaries or account bypasses are distributed.
+**Development candidate 2.9.25 — not a certified or published stable release.** Not an official Minecraft product, not approved by or associated with Mojang or Microsoft. A legitimate Minecraft Java entitlement and the official Microsoft account authentication flow are required. No game binaries or account bypasses are distributed.
 
 - [Official project website](https://mrvengance.github.io/venbu-launcher/)
 - [Public releases](https://github.com/MrVengance/venbu-launcher/releases)

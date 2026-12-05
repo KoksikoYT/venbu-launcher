@@ -123,3 +123,59 @@ pub fn restore_snapshot(source:&Path,root:&Path)->R<PathBuf>{
  let backup=snapshot(&game,&d.path().join("backups")).unwrap();fs::write(game.join("saves/world/level.dat"),b"after").unwrap();
  let out=restore_snapshot(&backup,&d.path().join("instances")).unwrap();assert_eq!(fs::read(out.join("saves/world/level.dat")).unwrap(),b"before");assert_eq!(fs::read(game.join("saves/world/level.dat")).unwrap(),b"after");
 }}
+
+const PENDING_MODS:&str="venbu-pending-mods.txt";
+pub fn clear_pending_mods(dir:&Path)->R<String>{
+ crate::guardian::ensure_game_stopped(dir).map_err(|e|invalid(&e.to_string()))?;
+ let p=dir.join(PENDING_MODS);
+ match fs::symlink_metadata(&p){Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok("Brak zmian oczekujących.".into()),Err(e)=>Err(e),Ok(_)=>{if !safe(&p)?.is_file(){return Err(invalid("Invalid pending mod file"))}fs::remove_file(p)?;Ok("Anulowano zmiany oczekujące; pliki JAR nie zostały zmienione.".into())}}
+}
+pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
+ use crate::mod_library as lib;
+ use std::collections::BTreeSet;
+ let p=dir.join(PENDING_MODS);
+ let metadata=match fs::symlink_metadata(&p){Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(0),Err(e)=>return Err(e),Ok(_)=>safe(&p)?};
+ if loader!="fabric"{return Err(invalid("Pending Fabric mod changes: select Fabric or cancel queued changes in Tools."))}
+ crate::guardian::ensure_game_stopped(dir).map_err(|e|invalid(&e.to_string()))?;
+ if !metadata.is_file()||metadata.len()>65536{return Err(invalid("Invalid pending mod file"))}
+ let raw=fs::read_to_string(&p)?;let mut lines=raw.lines();
+ if lines.next()!=Some("VENBU_MOD_QUEUE_1"){return Err(invalid("Invalid pending mod header"))}
+ let rows=lib::scan(dir).map_err(|e|invalid(&e.to_string()))?;
+ let mut trial=rows.clone();let mut plan=Vec::<(PathBuf,PathBuf)>::new();let mut seen=BTreeSet::new();
+ for line in lines{
+  if plan.len()>=256{return Err(invalid("Too many pending changes"))}
+  let parts=line.split('\t').collect::<Vec<_>>();let [want,name,len,mtime]=parts.as_slice()else{return Err(invalid("Invalid pending mod row"))};
+  crate::engine::safe_mod_filename(name).map_err(|e|invalid(&e.to_string()))?;
+  let enabled=match *want{"1"=>true,"0"=>false,_=>return Err(invalid("Invalid pending mod state"))};
+  if !seen.insert(name.to_ascii_lowercase()){return Err(invalid("Duplicate pending mod"))}
+  let idx=rows.iter().position(|m|m.name==*name).ok_or_else(||invalid("Queued JAR missing or renamed; cancel pending changes in Tools"))?;
+  let row=&rows[idx];
+  if row.enabled==enabled||row.error.is_some()||lib::managed_component(row)||!lib::supports(row,loader){return Err(invalid("Queued mod changed, invalid, or managed by Venbu"))}
+  let meta=safe(&row.path)?;
+  let ms=meta.modified()?.duration_since(UNIX_EPOCH).map_err(|_|invalid("Invalid file timestamp"))?.as_millis();
+  if len.parse::<u64>().ok()!=Some(meta.len())||mtime.parse::<u128>().ok()!=Some(ms){return Err(invalid("Queued JAR changed on disk; cancel pending changes in Tools"))}
+  let dest=row.path.with_file_name(toggle_name(name)?);
+  if fs::symlink_metadata(&dest).is_ok(){return Err(invalid("Destination JAR already exists"))}
+  trial[idx].enabled=enabled;
+  plan.push((row.path.clone(),dest));
+ }
+ let issues=lib::preflight_rows(&trial,mc,loader);
+ if !issues.is_empty(){return Err(invalid(&issues.join("\n")))}
+ let original=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter()).collect::<BTreeSet<_>>();
+ let provided=trial.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter()).collect::<BTreeSet<_>>();
+ for m in trial.iter().filter(|m|m.enabled){if m.required.iter().any(|id|original.contains(id)&&!provided.contains(id)){return Err(invalid("Pending change removes a known required dependency"))}}
+ if fs::read_to_string(&p)?!=raw{return Err(invalid("Pending changes modified concurrently"))}
+ let mut applied=Vec::<(PathBuf,PathBuf)>::new();
+ for (src,dst) in &plan{
+  match toggle_mod(dir,src){
+   Ok(actual) if actual==*dst=>applied.push((src.clone(),dst.clone())),
+   other=>{for (old,new) in applied.iter().rev(){if fs::symlink_metadata(old).is_ok(){return Err(invalid("Rollback conflict; JARs preserved"))}#[cfg(windows)] move_without_replace(new,old)?;#[cfg(not(windows))] fs::rename(new,old)?;}return Err(invalid(&format!("Pending change failed: {other:?}")))}
+  }
+ }
+ fs::remove_file(&p)?;Ok(applied.len())
+}
+#[cfg(test)]mod pending_mod_tests{use super::*;
+ fn jar(p:&Path,id:&str){use std::io::Write;let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
+ fn row(p:&Path,want:u8)->String{let m=fs::metadata(p).unwrap();format!("{want}\t{}\t{}\t{}",p.file_name().unwrap().to_str().unwrap(),m.len(),m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_millis())}
+ #[test]fn enable_disable_and_stale(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let a=mods.join("a.jar");let b=mods.join("b.jar.off");jar(&a,"a");jar(&b,"b");let q=d.path().join(PENDING_MODS);fs::write(&q,format!("VENBU_MOD_QUEUE_1\n{}\n{}\n",row(&a,0),row(&b,1))).unwrap();assert_eq!(apply_pending_mods(d.path(),"1.21.4","fabric").unwrap(),2);assert!(mods.join("a.jar.disabled").is_file()&&mods.join("b.jar").is_file());assert!(!q.exists());fs::write(&q,"VENBU_MOD_QUEUE_1\n1\t../a.jar\t1\t1\n").unwrap();assert!(apply_pending_mods(d.path(),"1.21.4","fabric").is_err());assert!(q.exists());clear_pending_mods(d.path()).unwrap();}
+}

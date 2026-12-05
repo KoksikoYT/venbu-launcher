@@ -116,7 +116,7 @@ impl App{
     egui::Frame::new().fill(if selected{Color32::from_rgb(43,38,22)}else{Color32::from_rgb(23,25,30)}).stroke(egui::Stroke::new(1.,if selected{GOLD}else{Color32::from_rgb(48,51,59)})).corner_radius(8).inner_margin(7).show(ui,|ui|{
      ui.horizontal(|ui|{
       ui.image((self.grass_art.id(),egui::vec2(34.,34.)));let label=self.cfg.label(p);let width=(ui.available_width()-330.).max(90.);
-      if ui.add_enabled_ui(idle&&(exists||selected),|ui|ui.add_sized([width,30.],egui::Button::new(RichText::new(label).strong().color(if selected{GOLD}else{Color32::WHITE})).truncate().fill(Color32::TRANSPARENT))).inner.on_hover_text(p.display().to_string()).clicked(){self.cfg.set_active(p.clone());self.reset_mods();self.save();}
+      if ui.add_enabled_ui(idle&&(exists||selected),|ui|ui.add_sized([width,30.],egui::Button::new(RichText::new(label).strong().color(if selected{GOLD}else{Color32::WHITE})).truncate().fill(Color32::TRANSPARENT))).inner.on_hover_text(p.display().to_string()).clicked(){if !selected{self.cfg.set_active(p.clone());self.reset_mods();self.save();}}
       ui.label(RichText::new(if selected{tr("AKTYWNA")}else if exists{tr("GOTOWA")}else{tr("BRAK FOLDERU")}).size(10.).strong().color(if selected{GOLD}else if exists{GREEN}else{MUTED}));
       if ui.add_enabled(idle,egui::Button::new(tr("Nazwa")).small()).clicked(){self.folder_edit=Some((p.clone(),self.cfg.label(p)));self.folder_remove=None;}
       if ui.add_enabled(exists,egui::Button::new(tr("Folder")).small()).clicked(){self.status=ui_shell::open_folder(p).unwrap_or_else(|e|e);}

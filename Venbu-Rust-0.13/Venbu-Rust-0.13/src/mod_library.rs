@@ -309,7 +309,7 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
 }
 #[cfg(test)]mod tests{
  use super::*;
- fn root()->PathBuf{let p=std::env::temp_dir().join(format!("venbu-mod-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(p.join("mods")).unwrap();p}
+ fn root()->PathBuf{let p=tempfile::Builder::new().prefix("venbu-mod-test-").tempdir().unwrap().keep();fs::create_dir(p.join("mods")).unwrap();p}
  fn jar(path:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
  #[test]fn imported_disabled_and_duplicates(){let p=root();jar(&p.join("mods/a.jar"),"a");jar(&p.join("mods/b.jar.off"),"b");jar(&p.join("mods/a-copy.jar.disabled"),"a");let rows=scan(&p).unwrap();assert_eq!(detected_loader(&rows),Some("fabric"));enable_compatible(&p,"fabric").unwrap();assert!(p.join("mods/b.jar").exists());assert!(p.join("mods/a-copy.jar.disabled").exists());fs::remove_dir_all(p).unwrap();}
  #[test]fn recursive_library_separates_active_and_nested(){
