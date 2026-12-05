@@ -21,8 +21,9 @@ fn client()->R<reqwest::blocking::Client>{
  if a.url().scheme()=="https"&&matches!(a.url().host_str(),Some("github.com"|"api.github.com"|"release-assets.githubusercontent.com"|"objects.githubusercontent.com")){a.follow()}else{a.error("Unexpected update redirect")}
  })).build()?)
 }
-fn parse_release(v:&Value,current:&str)->R<Option<Update>>{
- if v["draft"]!=false||v["prerelease"]!=false{return Err("Wydanie nie jest stabilne".into())}
+fn parse_release(v:&Value,current:&str)->R<Option<Update>>{parse_release_channel(v,current,false)}
+fn parse_release_channel(v:&Value,current:&str,preview:bool)->R<Option<Update>>{
+ if v["draft"]!=false||!(v["prerelease"]==false||preview&&v["prerelease"]==true){return Err("Wydanie nie jest stabilne".into())}
  let tag=v["tag_name"].as_str().ok_or("Brak wersji wydania")?;
  let latest=version(tag).ok_or("Nieobsługiwany format wersji")?;
  if tag!=format!("v{}.{}.{}",latest.0,latest.1,latest.2){return Err("Niekanoniczny tag wydania".into())}
@@ -42,6 +43,14 @@ pub fn check()->R<Option<Update>>{
  let mut bytes=Vec::new();response.error_for_status()?.take(2*1024*1024+1).read_to_end(&mut bytes)?;
  if bytes.len()>2*1024*1024{return Err("Metadane wydania są za duże".into())}
  parse_release(&serde_json::from_slice(&bytes)?,env!("CARGO_PKG_VERSION"))
+}
+pub fn check_channel(previews:bool)->R<Option<Update>>{
+ let stable=check()?;if !previews{return Ok(stable)}
+ let response=client()?.get("https://api.github.com/repos/MrVengance/venbu-launcher/releases?per_page=20").header("Accept","application/vnd.github+json").send()?.error_for_status()?;
+ let mut bytes=Vec::new();response.take(4*1024*1024+1).read_to_end(&mut bytes)?;if bytes.len()>4*1024*1024{return Err("Preview release metadata too large".into())}
+ let list:Vec<Value>=serde_json::from_slice(&bytes)?;let mut best=stable;
+ for v in list.iter().take(20).filter(|v|v["prerelease"]==true&&v["draft"]==false){if let Ok(Some(candidate))=parse_release_channel(v,env!("CARGO_PKG_VERSION"),true){if best.as_ref().is_none_or(|old|version(&candidate.tag)>version(&old.tag)){best=Some(candidate)}}}
+ Ok(best)
 }
 fn verify_copy(input:&mut impl Read,output:&mut impl Write,size:u64,digest:&str)->R<()>{
  let mut hasher=Sha256::new();let mut total=0u64;let mut buf=[0u8;65536];
@@ -487,3 +496,5 @@ pub fn manual_rollback()->R<()>{
 #[cfg(test)]mod handover_regressions{use super::*;#[test]fn rejects_bad_ready_receipts(){let d=tempfile::tempdir().unwrap();let p=d.path().join("ready");fs::create_dir(&p).unwrap();assert!(!ready(d.path()));fs::remove_dir(&p).unwrap();for bytes in [b"ready-v0".as_slice(),b"ready-v1\n".as_slice(),b"".as_slice()]{fs::write(&p,bytes).unwrap();assert!(!ready(d.path()));}fs::write(&p,b"ready-v1").unwrap();assert!(ready(d.path()));}}
 
 #[cfg(test)]mod final_release_metadata_tests{use super::*;#[test]fn rejects_pending_or_duplicate_assets(){let mut v=serde_json::json!({"tag_name":"v3.0.0","draft":false,"prerelease":false,"assets":[{"name":ASSET,"state":"uploaded","browser_download_url":format!("{DOWNLOAD_ROOT}v3.0.0/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]});assert!(parse_release(&v,"2.9.22").unwrap().is_some());v["assets"][0]["state"]="new".into();assert!(parse_release(&v,"2.9.22").is_err());v["assets"][0]["state"]="uploaded".into();let duplicate=v["assets"][0].clone();v["assets"].as_array_mut().unwrap().push(duplicate);assert!(parse_release(&v,"2.9.22").is_err());}}
+
+#[cfg(test)]mod preview_channel_tests{use super::*;#[test]fn opt_in_only(){let v=serde_json::json!({"tag_name":"v3.0.1","draft":false,"prerelease":true,"assets":[{"name":ASSET,"state":"uploaded","browser_download_url":format!("{DOWNLOAD_ROOT}v3.0.1/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]});assert!(parse_release(&v,"3.0.0").is_err());assert!(parse_release_channel(&v,"3.0.0",true).unwrap().is_some());assert!(parse_release_channel(&v,"3.0.2",true).unwrap().is_none());}}

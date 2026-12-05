@@ -83,7 +83,7 @@ pub(crate) fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:i
  match result{
   Err(err) if attempt<2&&retryable_transfer(err.as_ref())=>{
    if owns_temp&&(hash.is_empty()||total.is_none()){let _=fs::remove_file(&tmp);owns_temp=false;}
-   attempt+=1;std::thread::sleep(std::time::Duration::from_millis(300*attempt));
+   attempt+=1;std::thread::sleep(std::time::Duration::from_millis(1000*attempt));
   },
   other=>{if owns_temp{let _=fs::remove_file(&tmp);}return other},
  }
@@ -91,7 +91,7 @@ pub(crate) fn download_buffered<U:AsRef<str>>(c:&reqwest::blocking::Client,url:i
 }
 #[cfg(test)]mod resume_range_tests{use super::*;#[test]fn exact_ranges_only(){assert!(range_matches(Some("bytes 5-9/10"),5,10));for s in ["bytes 4-9/10","bytes 5-8/10","bytes 5-9/11","bytes 5-9/*"]{assert!(!range_matches(Some(s),5,10));}assert!(!range_matches(None,5,10));assert!(!range_matches(Some("bytes 10-9/10"),10,10));}}
 pub(crate) fn retryable_transfer(err:&(dyn std::error::Error+'static))->bool{
- if let Some(e)=err.downcast_ref::<reqwest::Error>(){return e.is_timeout()||e.is_connect()||e.is_body()||e.status().is_some_and(|s|matches!(s.as_u16(),408|500|502|503|504))}
+ if let Some(e)=err.downcast_ref::<reqwest::Error>(){return e.is_timeout()||e.is_connect()||e.is_body()||e.status().is_some_and(|s|matches!(s.as_u16(),408|429|500|502|503|504))}
  if let Some(e)=err.downcast_ref::<std::io::Error>(){return matches!(e.kind(),std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::ConnectionAborted|std::io::ErrorKind::TimedOut|std::io::ErrorKind::UnexpectedEof)}
  matches!(err.to_string().as_str(),"Incomplete download"|"SHA1 mismatch"|"Weryfikacja pakietu nie powiodła się")
 }

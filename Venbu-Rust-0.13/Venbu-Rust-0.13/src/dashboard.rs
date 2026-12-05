@@ -72,11 +72,12 @@ impl App{
   let active=self.cfg.active();
   ui_shell::panel(ui,|ui|{
    ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.game_exit.is_some(){tr("Gra uruchomiona")}else if self.work.is_some()||self.update_busy{tr("Trwa operacja")}else if self.can_play(){tr("Gotowy do gry")}else{tr("Sprawdź konto i stan instancji")});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),tr("Dostępna aktualizacja"));}});ui.add_space(5.);
-   let available=ui.available_width();let columns=if available<420.{1.}else{3.};let w=((available-ui.spacing().item_spacing.x*(columns-1.))/columns).max(1.);
+   let available=ui.available_width();let columns=if available<420.{1.}else{2.};let w=((available-ui.spacing().item_spacing.x*(columns-1.))/columns).max(1.);
    ui.horizontal_wrapped(|ui|{
     if ui_shell::button(ui,tr("Import z launchera"),6,w,49.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
     if ui_shell::button(ui,tr("Otwórz folder gry"),5,w,49.,false,true).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
     if ui_shell::button(ui,tr("Sprawdź aktualizacje"),4,w,49.,false,self.update_idle()).clicked(){self.tab=4;self.check_updates(ctx);}
+    if ui_shell::button(ui,tr("Przygotuj pliki gry"),usize::MAX,w,49.,false,self.import_idle()&&self.mod_scan.is_none()).clicked(){self.prepare_game_files();}
    });
   });
   ui.add_space(12.);

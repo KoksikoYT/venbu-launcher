@@ -59,6 +59,8 @@ fn copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64,skipped:&mu
  let mut input=fs::File::open(src).map_err(|e|context(e,"Otwieranie pliku źródłowego",src))?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst).map_err(|e|context(e,"Tworzenie pliku docelowego",dst))?;
  let limit=MAX_BYTES.saturating_sub(*bytes).min(m.len());let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output).map_err(|e|context(e,"Kopiowanie pliku",src))?;
  if n!=m.len()||n>limit||safe_meta(src)?.modified().ok()!=m.modified().ok(){return Err(invalid(&format!("Plik zmienił się podczas importu: {}. Zamknij poprzedni launcher i Minecraft.",src.display())))}
+ drop(output);drop(input);
+ if src.extension().is_some_and(|x|matches!(x.to_str().unwrap_or("").to_ascii_lowercase().as_str(),"jar"|"zip"|"json"|"toml"|"properties"))&&!same_file(src,dst)?{return Err(invalid("Import: copied bytes do not match source"))}
  *files+=1;*bytes+=n;
  }else{return Err(invalid("Nieobsługiwany typ pliku"))}Ok(())
 }

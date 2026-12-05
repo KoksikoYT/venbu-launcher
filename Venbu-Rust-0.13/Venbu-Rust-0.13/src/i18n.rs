@@ -404,6 +404,9 @@ pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::P
  "Weryfikacja bibliotek natywnych"=>["Checking native libraries","Native Bibliotheken prüfen","Vérification des bibliothèques natives","Comprobando bibliotecas nativas","Verifica librerie native","Verificando bibliotecas nativas","Yerel kütüphaneler denetleniyor"],
  "Fast Launch: równoległa weryfikacja bibliotek"=>["Fast Launch: parallel library verification","Schnellstart: parallele Bibliotheksprüfung","Démarrage rapide : vérification parallèle","Inicio rápido: verificación paralela","Avvio rapido: verifica parallela","Início rápido: verificação paralela","Hızlı başlatma: paralel kitaplık doğrulama"],
  "Weryfikacja obowiązkowego Venbu Core"=>["Checking required Venbu Core","Erforderlichen Venbu Core prüfen","Vérification de Venbu Core","Comprobando Venbu Core","Verifica di Venbu Core","Verificando Venbu Core","Venbu Core denetleniyor"],
+ "Uwzględniaj wydania testowe (beta)"=>["Include preview releases (beta)","Testversionen einbeziehen (Beta)","Inclure les versions bêta","Incluir versiones beta","Includi versioni beta","Incluir versões beta","Beta sürümlerini dahil et"],
+ "Przygotuj pliki gry"=>["Prepare game files","Spieldateien vorbereiten","Préparer les fichiers du jeu","Preparar archivos del juego","Prepara i file di gioco","Preparar arquivos do jogo","Oyun dosyalarını hazırla"],
+ "Analiza miejsca na dysku"=>["Storage analysis","Speicheranalyse","Analyse du stockage","Análisis de almacenamiento","Analisi spazio su disco","Análise de armazenamento","Depolama analizi"],
  _=>return key,
  };row[lang.index()]
 }
