@@ -21,7 +21,7 @@ public final class PendingMods {
    }
   }
  }
- private static boolean valid(String name){return !name.isEmpty()&&name.length()<=240&&name.chars().noneMatch(c->c<32||"/\\:*?\"<>|".indexOf(c)>=0)&&!name.endsWith(".")&&!name.endsWith(" ");}
+ private static boolean valid(String name){return !name.equals(".")&&!name.equals("..")&&!name.isEmpty()&&name.length()<=240&&name.chars().noneMatch(c->c<32||"/\\:*?\"<>|".indexOf(c)>=0)&&!name.endsWith(".")&&!name.endsWith(" ");}
  private static boolean active(String n){return n.toLowerCase(Locale.ROOT).endsWith(".jar");}
  private static boolean disabled(String n){String l=n.toLowerCase(Locale.ROOT);return List.of(".jar.disabled",".jar.off",".jar.disable",".jar.inactive").stream().anyMatch(l::endsWith);}
  public List<Entry> list()throws IOException{
@@ -38,6 +38,8 @@ public final class PendingMods {
  public boolean protectedFile(Entry e){String l=e.name().toLowerCase(Locale.ROOT);return l.startsWith("venbu-core-")||l.startsWith("venbu-fps-");}
  public void toggle(Entry e)throws IOException{
   if(protectedFile(e))throw new IOException("Managed by Venbu");
+  var current=Files.readAttributes(dir.resolve("mods").resolve(e.name()),BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+  if(!current.isRegularFile()||current.size()!=e.size()||current.lastModifiedTime().toMillis()!=e.mtime())throw new IOException("JAR changed on disk");
   var old=new TreeMap<>(changes);boolean want=!desired(e);
   if(want==e.enabled())changes.remove(e.name());else changes.put(e.name(),new Change(want,e.size(),e.mtime()));
   try{save();}catch(IOException ex){changes.clear();changes.putAll(old);throw ex;}

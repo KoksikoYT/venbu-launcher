@@ -17,7 +17,7 @@ fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
   if !mixins.contains(&class){return Err("Ordinary or unexpected class inside Mixin package".into())}
  }
  for class in mixins{let name=format!("pl/venbu/core/mixin/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core mixin class".into())}}
- for class in ["AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","OcclusionManager","ModManagerRuntime","VenbuModManagerScreen"]{
+ for class in ["AdaptivePolicy","FrameController","AdaptiveGuard","ModulePolicy","MetricsReporter","ChunkUploadBudget","CoreMixinPlugin","PerformanceCoordinator","WorkBudget","VramMonitor","LastLookup","OcclusionManager","ModManagerRuntime","VenbuModManagerScreen","PendingMods"]{
   let name=format!("pl/venbu/core/{class}.class");let mut f=z.by_name(&name)?;let mut magic=[0u8;4];f.read_exact(&mut magic)?;if magic!=[0xca,0xfe,0xba,0xbe]{return Err("Invalid Core helper class".into())}
  }
  for class in ["HudRuntime","VenbuHud","HudEditorScreen","HudSettings","HudLayout","mixin/HudMixin","mixin/CpsMixin"]{

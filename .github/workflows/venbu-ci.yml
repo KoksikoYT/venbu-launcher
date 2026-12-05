@@ -69,6 +69,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp .ci-java-tests OcclusionTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/PendingMods.java tests/PendingModsTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests PendingModsTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Fabric Core
         run: |
           gradle -p core clean build --no-daemon --stacktrace
@@ -287,7 +291,7 @@ jobs:
             foreach ($removed in @('HudRuntime','VenbuHud','HudEditorScreen','HudSettings','HudLayout','mixin/HudMixin','mixin/CpsMixin')) { if ($zip.GetEntry("pl/venbu/core/$removed.class")) { throw "Removed Venbu HUD class present: $removed" } }
             foreach ($entry in $zip.Entries) { if ($entry.FullName -match '^pl/venbu/core/mixin/(.+)\.class$' -and $Matches[1] -notin $expectedMixins) { throw "Unexpected class in Mixin namespace: $($entry.FullName)" } }
             foreach ($class in $expectedMixins) { if ($class -notin $mix.client -or !$zip.GetEntry("pl/venbu/core/mixin/$class.class") -or $zip.GetEntry("pl/venbu/core/$class.class")) { throw "Invalid Mixin placement: $class" } }
-            foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','OcclusionManager','ModManagerRuntime','VenbuModManagerScreen')) {
+            foreach ($class in @('AdaptivePolicy','FrameController','AdaptiveGuard','ModulePolicy','MetricsReporter','ChunkUploadBudget','CoreMixinPlugin','PerformanceCoordinator','WorkBudget','VramMonitor','LastLookup','OcclusionManager','ModManagerRuntime','VenbuModManagerScreen','PendingMods')) {
               if (!$zip.GetEntry("pl/venbu/core/$class.class")) { throw "Missing $class" }
             }
           } finally { $zip.Dispose() }

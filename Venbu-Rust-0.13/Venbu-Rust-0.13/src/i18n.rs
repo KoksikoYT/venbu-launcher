@@ -407,6 +407,7 @@ pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::P
  "Uwzględniaj wydania testowe (beta)"=>["Include preview releases (beta)","Testversionen einbeziehen (Beta)","Inclure les versions bêta","Incluir versiones beta","Includi versioni beta","Incluir versões beta","Beta sürümlerini dahil et"],
  "Przygotuj pliki gry"=>["Prepare game files","Spieldateien vorbereiten","Préparer les fichiers du jeu","Preparar archivos del juego","Prepara i file di gioco","Preparar arquivos do jogo","Oyun dosyalarını hazırla"],
  "Analiza miejsca na dysku"=>["Storage analysis","Speicheranalyse","Analyse du stockage","Análisis de almacenamiento","Analisi spazio su disco","Análise de armazenamento","Depolama analizi"],
+ "Anuluj oczekujące zmiany modów"=>["Cancel queued mod changes","Ausstehende Mod-Änderungen abbrechen","Annuler les changements de mods","Cancelar cambios de mods pendientes","Annulla modifiche mod in attesa","Cancelar alterações de mods pendentes","Bekleyen mod değişikliklerini iptal et"],
  _=>return key,
  };row[lang.index()]
 }

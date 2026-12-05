@@ -136,6 +136,8 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
  let p=dir.join(PENDING_MODS);
  let metadata=match fs::symlink_metadata(&p){Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(0),Err(e)=>return Err(e),Ok(_)=>safe(&p)?};
  if loader!="fabric"{return Err(invalid("Pending Fabric mod changes: select Fabric or cancel queued changes in Tools."))}
+ if !safe(dir)?.is_dir(){return Err(invalid("Invalid instance directory"))}
+ let dir=dir.canonicalize()?;let dir=dir.as_path();let p=dir.join(PENDING_MODS);
  crate::guardian::ensure_game_stopped(dir).map_err(|e|invalid(&e.to_string()))?;
  if !metadata.is_file()||metadata.len()>65536{return Err(invalid("Invalid pending mod file"))}
  let raw=fs::read_to_string(&p)?;let mut lines=raw.lines();
@@ -154,10 +156,10 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
   let meta=safe(&row.path)?;
   let ms=meta.modified()?.duration_since(UNIX_EPOCH).map_err(|_|invalid("Invalid file timestamp"))?.as_millis();
   if len.parse::<u64>().ok()!=Some(meta.len())||mtime.parse::<u128>().ok()!=Some(ms){return Err(invalid("Queued JAR changed on disk; cancel pending changes in Tools"))}
-  let dest=row.path.with_file_name(toggle_name(name)?);
+  let src=row.path.canonicalize()?;let dest=src.with_file_name(toggle_name(name)?);
   if fs::symlink_metadata(&dest).is_ok(){return Err(invalid("Destination JAR already exists"))}
   trial[idx].enabled=enabled;
-  plan.push((row.path.clone(),dest));
+  plan.push((src,dest));
  }
  let issues=lib::preflight_rows(&trial,mc,loader);
  if !issues.is_empty(){return Err(invalid(&issues.join("\n")))}
@@ -166,13 +168,13 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
  for m in trial.iter().filter(|m|m.enabled){if m.required.iter().any(|id|original.contains(id)&&!provided.contains(id)){return Err(invalid("Pending change removes a known required dependency"))}}
  if fs::read_to_string(&p)?!=raw{return Err(invalid("Pending changes modified concurrently"))}
  let mut applied=Vec::<(PathBuf,PathBuf)>::new();
- for (src,dst) in &plan{
+ for (src,_dst) in &plan{
   match toggle_mod(dir,src){
-   Ok(actual) if actual==*dst=>applied.push((src.clone(),dst.clone())),
+   Ok(actual)=>applied.push((src.clone(),actual)),
    other=>{for (old,new) in applied.iter().rev(){if fs::symlink_metadata(old).is_ok(){return Err(invalid("Rollback conflict; JARs preserved"))}#[cfg(windows)] move_without_replace(new,old)?;#[cfg(not(windows))] fs::rename(new,old)?;}return Err(invalid(&format!("Pending change failed: {other:?}")))}
   }
  }
- fs::remove_file(&p)?;Ok(applied.len())
+ if let Err(e)=fs::remove_file(&p){for (old,new) in applied.iter().rev(){if fs::symlink_metadata(old).is_ok(){return Err(invalid("Queue cleanup failed; rollback conflict; JARs preserved"))}#[cfg(windows)] move_without_replace(new,old)?;#[cfg(not(windows))] fs::rename(new,old)?;}return Err(e)}Ok(applied.len())
 }
 #[cfg(test)]mod pending_mod_tests{use super::*;
  fn jar(p:&Path,id:&str){use std::io::Write;let mut z=zip::ZipWriter::new(fs::File::create(p).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
