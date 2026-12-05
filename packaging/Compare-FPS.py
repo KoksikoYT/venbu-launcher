@@ -75,7 +75,27 @@ def compare(base, candidate):
         for k in base[0] if k != "seconds"
     }
 
+def regression_gate(comparison, tolerance=5.0):
+    if not 0 <= tolerance <= 25:
+        raise ValueError("Tolerance must be between 0 and 25 percent")
+    failures = []
+    for key in ("fps", "mean_window_low1_fps", "mean_window_low01_fps"):
+        change = comparison[key]["change_percent"]
+        if change is None or change < -tolerance:
+            failures.append(key)
+    change = comparison["mean_window_p95_ms"]["change_percent"]
+    if change is None or change > tolerance:
+        failures.append("mean_window_p95_ms")
+    return failures
+
 class Tests(unittest.TestCase):
+    def test_gate(self):
+        a = dict(seconds=60, fps=100, mean_window_low1_fps=100,
+                 mean_window_low01_fps=100, mean_window_p95_ms=10, stutters_per_min=0)
+        b = dict(a, fps=90, mean_window_p95_ms=12)
+        self.assertEqual(regression_gate(compare([a]*3, [a]*3)), [])
+        self.assertEqual(regression_gate(compare([a]*3, [b]*3)), ["fps", "mean_window_p95_ms"])
+
     def test_measured_aggregate(self):
         line = "VENBU_METRICS fps=100 p95_ms=10 low1_fps=99 low01_fps=90 frames=300 window_ns=3000000000 stutters=0"
         r = parse(line)
@@ -97,6 +117,7 @@ if __name__ == "__main__":
         ap.add_argument("--baseline", nargs="+", required=True)
         ap.add_argument("--candidate", nargs="+", required=True)
         ap.add_argument("--scenario", required=True, help="Short non-sensitive scenario identifier")
+        ap.add_argument("--gate", type=float, default=None, help="Fail if median regression exceeds this percent")
         args = ap.parse_args()
         paths = [Path(p).resolve() for p in args.baseline + args.candidate]
         if len(args.baseline) < 3 or len(args.candidate) < 3 or len(set(paths)) != len(paths):
@@ -105,7 +126,12 @@ if __name__ == "__main__":
             ap.error("Scenario identifier must be 1–80 characters")
         base = [load(p) for p in args.baseline]
         candidate = [load(p) for p in args.candidate]
+        comparison = compare(base, candidate)
+        failures = regression_gate(comparison, args.gate) if args.gate is not None else []
         print(json.dumps({"scenario": args.scenario, "baseline": base, "candidate": candidate,
-                          "comparison": compare(base, candidate),
+                          "comparison": comparison, "gate_failures": failures,
                           "limitations": "Same world, route, mods, settings and hardware must be verified by the operator. Window low metrics are means, not whole-session percentiles."},
                          indent=2, allow_nan=False))
+
+        if failures:
+            sys.exit(1)

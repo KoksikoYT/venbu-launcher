@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: venbu-ci-${{ github.ref }}
@@ -72,7 +73,7 @@ jobs:
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.5.5.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.6.jar)) { throw 'Required Core JAR missing' }
           if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
       - name: Smoke test universal JVM diagnostics
         run: |
@@ -99,8 +100,23 @@ jobs:
           key: venbu-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
           restore-keys: |
             venbu-cargo-downloads-v1-${{ runner.os }}-
-      - name: Resolve Cargo lockfile
-        run: cargo generate-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: venbu-dependency-inventory
+          run-id: 47522337400
+          github-token: ${{ github.token }}
+          path: pinned-resolution
+      - name: Require pinned dependency resolution
+        working-directory: .
+        run: |
+          $path='pinned-resolution/Cargo.lock'
+          if ((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b2edb7abbb6181572f5a0a20d20091ad4e9bd1d5658e49b990a144c08ccccd95') { throw 'Pinned lockfile digest mismatch' }
+          $raw=[IO.File]::ReadAllText((Resolve-Path $path))
+          $pattern='(?m)(^name = "venbu-launcher"\r?\nversion = ")2\.9\.23(")'
+          if ([regex]::Matches($raw,$pattern).Count -ne 1) { throw 'Unexpected root package in pinned lockfile' }
+          $raw=[regex]::Replace($raw,$pattern,'${1}2.9.24${2}')
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.lock'),$raw,[Text.UTF8Encoding]::new($false))
+
       - name: Export resolved dependency inventory
         run: |
           cargo metadata --locked --format-version 1 | Set-Content -Encoding utf8 cargo-dependencies.json
@@ -162,7 +178,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.5.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.6.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -252,7 +268,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.5.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.6.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -260,7 +276,7 @@ jobs:
             if (!$entry) { throw 'Missing Fabric metadata' }
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.5.5' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
+            if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.5.6' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
             $mixEntry=$zip.GetEntry("venbu.mixins.json")
             if (!$mixEntry) { throw 'Missing Mixin config' }
             $reader=[IO.StreamReader]::new($mixEntry.Open())
@@ -284,7 +300,26 @@ jobs:
           if-no-files-found: error
   runtime-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc: '1.20.6'
+            yarn: '1.20.6+build.3'
+          - mc: '1.21'
+            yarn: '1.21+build.9'
+          - mc: '1.21.1'
+            yarn: '1.21.1+build.3'
+          - mc: '1.21.2'
+            yarn: '1.21.2+build.1'
+          - mc: '1.21.3'
+            yarn: '1.21.3+build.2'
+          - mc: '1.21.4'
+            yarn: '1.21.4+build.8'
+    env:
+      VENBU_SMOKE_MC: ${{ matrix.mc }}
+      VENBU_SMOKE_YARN: ${{ matrix.yarn }}
     defaults:
       run:
         shell: bash
@@ -299,13 +334,13 @@ jobs:
         with:
           gradle-version: '8.12'
       - name: Install software-rendered test display
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libopenal1
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libopenal1 openbox libflite1
       - name: Test actual Fabric development client startup and mod-manager screen
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python3 packaging/Runtime-Smoke.py
+        run: xvfb-run -a -s "-screen 0 1280x720x24" bash -c 'openbox >/tmp/venbu-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; python3 packaging/Runtime-Smoke.py'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: venbu-runtime-smoke-evidence
+          name: venbu-runtime-smoke-${{ matrix.mc }}
           path: runtime-smoke-evidence/
           if-no-files-found: warn
   package:
@@ -332,12 +367,19 @@ jobs:
           path: ci-branding
       - uses: actions/download-artifact@v4
         with:
-          name: venbu-runtime-smoke-evidence
+          pattern: venbu-runtime-smoke-*
           path: runtime-smoke-evidence
+          merge-multiple: true
       - name: Require actual client smoke evidence
         run: |
-          $e=Get-Content runtime-smoke-evidence/result.json -Raw | ConvertFrom-Json
-          if (($e.commit -ne $env:GITHUB_SHA) -or ([string]$e.run_id -ne $env:GITHUB_RUN_ID) -or ([string]$e.attempt -ne $env:GITHUB_RUN_ATTEMPT) -or $e.normal -ne $true -or $e.safe -ne $true -or $e.manager -ne $true) { throw 'Runtime smoke evidence incomplete' }
+          $versions=@('1.20.6','1.21','1.21.1','1.21.2','1.21.3','1.21.4')
+          $results=@()
+          foreach ($mc in $versions) {
+            $e=Get-Content "runtime-smoke-evidence/$mc/result.json" -Raw | ConvertFrom-Json
+            if ($e.mc -ne $mc -or $e.commit -ne $env:GITHUB_SHA -or ([string]$e.run_id -ne $env:GITHUB_RUN_ID) -or ([string]$e.attempt -ne $env:GITHUB_RUN_ATTEMPT) -or $e.normal -ne $true -or $e.safe -ne $true -or $e.manager -ne $true) { throw "Runtime smoke evidence incomplete: $mc" }
+            $results+=$e
+          }
+          $results | ConvertTo-Json -Depth 6 | Set-Content runtime-smoke-evidence/matrix.json -Encoding utf8
       - name: Verify package layout
         run: |
           if (!(Test-Path package/venbu-launcher.exe)) { throw 'Launcher missing' }
@@ -425,7 +467,7 @@ jobs:
           $record=[ordered]@{schema=1;git_commit=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;channel='candidate';game_runtime_verified=$false;fabric_development_smoke_verified=$true;oauth_approval_verified=$false;store_certified=$false;artifacts=$files}
           $record | ConvertTo-Json -Depth 6 | Set-Content candidate-evidence/release-manifest.json -Encoding utf8
           Copy-Item docs/RELEASE-CHECKLIST.md candidate-evidence/
-          Copy-Item runtime-smoke-evidence/result.json candidate-evidence/runtime-smoke.json
+          Copy-Item runtime-smoke-evidence/matrix.json candidate-evidence/runtime-smoke.json
       - uses: actions/upload-artifact@v4
         with:
           name: venbu-candidate-evidence

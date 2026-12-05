@@ -129,7 +129,7 @@ pub fn consensus_from_log(path:&Path,key:&str)->u8{
  if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return 0}
  let Ok(meta)=f.metadata()else{return 0};if f.seek(SeekFrom::Start(meta.len().saturating_sub(2*1024*1024))).is_err(){return 0}
  let mut bytes=Vec::new();if f.take(2*1024*1024).read_to_end(&mut bytes).is_err(){return 0}
- let text=String::from_utf8_lossy(&bytes);let mut masks=text.lines().rev().filter(|l|l.starts_with("VENBU_METRICS ")).filter_map(|line|line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|n|*n<=15))).take(8);
+ let text=String::from_utf8_lossy(&bytes);let mut masks=text.lines().rev().filter_map(|l|l.split_once("VENBU_METRICS ").map(|(_,fields)|fields.split("]]>").next().unwrap_or(fields))).filter_map(|line|line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|n|*n<=15))).take(8);
  let Some(latest)=masks.next()else{return 0};let mut counts=[0u8;4];
  for m in masks{for i in 0..4{if m&(1<<i)!=0{counts[i]+=1}}}
  (0..4).fold(0,|mask,i|if latest&(1<<i)!=0&&counts[i]>=2{mask|(1<<i)}else{mask})
@@ -150,3 +150,5 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod final_memory_bounds{use super::*;#[test]fn every_plan_is_bounded(){for total in [4,8,16,32,64,128]{for available in 0..=total+2{for mods in [0,25,81,180,301,10000]{for manual in [None,Some(0),Some(8),Some(u32::MAX)]{let p=plan(total,available,mods,manual,false);assert!(p.initial>=1&&p.initial<=p.ram&&p.ram>=2&&p.ram<=16);if available>=4{assert!(p.ram<=available-2);}}}}}}}
 
 #[cfg(test)]mod final_worker_tests{use super::*;#[test]fn pressure_and_job_limits(){assert_eq!(launch_workers(28,100,10),8);assert_eq!(launch_workers(28,100,7),4);assert_eq!(launch_workers(28,100,20),12);assert_eq!(launch_workers(2,100,20),1);assert_eq!(launch_workers(28,2,20),2);}}
+
+#[cfg(test)]mod wrapped_learning_tests{use super::*;#[test]fn learns_from_log4j_and_revokes(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\n<log4j:Message><![CDATA[VENBU_METRICS learned=4]]></log4j:Message>\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}}

@@ -15,7 +15,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "Venbu-Rust-0.13/Venbu-Rust-0.13/core"
-EVIDENCE = ROOT / "runtime-smoke-evidence"
+MC = os.environ.get("VENBU_SMOKE_MC", "1.21.4")
+YARN = os.environ.get("VENBU_SMOKE_YARN", "1.21.4+build.8")
+EVIDENCE = ROOT / "runtime-smoke-evidence" / MC
 FATAL = re.compile(r"IllegalClassLoadError|Mixin transformation of .* failed|Mixin apply for mod venbu_core failed|---- Minecraft Crash Report ----|Uncaught exception in thread \"(?:main|Render thread)\"|Exception in thread \"(?:main|Render thread)\"", re.I)
 MARKER = "VENBU_SMOKE_MANAGER_OPENED"
 
@@ -39,8 +41,12 @@ def visible_window():
     return r.stdout.splitlines()[0].strip() if r.returncode == 0 and r.stdout.strip() else None
 
 def press_shift(window):
-    subprocess.run(["xdotool", "windowfocus", window], check=True, timeout=5)
-    subprocess.run(["xdotool", "key", "--clearmodifiers", "Shift_R"], check=True, timeout=5)
+    subprocess.run(["xdotool", "windowactivate", "--sync", window], check=True, timeout=10)
+    subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=10)
+    time.sleep(2)
+    subprocess.run(["xdotool", "keydown", "Shift_R"], check=True, timeout=5)
+    time.sleep(0.5)
+    subprocess.run(["xdotool", "keyup", "Shift_R"], check=True, timeout=5)
 
 def stop(process):
     # Only the process group created for this isolated CI test.
@@ -68,7 +74,7 @@ def run_case(safe):
     ])
     with path.open("wb") as out:
         proc = subprocess.Popen(
-            ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "runClient"],
+            ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "-Pmc="+MC, "-Pyarn="+YARN, "-PjavaMajor=21", "runClient"],
             env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
@@ -98,7 +104,7 @@ def run_case(safe):
                     if proc.poll() is not None or fatal(log) or MARKER in log or not visible_window():
                         raise RuntimeError("Safe mode did not remain healthy with the manager disabled")
             else:
-                for _ in range(3):
+                for _ in range(5):
                     press_shift(window)
                     for _ in range(5):
                         time.sleep(1)
@@ -110,7 +116,7 @@ def run_case(safe):
                     if MARKER in log:
                         break
                 else:
-                    raise RuntimeError("Mod Manager screen was not opened")
+                    raise RuntimeError("Mod Manager screen was not opened; inspect SHIFT_EVENT focus and logs")
                 for _ in range(10):
                     time.sleep(1)
                     if proc.poll() is not None or fatal(read_tail(path)) or not visible_window():
@@ -130,7 +136,7 @@ if __name__ == "__main__":
     if "--self-test" in sys.argv:
         unittest.main(argv=[sys.argv[0]])
     else:
-        EVIDENCE.mkdir(exist_ok=True)
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
         result = EVIDENCE / "result.json"
         if result.exists():
             result.unlink()
@@ -140,5 +146,5 @@ if __name__ == "__main__":
             "schema": 1, "commit": os.environ["GITHUB_SHA"],
             "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
             "normal": True, "safe": True, "manager": True,
-            "scope": "Fabric Loom 1.21.4 Linux X11 software-rendered development client"
+            "mc": MC, "scope": "Fabric Loom Linux X11 software-rendered development client"
         }, indent=2), encoding="utf-8")

@@ -151,12 +151,14 @@ impl App {
   std::thread::spawn(move||{
    let started=std::time::Instant::now();let mut stage=String::from("Przygotowanie");
    let mut phase="Przygotowanie";let mut phase_start=started;let mut timings=Vec::new();let mut last_progress=started;
+   let mut updated_receipts=Vec::new();
+   let loader=if cfg.neo{"neoforge"}else if cfg.forge{"forge"}else if cfg.quilt{"quilt"}else if cfg.fabric{"fabric"}else{"vanilla"};
    if cfg.auto_update_mods&&!cfg.core.safe_mode&&(cfg.fabric||cfg.quilt||cfg.forge||cfg.neo)&&cfg.instance.is_dir()&&mod_sets::owned_instance(&cfg.instance,&base()){
     let loader=if cfg.neo{"neoforge"}else if cfg.forge{"forge"}else if cfg.quilt{"quilt"}else{"fabric"};
     let _=tx.send(Event::Status("Auto Mod Update: checking compatible ordinary mods…".into()));
-    match engine::update_ordinary_mods(&cfg.instance,&cfg.mc,loader){
+    match engine::update_ordinary_mods_recorded(&cfg.instance,&cfg.mc,loader,&mut updated_receipts){
      Ok(message)=>{let _=tx.send(Event::Status(message));}
-     Err(e)=>{let _=tx.send(Event::GameStarted(Err(format!("Auto Mod Update stopped: {e}. You can disable automatic updates in Mod tools and retry.")),cfg.instance.clone()));return;}
+     Err(e)=>{let reverted=engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts);let _=tx.send(Event::GameStarted(Err(format!("Auto Mod Update stopped: {e}. {reverted}\nYou can disable automatic updates in Mod tools and retry.")),cfg.instance.clone()));return;}
     }
    }
    let result=engine::launch_with_server(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,server.as_deref(),|s|{
@@ -185,7 +187,7 @@ impl App {
    let total=started.elapsed();
    let mut details=format!("\n\nFAST LAUNCH · {:.2} s\n",total.as_secs_f64());
    for (name,elapsed) in timings{details.push_str(&format!("{name}: {:.2} s\n",elapsed.as_secs_f64()));}
-   let r=result.map_err(|e|format!("{stage}: {e}{details}")).and_then(|watch|watch.map(|rx|(format!("Uruchomiono proces gry · {:.1} s{details}",total.as_secs_f64()),rx)).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
+   let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty(){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|(format!("Uruchomiono proces gry · {:.1} s{details}",total.as_secs_f64()),rx)).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
    let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));
   });
  }

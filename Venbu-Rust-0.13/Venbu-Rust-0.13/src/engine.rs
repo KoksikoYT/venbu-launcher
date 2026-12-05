@@ -561,7 +561,7 @@ fn fps_fingerprint_rows(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])
   let meta=plain_meta(&m.path)?;
   h.update(m.name.as_bytes());h.update([0]);h.update(meta.len().to_le_bytes());
   h.update(format!("{:?}",meta.modified().ok()).as_bytes());h.update([0]);
-  if crate::mod_library::managed_fps(&m){h.update(file_hash(&m.path)?.as_bytes());h.update([0]);}
+  if m.enabled||crate::mod_library::managed_fps(&m){h.update(file_hash(&m.path)?.as_bytes());h.update([0]);}
  }
  Ok(format!("{:x}",h.finalize()))
 }
@@ -696,6 +696,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
    rows=crate::mod_library::scan_root_cached(dir,&rows)?;
   }
   let loader=if neo{"neoforge"}else if forge{"forge"}else if use_quilt{"quilt"}else if use_fabric{"fabric"}else{"vanilla"};
+  if loader!="vanilla"{let broken=rows.iter().filter(|m|m.enabled&&m.error.is_some()&&!m.ids.contains("venbu_core")).map(|m|m.name.as_str()).take(20).collect::<Vec<_>>();if !broken.is_empty(){return Err(format!("Nie można zweryfikować aktywnych modów: {}. Pliki zachowano; sprawdź ich integralność.",broken.join(", ")).into())}}
   let issues=crate::mod_library::preflight_rows(&rows,mc,loader);
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
   if loader!="vanilla"&&!recovery_mode{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods_with_rows(dir,mc,loader,Some(&rows))?;progress(&report);let updated=crate::mod_library::scan_root_cached(dir,&rows)?;let issues=crate::mod_library::preflight_rows(&updated,mc,loader);if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}else if recovery_mode{progress("Tryb awaryjny: pominięto zmiany paczki FPS");}
@@ -836,7 +837,7 @@ fn universal_agent(root:&Path)->R<PathBuf>{
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.5.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.6.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let core_dir=crate::updater::core_directory(&exe)?;
  let name=format!("venbu-core-{mc}.jar");
@@ -1128,7 +1129,8 @@ fn auto_update_pack(dir:&Path,mc:&str,loader:&str)->R<String>{
  Ok(format!("FPS Pack: {updated} bezpiecznych aktualizacji, {deferred} odłożonych; limit 4 na cykl."))
 }
 // Opt-in bounded update cycle; revalidates the full dependency graph before each replacement.
-pub fn update_ordinary_mods(dir:&Path,mc:&str,loader:&str)->R<String>{
+pub fn update_ordinary_mods(dir:&Path,mc:&str,loader:&str)->R<String>{let mut receipts=Vec::new();update_ordinary_mods_recorded(dir,mc,loader,&mut receipts)}
+pub fn update_ordinary_mods_recorded(dir:&Path,mc:&str,loader:&str,receipts:&mut Vec<PathBuf>)->R<String>{
  use crate::mod_library as lib;
  crate::guardian::ensure_game_stopped(dir)?;
  if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Automatic updates are limited to Venbu-owned instances.".into())}
@@ -1146,11 +1148,12 @@ pub fn update_ordinary_mods(dir:&Path,mc:&str,loader:&str)->R<String>{
   if candidates.len()>=3{break}
  }
  let mut count=0;
- for project in candidates{update_project_impl(dir,mc,loader,&project,false)?;count+=1;}
+ for project in candidates{update_project_recorded(dir,mc,loader,&project,false,receipts)?;count+=1;}
  Ok(format!("Auto Mod Update: {count} compatible ordinary projects processed (maximum 3 per cycle)."))
 }
 pub fn update_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{update_project_impl(dir,mc,loader,project,false)}
-fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)->R<String>{
+fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)->R<String>{let mut receipts=Vec::new();update_project_recorded(dir,mc,loader,project,managed,&mut receipts)}
+fn update_project_recorded(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool,receipts:&mut Vec<PathBuf>)->R<String>{
  crate::guardian::ensure_game_stopped(dir)?;
  use crate::mod_library as lib;
  let c=client()?;let rows=lib::scan(dir)?;
@@ -1191,6 +1194,7 @@ fn update_project_impl(dir:&Path,mc:&str,loader:&str,project:&str,managed:bool)-
  if let Err(err)=lib::install_new(stage.path(),&dir.join("mods"),&[target]){
   if fs::rename(&old_path,&previous.path).is_err(){return Err(format!("Update failed. Original preserved at {}",old_path.display()).into())}return Err(err)
  }
+ receipts.push(backup);
  Ok(format!("Updated project {project}. Old JAR saved at {}",old_path.display()))
 }
 
@@ -1228,6 +1232,9 @@ fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
 
 #[cfg(test)]mod resume_integration_tests{use super::*;#[test]fn resumes_partial_body_with_matching_range(){use std::io::{BufRead,Write};let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);let mut requests=0;let mut resumed=false;while requests<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);let mut request=String::new();loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}request.push_str(&line);}requests+=1;if requests==1{socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcde").unwrap();}else if request.to_ascii_lowercase().contains("range: bytes=5-"){resumed=true;socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfghij").unwrap();break}else{socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcdefghij").unwrap();break}},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}resumed});let d=tempfile::tempdir().unwrap();let p=d.path().join("asset");let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let hash=format!("{:x}",Sha1::digest(b"abcdefghij"));let mut buffer=[0u8;2];let result=download_buffered(&client,||format!("http://{address}/asset"),&p,&hash,Some(10),&mut buffer);assert!(server.join().unwrap(),"expected HTTP Range");result.unwrap();assert_eq!(fs::read(p).unwrap(),b"abcdefghij");}}
 
+pub fn rollback_recent_updates(dir:&Path,mc:&str,loader:&str,receipts:&[PathBuf])->String{
+ let mut messages=Vec::new();for backup in receipts.iter().rev(){match rollback_mod(dir,backup,mc,loader){Ok(s)=>messages.push(s),Err(e)=>{messages.push(format!("Rollback stopped; original JARs remain in backups: {e}"));break}}}messages.join("\n")
+}
 pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
  use crate::mod_library as lib;
  crate::guardian::ensure_game_stopped(dir)?;

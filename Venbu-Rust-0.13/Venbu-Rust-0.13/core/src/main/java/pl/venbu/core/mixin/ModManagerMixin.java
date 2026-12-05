@@ -18,6 +18,7 @@ public abstract class ModManagerMixin {
  private void venbu$manager(long window,int key,int scancode,int action,int modifiers,CallbackInfo ci){
   if(key!=GLFW.GLFW_KEY_RIGHT_SHIFT||action!=GLFW.GLFW_PRESS||(modifiers&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SUPER))!=0)return;
   MinecraftClient mc=MinecraftClient.getInstance();
+  if(Boolean.getBoolean("venbu.runtimeSmoke"))System.out.println("VENBU_SMOKE_SHIFT_EVENT focused="+(mc!=null&&mc.isWindowFocused()));
   if(mc==null||!mc.isWindowFocused()||mc.getWindow()==null||window!=mc.getWindow().getHandle())return;
   if(ModManagerRuntime.toggleManager(mc))ci.cancel();
  }

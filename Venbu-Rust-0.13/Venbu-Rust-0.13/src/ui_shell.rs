@@ -42,6 +42,7 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let fill=egui::Color32::from_rgb(mix(base.r(),target.r()),mix(base.g(),target.g()),mix(base.b(),target.b()));
  let ink=if !enabled{MUTED}else if selected{crate::theme::ink(accent)}else{egui::Color32::from_rgb(239,240,243)};
  p.rect_filled(rect,8.,fill);p.rect_stroke(rect,8.,egui::Stroke::new(1.,if selected&&enabled{accent}else{BORDER}),egui::StrokeKind::Inside);
+ if enabled&&response.has_focus(){p.rect_stroke(rect.shrink(2.),6.,egui::Stroke::new(2.,ink),egui::StrokeKind::Inside);}
  if icon!=usize::MAX&&rect.width()>=55.{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{accent},18.);}
  let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX||rect.width()<55.{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
  fit_text(&p,text,label,15.,ink,false);response.on_hover_text(label)

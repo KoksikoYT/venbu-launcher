@@ -19,8 +19,8 @@ public final class PerformanceCoordinator {
   if(pressure){
    boolean cpuKnown=Double.isFinite(cpu)&&cpu>=0&&cpu<=100;
    boolean gpuKnown=Double.isFinite(gpuMs)&&gpuMs>0&&gpuMs<=2000;
-   if(max>0&&used>=0&&used<=max&&used/(double)max>=.80&&elapsedMs>0&&gcMs<=elapsedMs&&gcMs>=elapsedMs*.05)next=MEMORY;
-   else if(gpuKnown&&gpuMs>=budget*.85&&(!cpuKnown||cpu<75))next=GPU;
+   if(max>0&&used>=0&&used<=max&&used/(double)max>=.80&&elapsedMs>0&&gcMs>=0&&gcMs<=elapsedMs&&gcMs>=elapsedMs*.05)next=MEMORY;
+   else if(gpuKnown&&gpuMs>=budget*.85&&cpuKnown&&cpu<75)next=GPU;
    else if(cpuKnown&&cpu>=85&&gpuKnown&&gpuMs<budget*.70)next=CPU;
    else if(Double.isFinite(stutters)&&stutters>=.02&&stutters<=1)next=FRAME_PACING;
   }

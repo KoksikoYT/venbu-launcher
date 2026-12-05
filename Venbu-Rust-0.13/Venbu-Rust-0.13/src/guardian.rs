@@ -38,7 +38,7 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
-   match child.try_wait(){Ok(Some(code))=>{let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
+   match child.try_wait(){Ok(Some(code))=>{if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let is_hung=window_hung(pid);
    if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
@@ -50,6 +50,7 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
   }
  });rx
 }
+fn record_clean_session(dir:&Path,log:&Path)->R<()>{use std::io::{BufRead,Read,Write};if !crate::mod_library::plain(log)?.is_file(){return Err("Invalid game log".into())}let mut reader=std::io::BufReader::new(fs::File::open(log)?.take(1024));let mut first=String::new();reader.read_line(&mut first)?;let key=first.trim_end().strip_prefix("VENBU_CONTEXT ").filter(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Missing normal session context")?;let mut bytes=Vec::new();reader.read_to_end(&mut bytes)?;let rest=String::from_utf8_lossy(&bytes);if !rest.lines().any(|l|l=="VENBU_STARTUP_SAFE_MODE false"){return Ok(())}let mut tmp=tempfile::NamedTempFile::new_in(dir)?;writeln!(tmp,"{key}")?;tmp.as_file().sync_all()?;tmp.persist(dir.join("venbu-last-clean-context.txt"))?;Ok(())}
 fn write_status(dir:&Path,message:&str)->io::Result<()>{use std::io::Write;let mut tmp=tempfile::NamedTempFile::new_in(dir)?;tmp.write_all(message.as_bytes())?;tmp.persist(dir.join("venbu-process-status.txt"))?;Ok(())}
 pub fn report(runtime:&Path,instance:&Path)->R<String>{
  let mut out=String::new();
@@ -213,3 +214,5 @@ pub fn clean_partial_cache(runtime:&Path)->R<String>{
 #[cfg(all(test,windows))]mod game_return_tests{use super::*;
  #[test]fn monitor_signals_exact_game_exit(){for expected in [true,false]{let d=tempfile::tempdir().unwrap();let child=std::process::Command::new("cmd.exe").args(["/D","/C",if expected{"exit /b 0"}else{"exit /b 7"}]).spawn().unwrap();let rx=monitor(child,d.path().to_owned());assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().unwrap(),expected);assert!(d.path().join("venbu-process-status.txt").is_file());}}
 }
+
+#[cfg(test)]mod clean_context_tests{use super::*;#[test]fn clean_context_only_for_normal_run(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let key="0123456789012345678901234567890123456789";fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC G1\nVENBU_STARTUP_SAFE_MODE false\n")).unwrap();record_clean_session(d.path(),&p).unwrap();assert_eq!(fs::read_to_string(d.path().join("venbu-last-clean-context.txt")).unwrap().trim(),key);fs::write(&p,"VENBU_SAFE_RETRY early_exit=1\n").unwrap();assert!(record_clean_session(d.path(),&p).is_err());}}
