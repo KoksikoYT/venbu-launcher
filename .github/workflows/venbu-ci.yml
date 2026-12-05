@@ -30,6 +30,7 @@ jobs:
         shell: bash
         run: |
           python website/validate.py
+          node website/test-release.cjs
           python packaging/Runtime-Smoke.py --self-test
           python packaging/Compare-FPS.py --self-test
   build:

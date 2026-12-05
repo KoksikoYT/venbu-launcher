@@ -707,6 +707,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
 progress("Weryfikacja pliku gry");let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));download(&c,s(&meta["downloads"]["client"]["url"])?,&jar,s(&meta["downloads"]["client"]["sha1"])?)?;if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;
  let required=jobs.iter().filter_map(|(h,size)|size.map(|n|(h,n))).filter(|(h,n)|!plain_meta(&assets.join("objects").join(&h[..2]).join(h)).is_ok_and(|m|m.is_file()&&m.len()==*n)).fold(0u64,|sum,(_,n)|sum.saturating_add(n));
  crate::guardian::require_download_space(&assets,required)?;
+ if !jobs.is_empty(){
  let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
  let workers=crate::performance::launch_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1);
@@ -728,6 +729,7 @@ std::thread::scope(|scope|->R<()>{
  }
  let mut error=None;for h in handles{match h.join(){Ok(Ok(()))=>{},Ok(Err(e))=>{error.get_or_insert(e);},Err(_)=>{stop.store(true,std::sync::atomic::Ordering::Relaxed);error.get_or_insert("Asset worker panic".into());}}}if let Some(e)=error{return Err(e.into())}progress(&format!("VENBU_ASSETS {}/{}",completed.load(std::sync::atomic::Ordering::Relaxed),jobs.len()));Ok(())
 })?;
+ }
 if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in objects {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(None)};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}

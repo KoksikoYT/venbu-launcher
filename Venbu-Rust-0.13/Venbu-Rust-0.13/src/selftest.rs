@@ -11,7 +11,8 @@ fn check_jar(input:impl Read+std::io::Seek,version:&str)->R<()>{
  let mixins=["CrashReportMixin","ModManagerMixin","RenderMixin","DebugHudMixin","ChunkUploadMixin","WorldRenderScopeMixin","SpriteLookupMixin","ParticleSpriteMixin"];
  if list.len()!=mixins.len()||!mixins.iter().all(|c|list.iter().any(|v|v.as_str()==Some(*c))){return Err("Invalid Core mixin list".into())}
  let prefix="pl/venbu/core/mixin/";
- for name in z.file_names().filter(|n|n.starts_with(prefix)&&n.ends_with(".class")){
+ for index in 0..z.len(){let file=z.by_index(index)?;let name=file.name()?;
+  if !name.starts_with(prefix)||!name.ends_with(".class"){continue}
   let class=name.strip_prefix(prefix).and_then(|n|n.strip_suffix(".class")).ok_or("Invalid Core mixin name")?;
   if !mixins.contains(&class){return Err("Ordinary or unexpected class inside Mixin package".into())}
  }

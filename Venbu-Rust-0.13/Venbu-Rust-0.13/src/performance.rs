@@ -44,7 +44,7 @@ pub fn audit(dir:&Path)->Vec<String>{
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
 pub fn asset_workers(cpus:usize,jobs:usize)->usize{cpus.saturating_div(2).clamp(1,12).min(jobs.max(1))}
-pub fn launch_workers(cpus:usize,jobs:usize,available_gib:u32)->usize{asset_workers(cpus,jobs).min(if available_gib<=2{1}else if available_gib<=4{2}else if available_gib<=8{4}else{12})}
+pub fn launch_workers(cpus:usize,jobs:usize,available_gib:u32)->usize{asset_workers(cpus,jobs).min(if available_gib<=2{1}else if available_gib<=4{2}else if available_gib<=8{4}else if available_gib<=12{8}else{12})}
 #[cfg(test)] mod worker_tests{use super::*;#[test]fn bounded(){assert_eq!(asset_workers(28,500),12);assert_eq!(asset_workers(2,500),1);assert_eq!(asset_workers(32,3),3);assert_eq!(asset_workers(0,0),1);}}
 
 pub fn jvm_flags(major:u64,zgc:bool,ram:u32)->Vec<&'static str>{
@@ -148,3 +148,5 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod final_resource_tests{use super::*;#[test]fn resource_bounds(){for total in 1..=128{for available in 0..=total{for mods in [0,25,26,81,161,301,10000]{let p=plan(total,available,mods,None,false);assert!((2..=16).contains(&p.ram));assert!(p.initial<=p.ram);assert!(p.ram<=((total/2).max(2)));}}}assert_eq!(launch_workers(32,100,2),1);assert_eq!(launch_workers(32,100,4),2);assert_eq!(launch_workers(32,100,8),4);}}
 
 #[cfg(test)]mod final_memory_bounds{use super::*;#[test]fn every_plan_is_bounded(){for total in [4,8,16,32,64,128]{for available in 0..=total+2{for mods in [0,25,81,180,301,10000]{for manual in [None,Some(0),Some(8),Some(u32::MAX)]{let p=plan(total,available,mods,manual,false);assert!(p.initial>=1&&p.initial<=p.ram&&p.ram>=2&&p.ram<=16);if available>=4{assert!(p.ram<=available-2);}}}}}}}
+
+#[cfg(test)]mod final_worker_tests{use super::*;#[test]fn pressure_and_job_limits(){assert_eq!(launch_workers(28,100,10),8);assert_eq!(launch_workers(28,100,7),4);assert_eq!(launch_workers(28,100,20),12);assert_eq!(launch_workers(2,100,20),1);assert_eq!(launch_workers(28,2,20),2);}}

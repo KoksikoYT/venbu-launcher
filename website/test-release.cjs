@@ -1,0 +1,10 @@
+const assert = require("node:assert/strict");
+const {publicInstaller}=require("./site.js");
+const release={draft:false,prerelease:false,tag_name:"v2.9.23",assets:[{name:"Venbu-Setup-2.9.23-x64.exe",state:"uploaded",browser_download_url:"https://github.com/MrVengance/venbu-launcher/releases/download/v2.9.23/Venbu-Setup-2.9.23-x64.exe",digest:"sha256:"+"a".repeat(64),size:40000000}]};
+assert.equal(publicInstaller(release).version,"2.9.23");
+assert.equal(publicInstaller({...release,prerelease:true}),null);
+assert.equal(publicInstaller({...release,draft:true}),null);
+assert.equal(publicInstaller({...release,assets:[]}),null);
+assert.equal(publicInstaller({...release,assets:[...release.assets,...release.assets]}),null);
+for(const patch of [{state:"new"},{digest:"bad"},{size:0},{browser_download_url:"https://example.com/installer.exe"}])assert.equal(publicInstaller({...release,assets:[{...release.assets[0],...patch}]}),null);
+console.log("Public download validation: PASS");
