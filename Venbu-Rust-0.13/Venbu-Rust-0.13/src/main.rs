@@ -179,7 +179,7 @@ impl App {
      _=>None,
     };
     if let Some(next)=next{if next!=phase{timings.push((phase,phase_start.elapsed()));phase=next;phase_start=std::time::Instant::now();}}
-    stage=s.to_owned();if !s.starts_with("VENBU_ASSETS ")||last_progress.elapsed()>=std::time::Duration::from_millis(100){let _=tx.send(Event::Status(stage.clone()));last_progress=std::time::Instant::now();}
+    stage=s.to_owned();if !s.starts_with("VENBU_ASSETS ")||s.strip_prefix("VENBU_ASSETS ").and_then(|v|v.split_once('/')).is_some_and(|(done,total)|done==total)||last_progress.elapsed()>=std::time::Duration::from_millis(100){let _=tx.send(Event::Status(stage.clone()));last_progress=std::time::Instant::now();}
    });
    timings.push((phase,phase_start.elapsed()));
    let total=started.elapsed();
@@ -470,7 +470,7 @@ ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(u
  }
  fn persist_accounts(&mut self){let result=if self.cfg.remember_accounts{account_vault::save(&base(),&self.cfg.client_id,&self.accounts)}else{account_vault::clear(&base())};if result.is_err(){self.status="Could not update secure account storage".into();}}
  fn library_view(&mut self,rows:&std::sync::Arc<Vec<mod_library::ModFile>>,dir:&Path)->std::sync::Arc<mod_library::LibraryView>{
-  let query=self.mod_search.trim().to_lowercase();
+  let query=self.mod_search.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
   let current=&self.cfg.mc;
   if let Some(view)=&self.mod_view{if view.matches_scoped(rows,dir,&query,0,Some(current.as_str()),current){return view.clone()}}
   let groups=self.mod_view.as_ref().and_then(|v|v.reusable_groups(rows,dir,current));

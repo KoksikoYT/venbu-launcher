@@ -71,9 +71,9 @@ impl App{
  fn overview_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let active=self.cfg.active();
   ui_shell::panel(ui,|ui|{
-   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.can_play(){tr("Gotowy do gry")}else{tr("Sprawdź konto i stan instancji")});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),"Dostępna aktualizacja");}});ui.add_space(5.);
-   let w=(ui.available_width()-ui.spacing().item_spacing.x*2.)/3.;
-   ui.horizontal(|ui|{
+   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.game_exit.is_some(){tr("Gra uruchomiona")}else if self.work.is_some()||self.update_busy{tr("Trwa operacja")}else if self.can_play(){tr("Gotowy do gry")}else{tr("Sprawdź konto i stan instancji")});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),tr("Dostępna aktualizacja"));}});ui.add_space(5.);
+   let available=ui.available_width();let columns=if available<420.{1.}else{3.};let w=((available-ui.spacing().item_spacing.x*(columns-1.))/columns).max(1.);
+   ui.horizontal_wrapped(|ui|{
     if ui_shell::button(ui,tr("Import z launchera"),6,w,49.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
     if ui_shell::button(ui,tr("Otwórz folder gry"),5,w,49.,false,true).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
     if ui_shell::button(ui,tr("Sprawdź aktualizacje"),4,w,49.,false,self.update_idle()).clicked(){self.tab=4;self.check_updates(ctx);}
@@ -86,8 +86,8 @@ impl App{
     ui.image((self.grass_art.id(),egui::vec2(48.,48.)));
     ui.vertical(|ui|{ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).strong()).truncate()).on_hover_text(active.display().to_string());ui.label(&self.cfg.mc);});
    });
-   let w=(ui.available_width()-ui.spacing().item_spacing.x)/2.;
-   ui.horizontal(|ui|{
+   let available=ui.available_width();let w=if available<260.{available}else{(available-ui.spacing().item_spacing.x)/2.};
+   ui.horizontal_wrapped(|ui|{
     if ui_shell::button(ui,tr("Zmień instancję"),1,w,42.,false,true).clicked(){self.dashboard.page=1;}
     if ui_shell::button(ui,tr("Wersje i konto"),8,w,42.,false,true).clicked(){self.dashboard.page=2;}
    });

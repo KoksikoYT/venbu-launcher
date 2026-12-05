@@ -25,8 +25,11 @@ fn parse_release(v:&Value,current:&str)->R<Option<Update>>{
  if v["draft"]!=false||v["prerelease"]!=false{return Err("Wydanie nie jest stabilne".into())}
  let tag=v["tag_name"].as_str().ok_or("Brak wersji wydania")?;
  let latest=version(tag).ok_or("Nieobsługiwany format wersji")?;
+ if tag!=format!("v{}.{}.{}",latest.0,latest.1,latest.2){return Err("Niekanoniczny tag wydania".into())}
  if latest<=version(current).ok_or("Invalid current version")?{return Ok(None)}
- let a=v["assets"].as_array().and_then(|a|a.iter().find(|a|a["name"]==ASSET)).ok_or("Brak pakietu Windows w wydaniu")?;
+ let mut assets=v["assets"].as_array().ok_or("Brak plików wydania")?.iter().filter(|a|a["name"]==ASSET);
+ let a=assets.next().ok_or("Brak pakietu Windows w wydaniu")?;
+ if assets.next().is_some()||a["state"]!="uploaded"{return Err("Pakiet aktualizacji nie jest jednoznacznie opublikowany".into())}
  let expected=format!("{DOWNLOAD_ROOT}{tag}/{ASSET}");
  if a["browser_download_url"].as_str()!=Some(expected.as_str()){return Err("Nieprawidłowy adres aktualizacji".into())}
  let digest=a["digest"].as_str().and_then(|s|s.strip_prefix("sha256:")).filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Brak prawidłowej sumy SHA-256 wydania")?.to_ascii_lowercase();
@@ -67,7 +70,7 @@ fn publish_download(update:&Update,dir:&Path,dest:&Path,input:&mut impl Read)->R
 #[cfg(test)]
 mod tests{
  use super::*;
- fn release()->Value{serde_json::json!({"tag_name":"v0.19.0","draft":false,"prerelease":false,"assets":[{"name":ASSET,"browser_download_url":format!("{DOWNLOAD_ROOT}v0.19.0/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]})}
+ fn release()->Value{serde_json::json!({"tag_name":"v0.19.0","draft":false,"prerelease":false,"assets":[{"name":ASSET,"state":"uploaded","browser_download_url":format!("{DOWNLOAD_ROOT}v0.19.0/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]})}
  #[test]fn numeric_versions(){assert!(version("v0.10.0")>version("0.9.9"));assert!(version("v0.19.0-beta").is_none());assert!(version("v../0.1").is_none());assert!(version("00.1.0").is_none());}
  #[test]fn stable_release(){assert!(parse_release(&release(),"0.18.0").unwrap().is_some());assert!(parse_release(&release(),"0.19.0").unwrap().is_none());}
  #[test]fn refuses_untrusted_asset(){let mut v=release();v["assets"][0]["browser_download_url"]=serde_json::json!("https://example.com/a.zip");assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["assets"][0]["digest"]=Value::Null;assert!(parse_release(&v,"0.18.0").is_err());let mut v=release();v["prerelease"]=true.into();assert!(parse_release(&v,"0.18.0").is_err());}
@@ -482,3 +485,5 @@ pub fn manual_rollback()->R<()>{
 #[cfg(test)]mod rollback_receipt_tests{use super::*;#[test]fn rejects_unknown_fields_and_oversized_receipt(){let d=tempfile::tempdir().unwrap();let target=d.path().join("venbu-launcher.exe");let old=d.path().join("old.exe");fs::write(&target,b"MZnew").unwrap();fs::write(&old,b"MZold").unwrap();let a=anchor_for(&target).unwrap();retain_previous(d.path(),&old,&exe_digest(&old).unwrap(),&a.digest).unwrap();assert!(previous_release(&a).is_ok());let receipt=d.path().join("venbu-rollback/previous.json");let raw=fs::read_to_string(&receipt).unwrap();fs::write(&receipt,format!("{}{}",raw," ".repeat(4096))).unwrap();assert!(previous_release(&a).is_err());let mut value:serde_json::Value=serde_json::from_str(&raw).unwrap();value["unexpected"]=true.into();fs::write(receipt,serde_json::to_vec(&value).unwrap()).unwrap();assert!(previous_release(&a).is_err());}}
 
 #[cfg(test)]mod handover_regressions{use super::*;#[test]fn rejects_bad_ready_receipts(){let d=tempfile::tempdir().unwrap();let p=d.path().join("ready");fs::create_dir(&p).unwrap();assert!(!ready(d.path()));fs::remove_dir(&p).unwrap();for bytes in [b"ready-v0".as_slice(),b"ready-v1\n".as_slice(),b"".as_slice()]{fs::write(&p,bytes).unwrap();assert!(!ready(d.path()));}fs::write(&p,b"ready-v1").unwrap();assert!(ready(d.path()));}}
+
+#[cfg(test)]mod final_release_metadata_tests{use super::*;#[test]fn rejects_pending_or_duplicate_assets(){let mut v=serde_json::json!({"tag_name":"v3.0.0","draft":false,"prerelease":false,"assets":[{"name":ASSET,"state":"uploaded","browser_download_url":format!("{DOWNLOAD_ROOT}v3.0.0/{ASSET}"),"digest":format!("sha256:{}","a".repeat(64)),"size":42}]});assert!(parse_release(&v,"2.9.22").unwrap().is_some());v["assets"][0]["state"]="new".into();assert!(parse_release(&v,"2.9.22").is_err());v["assets"][0]["state"]="uploaded".into();let duplicate=v["assets"][0].clone();v["assets"].as_array_mut().unwrap().push(duplicate);assert!(parse_release(&v,"2.9.22").is_err());}}

@@ -10,7 +10,7 @@ pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Pla
  let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
  let auto_target=if available<=4{2}else if available<=6{auto_target.min(3)}else{auto_target};
  let ram=manual.unwrap_or(auto_target).clamp(2,cap);
- Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
+ Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6&&available>=12{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
 pub fn memory()->(u32,u32){
  #[cfg(windows)] {use std::mem::size_of; #[repr(C)] struct Status{length:u32,load:u32,total:u64,available:u64,page_total:u64,page_available:u64,virtual_total:u64,virtual_available:u64,extended:u64}
@@ -146,3 +146,5 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod compatibility_matrix_tests{use super::*;#[test]fn mapped_core_and_jvm_matrix(){for mc in CORE_TARGETS{assert_eq!(core_tier(mc,true,21),CoreTier::Mapped);assert_eq!(core_tier(mc,false,21),CoreTier::Universal);assert_eq!(core_tier(mc,true,17),CoreTier::Universal);}for mc in ["1.8.9","1.12.2","1.16.5","1.18.2","1.20.1","1.21.5"]{assert_eq!(core_tier(mc,true,21),CoreTier::Universal);assert_eq!(core_tier(mc,false,8),CoreTier::Universal);}for major in [8,17,21,25]{for ram in [2,4,8,16]{let flags=jvm_flags(major,true,ram);assert!(flags.len()<=2);assert_eq!(flags.contains(&"-XX:+UseZGC"),major>=21&&ram>=4);assert_eq!(flags.contains(&"-XX:+ZGenerational"),major==21&&ram>=4);}}}}
 
 #[cfg(test)]mod final_resource_tests{use super::*;#[test]fn resource_bounds(){for total in 1..=128{for available in 0..=total{for mods in [0,25,26,81,161,301,10000]{let p=plan(total,available,mods,None,false);assert!((2..=16).contains(&p.ram));assert!(p.initial<=p.ram);assert!(p.ram<=((total/2).max(2)));}}}assert_eq!(launch_workers(32,100,2),1);assert_eq!(launch_workers(32,100,4),2);assert_eq!(launch_workers(32,100,8),4);}}
+
+#[cfg(test)]mod final_memory_bounds{use super::*;#[test]fn every_plan_is_bounded(){for total in [4,8,16,32,64,128]{for available in 0..=total+2{for mods in [0,25,81,180,301,10000]{for manual in [None,Some(0),Some(8),Some(u32::MAX)]{let p=plan(total,available,mods,manual,false);assert!(p.initial>=1&&p.initial<=p.ram&&p.ram>=2&&p.ram<=16);if available>=4{assert!(p.ram<=available-2);}}}}}}}

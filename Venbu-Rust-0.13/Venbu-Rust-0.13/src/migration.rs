@@ -524,6 +524,7 @@ fn same_file(a:&Path,b:&Path)->io::Result<bool>{
  let ma=safe_meta(a)?;let mb=safe_meta(b)?;if !ma.is_file()||!mb.is_file()||ma.len()!=mb.len(){return Ok(false)}
  use std::io::Read;let mut a=fs::File::open(a)?;let mut b=fs::File::open(b)?;let mut x=[0u8;65536];let mut y=[0u8;65536];let mut left=ma.len();
  while left>0{let n=left.min(x.len() as u64)as usize;a.read_exact(&mut x[..n])?;b.read_exact(&mut y[..n])?;if x[..n]!=y[..n]{return Ok(false)}left-=n as u64;}
+ let mut extra=[0u8;1];if a.read(&mut extra)?!=0||b.read(&mut extra)?!=0||a.metadata()?.len()!=ma.len()||b.metadata()?.len()!=mb.len(){return Ok(false)}
  Ok(true)
 }
 fn merge_unique(dst:&Path,name:&str,index:usize)->io::Result<PathBuf>{
@@ -723,3 +724,5 @@ pub fn supplement(sources:&[PathBuf],target:&Path,base:&Path,mc:&str,loader:&str
   assert_eq!(fs::read(target.join("saves/old/level.dat")).unwrap(),b"original");assert!(target.join("saves/new/level.dat").is_file());assert!(!target.join("saves/skip").exists());assert!(src.join("saves/skip/level.dat").is_file());
  }
 }
+
+#[cfg(test)]mod final_import_compare_tests{use super::*;#[test]fn comparisons_are_exact(){let d=tempfile::tempdir().unwrap();let a=d.path().join("a");let b=d.path().join("b");fs::write(&a,b"same").unwrap();fs::write(&b,b"same").unwrap();assert!(same_file(&a,&b).unwrap());fs::write(&b,b"same!").unwrap();assert!(!same_file(&a,&b).unwrap());fs::write(&b,b"diff").unwrap();assert!(!same_file(&a,&b).unwrap());}}

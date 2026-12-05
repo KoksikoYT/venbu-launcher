@@ -341,6 +341,10 @@ pub fn preflight(dir:&Path,mc:&str,loader:&str)->R<Vec<String>>{
  if loader=="vanilla"{return Ok(vec![])}
  Ok(preflight_rows(&scan(dir)?,mc,loader))
 }
+fn hard_version_rule(rule:&str,loader:&str)->bool{
+ if exact_version(rule.trim().trim_start_matches('=')){return true}
+ loader=="fabric"&&!rule.trim().is_empty()&&rule.split_ascii_whitespace().all(|token|[">=","<=",">","<","="].into_iter().find_map(|op|token.strip_prefix(op)).is_some_and(exact_version))
+}
 pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
  if loader=="vanilla"{return vec![]}
  let mut ids=std::collections::BTreeMap::<String,String>::new();
@@ -349,8 +353,8 @@ pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
   // Managed Core is checked and replaced by its own receipt-based installer.
   if m.ids.contains("venbu_core"){continue}
   if !m.loaders.is_empty()&&!supports(m,loader){issues.push(format!("Plik: {} | Problem: niewłaściwy modloader. Mod: {}; wybrano: {loader}. Rozwiązanie: pobierz wariant dla {loader} lub wyłącz ten plik.",m.name,m.loaders.iter().cloned().collect::<Vec<_>>().join(", ")));}
-  // Restrict hard version checks to exact requirements; compound ranges may differ by loader.
-  if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){
+  // Only fully understood exact and simple Fabric numeric conjunctions are hard errors.
+  if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|hard_version_rule(r,loader))&&version_compatibility(m,mc)==Some(false){
    issues.push(format!("Plik: {} | Problem: wymaga Minecraft {}, wybrano {mc}. Rozwiązanie: zainstaluj wersję moda dla {mc} lub wyłącz plik.",m.name,m.mc_rules.join(" lub ")));
   }
   for id in &m.ids{if let Some(old)=ids.insert(id.clone(),m.name.clone()){issues.push(format!("Duplikat ID {id}: {old} oraz {}. Rozwiązanie: zostaw tylko jeden zgodny plik JAR; nie usuwaj obu.",m.name));}}
@@ -499,3 +503,5 @@ pub fn disable_ordinary_for_diagnostics(dir:&Path)->R<String>{
  }}
  Ok(format!("Disabled {} ordinary mods for diagnostics. Core/FPS Pack are still managed. Re-enable mods from the Mods tab or restore the snapshot. Backup: {}",changed.len(),backup.display()))
 }
+
+#[cfg(test)]mod final_compatibility_tests{use super::*;#[test]fn only_unambiguous_fabric_ranges_are_blocking(){assert!(hard_version_rule(">=1.21.1 <1.21.4","fabric"));assert!(!hard_version_rule(">=1.21.1 <1.21.4","forge"));assert!(!hard_version_rule("~1.21.1","fabric"));assert!(!hard_version_rule(">=1.21.1 || 1.21.4","fabric"));assert_eq!(version_rule(">=1.21.1 <1.21.4","1.21.4"),Some(false));}}

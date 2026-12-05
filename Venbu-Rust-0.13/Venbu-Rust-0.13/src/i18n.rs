@@ -398,6 +398,12 @@ pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::P
  "Checking installed project and downloading update…"=>["Checking installed project and downloading update…","Projektprüfung und Update-Download…","Vérification du projet et téléchargement…","Comprobando proyecto y descargando actualización…","Verifica progetto e download aggiornamento…","Verificando projeto e baixando atualização…","Proje denetleniyor ve güncelleme indiriliyor…"],
  "Searching Modrinth…"=>["Searching Modrinth…","Modrinth wird durchsucht…","Recherche sur Modrinth…","Buscando en Modrinth…","Ricerca su Modrinth…","Pesquisando no Modrinth…","Modrinth aranıyor…"],
  "Przerwano sprawdzanie aktualizacji"=>["Update check interrupted","Update-Prüfung unterbrochen","Vérification des mises à jour interrompue","Comprobación de actualizaciones interrumpida","Verifica aggiornamenti interrotta","Verificação de atualizações interrompida","Güncelleme denetimi kesildi"],
+ "Gra uruchomiona"=>["Game running","Spiel läuft","Jeu en cours","Juego en ejecución","Gioco in esecuzione","Jogo em execução","Oyun çalışıyor"],
+ "Trwa operacja"=>["Operation in progress","Vorgang läuft","Opération en cours","Operación en curso","Operazione in corso","Operação em andamento","İşlem sürüyor"],
+ "Tryb awaryjny: pominięto zmiany paczki FPS"=>["Safe mode: FPS pack changes skipped","Abgesicherter Modus: FPS-Paket unverändert","Mode sans échec : pack FPS inchangé","Modo seguro: paquete FPS sin cambios","Modalità sicura: pacchetto FPS invariato","Modo seguro: pacote FPS inalterado","Güvenli mod: FPS paketi değiştirilmedi"],
+ "Weryfikacja bibliotek natywnych"=>["Checking native libraries","Native Bibliotheken prüfen","Vérification des bibliothèques natives","Comprobando bibliotecas nativas","Verifica librerie native","Verificando bibliotecas nativas","Yerel kütüphaneler denetleniyor"],
+ "Fast Launch: równoległa weryfikacja bibliotek"=>["Fast Launch: parallel library verification","Schnellstart: parallele Bibliotheksprüfung","Démarrage rapide : vérification parallèle","Inicio rápido: verificación paralela","Avvio rapido: verifica parallela","Início rápido: verificação paralela","Hızlı başlatma: paralel kitaplık doğrulama"],
+ "Weryfikacja obowiązkowego Venbu Core"=>["Checking required Venbu Core","Erforderlichen Venbu Core prüfen","Vérification de Venbu Core","Comprobando Venbu Core","Verifica di Venbu Core","Verificando Venbu Core","Venbu Core denetleniyor"],
  _=>return key,
  };row[lang.index()]
 }

@@ -146,12 +146,12 @@ pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
 pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,usize){
  let per=per.max(1);let pages=len.div_ceil(per).max(1);*page=(*page).min(pages-1);
  if pages>1{ui.horizontal(|ui|{if ui.add_enabled(*page>0,egui::Button::new("◀")).clicked(){*page-=1;}ui.label(format!("{} / {}",*page+1,pages));if ui.add_enabled(*page+1<pages,egui::Button::new("▶")).clicked(){*page+=1;}});}
- let first=*page*per;(first,(first+per).min(len))
+ let first=page.saturating_mul(per);(first,first.saturating_add(per).min(len))
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
  let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
- if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done as f32/total as f32).clamp(0.,1.)).desired_width(ui.available_width().min(200.)).show_percentage());ui.label(format!("{} / {total} · {}",done.min(total),tr("Zasoby gry")));}}else{
+ if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done.min(total) as f32/total as f32).clamp(0.,1.)).desired_width(ui.available_width().min(200.)).show_percentage());ui.label(format!("{} / {total} · {}",done.min(total),tr("Zasoby gry")));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
  ui.add(egui::Label::new(&summary).truncate()).on_hover_text(tr(&app.status));

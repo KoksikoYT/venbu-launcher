@@ -1,6 +1,7 @@
 use std::{fs,io::{Read,Seek,SeekFrom},path::Path};
 fn classify(log:&str)->Vec<&'static str>{
- let l=log.to_ascii_lowercase();let mut findings=Vec::new();
+ let whole=log.to_ascii_lowercase();let mut findings=Vec::new();
+ let l=if let Some((_,tail))=whole.rsplit_once("---- minecraft crash report ----"){tail.split("-- system details --").next().unwrap_or(tail)}else{whole.as_str()};
  if l.contains("illegalclassloaderror")&&l.contains("pl.venbu.core")&&l.contains("venbu.mixins.json"){return vec!["Błąd pakietu Mixin Venbu Core; zaktualizuj launcher. Nie usuwaj pozostałych modów."];}
  for (patterns,msg) in [
   (&["stacktraceelement.getfilename()\" is null"][..],"Wtórna awaria raportu Minecraft; pierwotny wyjątek może być ukryty."),
@@ -24,6 +25,13 @@ fn classify(log:&str)->Vec<&'static str>{
   (&["exception_access_violation","fatal error has been detected"][..],"Awaria natywna JVM. Sprawdź sterowniki, wersję Javy i stabilność sprzętu.")
  ]{if patterns.iter().any(|p|l.contains(p)){findings.push(msg);}}
  findings
+}
+fn loader_resolution_failure(log:&str)->bool{
+ log.lines().any(|line|{let l=line.to_ascii_lowercase();let fatal=l.contains("exception")||l.contains("[error]")||l.contains("/error]")||l.contains("level=\"error\"")||l.trim_start().starts_with("incompatible mods found");fatal&&(l.contains("modresolutionexception")||l.contains("incompatible mods found")||l.contains("incompatible mod set"))})
+}
+pub fn known_loader_resolution_failure(path:&Path)->bool{
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return false}
+ let Ok(mut f)=fs::File::open(path)else{return false};let Ok(meta)=f.metadata()else{return false};if f.seek(SeekFrom::Start(meta.len().saturating_sub(1024*1024))).is_err(){return false}let mut b=Vec::new();if f.take(1024*1024).read_to_end(&mut b).is_err(){return false}loader_resolution_failure(&String::from_utf8_lossy(&b))
 }
 fn universal_summary(log:&str)->Option<String>{
  for l in log.lines().rev(){
@@ -74,3 +82,5 @@ pub fn support_report(dir:&Path,root:&Path)->Result<String,String>{
 #[cfg(test)]mod recovery_hint_tests{use super::*;#[test]fn actionable_startup_errors(){for (log,expected) in [("UnknownHostException","DNS"),("No space left on device","dysku"),("Unrecognized VM option","trybu awaryjnego")]{assert!(classify(log).iter().any(|s|s.contains(expected)));}}}
 
 #[cfg(test)]mod core_package_diagnostics{use super::*;#[test]fn core_package_error_takes_priority_over_warnings(){let r=classify("ClassNotFoundException\nMixin transformation failed\nIllegalClassLoadError: pl.venbu.core.VenbuModManagerScreen is in a defined mixin package pl.venbu.core.* owned by venbu.mixins.json");assert_eq!(r.len(),1);assert!(r[0].contains("Venbu Core"));}}
+
+#[cfg(test)]mod final_crash_tests{use super::*;#[test]fn report_excludes_previous_warnings(){let r=classify("WARN ClassNotFoundException\n---- Minecraft Crash Report ----\njava.lang.OutOfMemoryError\n-- System Details --\nClassNotFoundException");assert_eq!(r.len(),1);assert!(r[0].contains("pamięcią"));}#[test]fn skip_pointless_retry(){assert!(loader_resolution_failure("net.fabricmc.loader.impl.FormattedException: Incompatible mods found!"));assert!(!loader_resolution_failure("[main/WARN]: optional mod incompatibility"));}}

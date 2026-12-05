@@ -10,6 +10,8 @@ public final class ModManagerRuntime {
   if(screen instanceof VenbuModManagerScreen manager){manager.close();return true;}
   if(screen!=null&&!(screen instanceof TitleScreen)&&!(screen instanceof GameMenuScreen))return false;
   if(screen==null&&mc.world==null)return false;
-  mc.setScreen(new VenbuModManagerScreen(screen));return true;
+  mc.setScreen(new VenbuModManagerScreen(screen));
+  if(Boolean.getBoolean("venbu.runtimeSmoke"))System.out.println("VENBU_SMOKE_MANAGER_OPENED");
+  return true;
  }
 }

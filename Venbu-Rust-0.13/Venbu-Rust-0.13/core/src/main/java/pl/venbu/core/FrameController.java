@@ -24,7 +24,8 @@ public final class FrameController {
   if(lastTarget!=target){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);}
   if(!started){start(now);return level;}
   long dt=now-last;
-  if(dt<=0)return level;
+  if(dt<0){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);start(now);return 0;}
+  if(dt==0)return level;
   last=now;
   // Suspend/resume, debugger pauses and long focus stalls are not gameplay samples.
   if(dt>2_000_000_000L){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);start(now);return 0;}
